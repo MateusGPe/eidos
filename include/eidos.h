@@ -18,12 +18,20 @@ typedef enum {
 } eidos_template_dialect_t;
 
 typedef struct {
+    const char *slot_name;      /* Target semantic slot name (e.g. "price") */
+    const char **values;        /* Example values observed in target slot */
+    size_t values_count;
+} eidos_labeled_seed_t;
+
+typedef struct {
     float similarity_threshold;     /* Default: 0.65 */
     uint8_t simhash_max_hamming;    /* Default: 12 bits */
     bool ignore_hashed_classes;     /* Filter CSS-in-JS / utility noise */
     float min_slot_entropy;         /* Default: 0.05 (drops static boilerplate) */
     const char **wanted_seeds;      /* Optional AutoScraper-style seed strings */
     size_t wanted_seeds_count;
+    const eidos_labeled_seed_t *labeled_seeds; /* Optional semantic name -> example values */
+    size_t labeled_seeds_count;
 } eidos_config_t;
 
 eidos_config_t eidos_default_config(void);
@@ -51,6 +59,30 @@ eidos_model_t *eidos_fit_trees(
 char *eidos_extract_html_json(const eidos_model_t *model, const char *html, size_t len);
 char *eidos_extract_tree_json(const eidos_model_t *model, const lq_document_t *doc);
 
+typedef struct {
+    float min_required_fill_rate;      /* Default: 0.90 */
+    float min_type_conformance;        /* Default: 0.80 */
+    uint8_t max_simhash_hamming;       /* Default: 0 (use model.simhash_max_hamming) */
+    uint32_t min_record_count;         /* Default: 1 */
+    float max_cardinality_drop_ratio;  /* Default: 0.0 (disabled; e.g. 0.50 flags >50% drop) */
+} eidos_diag_config_t;
+
+eidos_diag_config_t eidos_default_diag_config(void);
+
+/* Extraction with telemetry and deterministic Exam Gate verdict:
+ * returns JSON {"records":[...],"diagnostics":{...}} */
+char *eidos_extract_html_with_diag(
+    const eidos_model_t *model,
+    const char *html,
+    size_t len,
+    const eidos_diag_config_t *diag_cfg
+);
+char *eidos_extract_tree_with_diag(
+    const eidos_model_t *model,
+    const lq_document_t *doc,
+    const eidos_diag_config_t *diag_cfg
+);
+
 /* Emit reduced HTML template */
 char *eidos_emit_template(const eidos_model_t *model, eidos_template_dialect_t dialect);
 
@@ -58,6 +90,33 @@ char *eidos_emit_template(const eidos_model_t *model, eidos_template_dialect_t d
 char *eidos_save_rules_json(const eidos_model_t *model);
 char *eidos_export_xsel2_spec(const eidos_model_t *model);
 eidos_model_t *eidos_load_rules_json(const char *rules_json, size_t len);
+
+/* Return a new immutable model with renamed slots, aliases, and required flags (NULL on error) */
+eidos_model_t *eidos_bind_slots(
+    const eidos_model_t *model,
+    const char *mapping_json,
+    size_t len
+);
+
+typedef enum {
+    EIDOS_DISTILL_HTML = 0,
+    EIDOS_DISTILL_JSON = 1
+} eidos_distill_format_t;
+
+typedef struct {
+    uint32_t top_k_containers;
+    uint32_t max_instances_per_container;
+    uint32_t max_text_chars;
+    size_t max_output_bytes;
+    bool ignore_hashed_classes;
+    eidos_distill_format_t format;
+} eidos_distill_config_t;
+
+eidos_distill_config_t eidos_default_distill_config(void);
+
+/* Token-minimized structural DOM distillation */
+char *eidos_distill_html(const char *html, size_t len, const eidos_distill_config_t *cfg);
+char *eidos_distill_tree(const lq_document_t *doc, const eidos_distill_config_t *cfg);
 
 void eidos_free_model(eidos_model_t *model);
 void eidos_free_string(char *str);

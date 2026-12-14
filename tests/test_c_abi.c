@@ -24,6 +24,23 @@ int main(void) {
     EIDOS_CHECK(fabsf(cfg.min_slot_entropy - 0.05f) < 1e-6f);
     EIDOS_CHECK(cfg.wanted_seeds == NULL);
     EIDOS_CHECK(cfg.wanted_seeds_count == 0);
+    EIDOS_CHECK(cfg.labeled_seeds == NULL);
+    EIDOS_CHECK(cfg.labeled_seeds_count == 0);
+
+    eidos_diag_config_t dcfg = eidos_default_diag_config();
+    EIDOS_CHECK(fabsf(dcfg.min_required_fill_rate - 0.90f) < 1e-6f);
+    EIDOS_CHECK(fabsf(dcfg.min_type_conformance - 0.80f) < 1e-6f);
+    EIDOS_CHECK(dcfg.max_simhash_hamming == 0);
+    EIDOS_CHECK(dcfg.min_record_count == 1);
+    EIDOS_CHECK(fabsf(dcfg.max_cardinality_drop_ratio - 0.0f) < 1e-6f);
+
+    eidos_distill_config_t kcfg = eidos_default_distill_config();
+    EIDOS_CHECK(kcfg.top_k_containers == 3);
+    EIDOS_CHECK(kcfg.max_instances_per_container == 2);
+    EIDOS_CHECK(kcfg.max_text_chars == 120);
+    EIDOS_CHECK(kcfg.max_output_bytes == 16384);
+    EIDOS_CHECK(kcfg.ignore_hashed_classes == true);
+    EIDOS_CHECK(kcfg.format == EIDOS_DISTILL_HTML);
 
     /* Null-safety and empty input handling for all public ABI entry points */
     EIDOS_CHECK(eidos_doc_parse_html(NULL, 0) == NULL);
@@ -40,6 +57,15 @@ int main(void) {
     EIDOS_CHECK(eidos_fit_trees(NULL, 0, NULL) == NULL);
     EIDOS_CHECK(eidos_extract_html_json(NULL, html, strlen(html)) == NULL);
     EIDOS_CHECK(eidos_extract_tree_json(NULL, NULL) == NULL);
+    EIDOS_CHECK(eidos_extract_html_with_diag(NULL, html, strlen(html), NULL) == NULL);
+    EIDOS_CHECK(eidos_extract_tree_with_diag(NULL, NULL, NULL) == NULL);
+    EIDOS_CHECK(eidos_bind_slots(NULL, "{}", 2) == NULL);
+    EIDOS_CHECK(eidos_distill_html(NULL, 0, NULL) == NULL);
+    EIDOS_CHECK(eidos_distill_tree(NULL, NULL) == NULL);
+
+    char *distilled = eidos_distill_html(html, strlen(html), NULL);
+    EIDOS_CHECK(distilled != NULL);
+    eidos_free_string(distilled);
     EIDOS_CHECK(eidos_emit_template(NULL, EIDOS_TEMPLATE_JINJA2) == NULL);
     EIDOS_CHECK(eidos_save_rules_json(NULL) == NULL);
     EIDOS_CHECK(eidos_export_xsel2_spec(NULL) == NULL);

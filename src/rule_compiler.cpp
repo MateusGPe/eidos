@@ -1,8 +1,12 @@
 #include "rule_compiler.hpp"
+#include "fingerprint.hpp"
 
 #include <jsoncons/json.hpp>
 
+#include <cstdio>
 #include <sstream>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace eidos {
 namespace {
@@ -229,9 +233,35 @@ void collect_dsl_steps(
     }
 }
 
-} // namespace
+std::string u64_to_hex(uint64_t val) {
+    char buf[17];
+    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(val));
+    return std::string(buf, 16);
+}
 
-std::string save_rules_json(const CompiledModel &model) {
+bool hex_to_u64(std::string_view hex, uint64_t &out) noexcept {
+    if (hex.size() != 16) {
+        return false;
+    }
+    uint64_t acc = 0;
+    for (unsigned char c : hex) {
+        uint64_t digit = 0;
+        if (c >= '0' && c <= '9') {
+            digit = c - '0';
+        } else if (c >= 'a' && c <= 'f') {
+            digit = 10 + (c - 'a');
+        } else if (c >= 'A' && c <= 'F') {
+            digit = 10 + (c - 'A');
+        } else {
+            return false;
+        }
+        acc = (acc << 4) | digit;
+    }
+    out = acc;
+    return true;
+}
+
+jsoncons::json build_canonical_rules_json(const CompiledModel &model) {
     jsoncons::json root(jsoncons::json_object_arg);
     root["version"] = 1;
     root["similarity_threshold"] = model.similarity_threshold;
@@ -276,9 +306,50 @@ std::string save_rules_json(const CompiledModel &model) {
         s_obj["coverage"] = sm.coverage;
         s_obj["shannon_entropy"] = sm.shannon_entropy;
         s_obj["inferred_type"] = static_cast<uint8_t>(sm.inferred_type);
+        s_obj["required"] = sm.required;
         slots_arr.push_back(std::move(s_obj));
     }
     root["slots"] = std::move(slots_arr);
+    return root;
+}
+
+} // namespace
+
+std::string compute_model_version_hash(const CompiledModel &model) {
+    const jsoncons::json canonical = build_canonical_rules_json(model);
+    std::string serialized;
+    canonical.dump(serialized);
+    return u64_to_hex(fnv1a_64(serialized));
+}
+
+std::string save_rules_json(const CompiledModel &model) {
+    jsoncons::json root = build_canonical_rules_json(model);
+
+    if (model.baseline.has_baseline) {
+        jsoncons::json base(jsoncons::json_object_arg);
+        base["centroid_simhash"] = u64_to_hex(model.baseline.centroid_simhash);
+        base["train_doc_count"] = model.baseline.train_doc_count;
+        base["train_record_count_min"] = model.baseline.train_record_count_min;
+        base["train_record_count_max"] = model.baseline.train_record_count_max;
+        base["train_record_count_total"] = model.baseline.train_record_count_total;
+        root["baseline"] = std::move(base);
+    }
+
+    jsoncons::json meta(jsoncons::json_object_arg);
+    meta["version_hash"] = model.metadata.version_hash.empty()
+        ? compute_model_version_hash(model)
+        : model.metadata.version_hash;
+    if (!model.metadata.parent_version.empty()) {
+        meta["parent_version"] = model.metadata.parent_version;
+    }
+    if (!model.metadata.slot_aliases.empty()) {
+        jsoncons::json aliases(jsoncons::json_object_arg);
+        for (const auto &[orig, bound] : model.metadata.slot_aliases) {
+            aliases[orig] = bound;
+        }
+        meta["slot_aliases"] = std::move(aliases);
+    }
+    root["metadata"] = std::move(meta);
 
     std::string out;
     root.dump(out);
@@ -328,6 +399,10 @@ std::unique_ptr<CompiledModel> load_rules_json(std::string_view rules_json) {
             sm.coverage = el.get_value_or<float>("coverage", 0.0f);
             sm.shannon_entropy = el.get_value_or<float>("shannon_entropy", 0.0f);
             sm.inferred_type = static_cast<SlotType>(el.get_value_or<uint8_t>("inferred_type", 0));
+            if (el.contains("required")) {
+                if (!el["required"].is_bool()) return nullptr;
+                sm.required = el["required"].as<bool>();
+            }
             model->slots.push_back(std::move(sm));
         }
 
@@ -376,7 +451,157 @@ std::unique_ptr<CompiledModel> load_rules_json(std::string_view rules_json) {
         if (!deserialize_schema_node(root["record_schema"], model->slots.size(), model->record_schema)) {
             return nullptr;
         }
+
+        if (root.contains("baseline")) {
+            const auto &base_j = root["baseline"];
+            if (!base_j.is_object()) return nullptr;
+            if (!base_j.contains("centroid_simhash") || !base_j["centroid_simhash"].is_string()) {
+                return nullptr;
+            }
+            uint64_t centroid = 0;
+            if (!hex_to_u64(base_j["centroid_simhash"].as<std::string>(), centroid)) {
+                return nullptr;
+            }
+            model->baseline.centroid_simhash = centroid;
+            model->baseline.train_doc_count = base_j.get_value_or<uint32_t>("train_doc_count", 0);
+            model->baseline.train_record_count_min = base_j.get_value_or<uint32_t>("train_record_count_min", 0);
+            model->baseline.train_record_count_max = base_j.get_value_or<uint32_t>("train_record_count_max", 0);
+            model->baseline.train_record_count_total = base_j.get_value_or<uint32_t>("train_record_count_total", 0);
+            model->baseline.has_baseline = true;
+        }
+
+        if (root.contains("metadata")) {
+            const auto &meta_j = root["metadata"];
+            if (!meta_j.is_object()) return nullptr;
+            if (meta_j.contains("version_hash")) {
+                if (!meta_j["version_hash"].is_string()) return nullptr;
+                model->metadata.version_hash = meta_j["version_hash"].as<std::string>();
+            }
+            if (meta_j.contains("parent_version")) {
+                if (!meta_j["parent_version"].is_string()) return nullptr;
+                model->metadata.parent_version = meta_j["parent_version"].as<std::string>();
+            }
+            if (meta_j.contains("slot_aliases")) {
+                const auto &aliases_j = meta_j["slot_aliases"];
+                if (!aliases_j.is_object()) return nullptr;
+                for (const auto &kv : aliases_j.object_range()) {
+                    if (!kv.value().is_string()) return nullptr;
+                    model->metadata.slot_aliases.emplace_back(
+                        std::string(kv.key()), kv.value().as<std::string>());
+                }
+            }
+        }
+        if (model->metadata.version_hash.empty()) {
+            model->metadata.version_hash = compute_model_version_hash(*model);
+        }
         return model;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+std::unique_ptr<CompiledModel> bind_slots(const CompiledModel &model, std::string_view mapping_json) {
+    if (mapping_json.empty()) {
+        return nullptr;
+    }
+    try {
+        const jsoncons::json doc = jsoncons::json::parse(mapping_json);
+        if (!doc.is_object()) {
+            return nullptr;
+        }
+
+        auto cloned = std::make_unique<CompiledModel>(model);
+        const std::string orig_version = model.metadata.version_hash.empty()
+            ? compute_model_version_hash(model)
+            : model.metadata.version_hash;
+
+        auto find_slot_index = [&](std::string_view key) -> size_t {
+            for (size_t i = 0; i < cloned->slots.size(); ++i) {
+                if (cloned->slots[i].name == key) {
+                    return i;
+                }
+            }
+            for (const auto &[orig, bound] : cloned->metadata.slot_aliases) {
+                if (orig == key) {
+                    for (size_t i = 0; i < cloned->slots.size(); ++i) {
+                        if (cloned->slots[i].name == bound) {
+                            return i;
+                        }
+                    }
+                }
+            }
+            return cloned->slots.size();
+        };
+
+        std::unordered_map<size_t, std::string> pending_renames;
+        if (doc.contains("rename")) {
+            const auto &ren = doc["rename"];
+            if (!ren.is_object()) {
+                return nullptr;
+            }
+            for (const auto &kv : ren.object_range()) {
+                if (!kv.value().is_string()) {
+                    return nullptr;
+                }
+                const std::string target = kv.value().as<std::string>();
+                if (target.empty()) {
+                    return nullptr;
+                }
+                const size_t idx = find_slot_index(kv.key());
+                if (idx >= cloned->slots.size()) {
+                    return nullptr;
+                }
+                pending_renames[idx] = target;
+            }
+        }
+
+        // Verify post-rename slot names are unique
+        std::unordered_set<std::string> final_names;
+        final_names.reserve(cloned->slots.size());
+        for (size_t i = 0; i < cloned->slots.size(); ++i) {
+            auto it = pending_renames.find(i);
+            const std::string &effective = (it != pending_renames.end()) ? it->second : cloned->slots[i].name;
+            if (!final_names.insert(effective).second) {
+                return nullptr;
+            }
+        }
+
+        for (const auto &[idx, target] : pending_renames) {
+            const std::string old_name = cloned->slots[idx].name;
+            if (old_name != target) {
+                cloned->slots[idx].name = target;
+                cloned->metadata.slot_aliases.emplace_back(old_name, target);
+            }
+        }
+
+        auto apply_required_flag = [&](const char *field, bool flag_val) -> bool {
+            if (!doc.contains(field)) {
+                return true;
+            }
+            const auto &arr = doc[field];
+            if (!arr.is_array()) {
+                return false;
+            }
+            for (const auto &el : arr.array_range()) {
+                if (!el.is_string()) {
+                    return false;
+                }
+                const size_t idx = find_slot_index(el.as<std::string>());
+                if (idx >= cloned->slots.size()) {
+                    return false;
+                }
+                cloned->slots[idx].required = flag_val;
+            }
+            return true;
+        };
+
+        if (!apply_required_flag("required", true) || !apply_required_flag("optional", false)) {
+            return nullptr;
+        }
+
+        cloned->metadata.parent_version = orig_version;
+        cloned->metadata.version_hash = compute_model_version_hash(*cloned);
+        return cloned;
     } catch (...) {
         return nullptr;
     }

@@ -281,12 +281,15 @@ void classify_node_recursive(
     const SchemaNode *parent,
     const StringInterner &interner,
     const ClassifierConfig &cfg,
+    std::span<const std::string> all_seeds,
     uint32_t total_records,
     std::vector<SlotMetrics> &slots,
+    std::vector<std::vector<std::string>> &slot_values,
     std::unordered_set<std::string> &used_names) {
     if (node.is_virtual_record) {
         for (auto &ch : node.children) {
-            classify_node_recursive(ch, &node, interner, cfg, total_records, slots, used_names);
+            classify_node_recursive(
+                ch, &node, interner, cfg, all_seeds, total_records, slots, slot_values, used_names);
         }
         return;
     }
@@ -359,6 +362,7 @@ void classify_node_recursive(
                 sm.shannon_entropy = cls_entropy;
                 sm.inferred_type = SlotType::CLASS_LIST;
                 slots.push_back(std::move(sm));
+                slot_values.push_back(std::move(dyn_diffs));
                 node.class_slot_id = static_cast<int32_t>(sid);
             }
         }
@@ -369,7 +373,7 @@ void classify_node_recursive(
     node.static_text.clear();
     if (!node.obs.observed_texts.empty()) {
         const float txt_entropy = compute_normalized_entropy(node.obs.observed_texts);
-        const bool seed_hit = matches_any_seed(node.obs.observed_texts, cfg.wanted_seeds);
+        const bool seed_hit = matches_any_seed(node.obs.observed_texts, all_seeds);
         const bool low_entropy = (txt_entropy < cfg.min_slot_entropy);
 
         if (low_entropy && !seed_hit && !node.is_optional) {
@@ -389,6 +393,7 @@ void classify_node_recursive(
             sm.shannon_entropy = txt_entropy;
             sm.inferred_type = st;
             slots.push_back(std::move(sm));
+            slot_values.push_back(node.obs.observed_texts);
             node.text_slot_id = static_cast<int32_t>(sid);
         }
     }
@@ -410,7 +415,7 @@ void classify_node_recursive(
         }
         const uint32_t presence = node.obs.attr_presence_counts.at(attr_name);
         const float attr_entropy = compute_normalized_entropy(vals);
-        const bool seed_hit = matches_any_seed(vals, cfg.wanted_seeds);
+        const bool seed_hit = matches_any_seed(vals, all_seeds);
 
         if (presence == hits && !node.is_optional &&
             attr_entropy < cfg.min_slot_entropy && !seed_hit) {
@@ -428,12 +433,14 @@ void classify_node_recursive(
             sm.shannon_entropy = attr_entropy;
             sm.inferred_type = st;
             slots.push_back(std::move(sm));
+            slot_values.push_back(vals);
             node.dynamic_attrs.emplace_back(attr_name, static_cast<int32_t>(sid));
         }
     }
 
     for (auto &ch : node.children) {
-        classify_node_recursive(ch, &node, interner, cfg, total_records, slots, used_names);
+        classify_node_recursive(
+            ch, &node, interner, cfg, all_seeds, total_records, slots, slot_values, used_names);
     }
 }
 
@@ -502,14 +509,104 @@ SlotType infer_slot_type(std::span<const std::string> values, std::string_view a
     return SlotType::TEXT;
 }
 
+bool value_matches_slot_type(std::string_view value,
+                             SlotType expected_type,
+                             std::string_view attr_name) noexcept {
+    const std::string_view t = trim_ascii(value);
+    if (t.empty()) {
+        return false;
+    }
+    switch (expected_type) {
+        case SlotType::TEXT:
+        case SlotType::CLASS_LIST:
+            return true;
+        case SlotType::URL:
+            return is_url_val(t, attr_name);
+        case SlotType::ISO_DATE:
+            return is_iso_date_val(t);
+        case SlotType::CURRENCY:
+            return is_currency_val(t);
+        case SlotType::NUMBER:
+            return is_number_val(t);
+    }
+    return true;
+}
+
+std::string_view slot_type_name(SlotType t) noexcept {
+    switch (t) {
+        case SlotType::TEXT:       return "TEXT";
+        case SlotType::NUMBER:     return "NUMBER";
+        case SlotType::CURRENCY:   return "CURRENCY";
+        case SlotType::URL:        return "URL";
+        case SlotType::ISO_DATE:   return "ISO_DATE";
+        case SlotType::CLASS_LIST: return "CLASS_LIST";
+    }
+    return "TEXT";
+}
+
 std::vector<SlotMetrics> classify_schema(
     SchemaNode &root,
     const StringInterner &interner,
     const ClassifierConfig &cfg,
-    uint32_t total_records) {
+    uint32_t total_records,
+    std::vector<std::pair<std::string, std::string>> *out_aliases) {
+    std::vector<std::string> all_seeds = cfg.wanted_seeds;
+    for (const auto &ls : cfg.labeled_seeds) {
+        for (const auto &v : ls.values) {
+            if (!v.empty()) {
+                all_seeds.push_back(v);
+            }
+        }
+    }
+
     std::vector<SlotMetrics> slots;
+    std::vector<std::vector<std::string>> slot_values;
     std::unordered_set<std::string> used_names;
-    classify_node_recursive(root, nullptr, interner, cfg, total_records, slots, used_names);
+    classify_node_recursive(
+        root, nullptr, interner, cfg, all_seeds, total_records, slots, slot_values, used_names);
+
+    if (!cfg.labeled_seeds.empty() && !slots.empty()) {
+        std::vector<bool> slot_bound(slots.size(), false);
+        for (const auto &ls : cfg.labeled_seeds) {
+            if (ls.slot_name.empty() || ls.values.empty()) {
+                continue;
+            }
+            size_t best_slot = slots.size();
+            int best_score = 0;
+            for (size_t i = 0; i < slots.size(); ++i) {
+                if (slot_bound[i]) continue;
+                int score = 0;
+                for (const auto &sv : ls.values) {
+                    const std::string_view needle = trim_ascii(sv);
+                    if (needle.empty()) continue;
+                    for (const auto &obs : slot_values[i]) {
+                        const std::string_view hay = trim_ascii(obs);
+                        if (hay == needle) {
+                            score += 100;
+                        } else if (hay.find(needle) != std::string_view::npos) {
+                            score += 10;
+                        }
+                    }
+                }
+                if (score > best_score) {
+                    best_score = score;
+                    best_slot = i;
+                }
+            }
+
+            if (best_slot < slots.size()) {
+                slot_bound[best_slot] = true;
+                const std::string orig_name = slots[best_slot].name;
+                used_names.erase(orig_name);
+                const std::string new_name = allocate_unique_name(ls.slot_name, used_names);
+                slots[best_slot].name = new_name;
+                if (out_aliases != nullptr && new_name != orig_name) {
+                    out_aliases->emplace_back(orig_name, new_name);
+                }
+            }
+        }
+    }
+
     return slots;
 }
 

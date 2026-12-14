@@ -2,11 +2,13 @@
 
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/unordered_map.h>
 #include <nanobind/stl/vector.h>
 
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace nb = nanobind;
@@ -32,6 +34,30 @@ public:
         std::string out(raw);
         eidos_free_string(raw);
         return out;
+    }
+
+    [[nodiscard]] std::string extract_html_with_diagnostics(
+        const std::string &html,
+        float min_required_fill_rate,
+        float min_type_conformance,
+        uint8_t max_simhash_hamming,
+        uint32_t min_record_count,
+        float max_cardinality_drop_ratio) const {
+        eidos_diag_config_t dcfg = eidos_default_diag_config();
+        dcfg.min_required_fill_rate = min_required_fill_rate;
+        dcfg.min_type_conformance = min_type_conformance;
+        dcfg.max_simhash_hamming = max_simhash_hamming;
+        dcfg.min_record_count = min_record_count;
+        dcfg.max_cardinality_drop_ratio = max_cardinality_drop_ratio;
+        char *raw = eidos_extract_html_with_diag(model_.get(), html.data(), html.size(), &dcfg);
+        if (!raw) throw std::runtime_error("Diagnostic extraction failed");
+        std::string out(raw);
+        eidos_free_string(raw);
+        return out;
+    }
+
+    [[nodiscard]] PyModel bind_slots(const std::string &mapping_json) const {
+        return PyModel(UniqueModel(eidos_bind_slots(model_.get(), mapping_json.data(), mapping_json.size())));
     }
 
     [[nodiscard]] std::string emit_template(const std::string &dialect) const {
@@ -68,7 +94,8 @@ PyModel fit_html(const std::vector<std::string> &html_docs,
                  uint8_t simhash_max_hamming,
                  bool ignore_hashed_classes,
                  float min_slot_entropy,
-                 const std::vector<std::string> &wanted_seeds) {
+                 const std::vector<std::string> &wanted_seeds,
+                 const std::unordered_map<std::string, std::vector<std::string>> &labeled_seeds) {
     eidos_config_t cfg = eidos_default_config();
     cfg.similarity_threshold = similarity_threshold;
     cfg.simhash_max_hamming = simhash_max_hamming;
@@ -81,6 +108,24 @@ PyModel fit_html(const std::vector<std::string> &html_docs,
     cfg.wanted_seeds = seed_ptrs.empty() ? nullptr : seed_ptrs.data();
     cfg.wanted_seeds_count = seed_ptrs.size();
 
+    std::vector<std::vector<const char *>> labeled_val_ptrs;
+    std::vector<eidos_labeled_seed_t> labeled_structs;
+    labeled_val_ptrs.reserve(labeled_seeds.size());
+    labeled_structs.reserve(labeled_seeds.size());
+    for (const auto &[k, vals] : labeled_seeds) {
+        std::vector<const char *> vptrs;
+        vptrs.reserve(vals.size());
+        for (const auto &v : vals) vptrs.push_back(v.c_str());
+        labeled_val_ptrs.push_back(std::move(vptrs));
+        eidos_labeled_seed_t ls{};
+        ls.slot_name = k.c_str();
+        ls.values = labeled_val_ptrs.back().data();
+        ls.values_count = labeled_val_ptrs.back().size();
+        labeled_structs.push_back(ls);
+    }
+    cfg.labeled_seeds = labeled_structs.empty() ? nullptr : labeled_structs.data();
+    cfg.labeled_seeds_count = labeled_structs.size();
+
     std::vector<const char *> ptrs;
     std::vector<size_t> lens;
     ptrs.reserve(html_docs.size());
@@ -90,6 +135,27 @@ PyModel fit_html(const std::vector<std::string> &html_docs,
         lens.push_back(s.size());
     }
     return PyModel(UniqueModel(eidos_fit_html(ptrs.data(), lens.data(), ptrs.size(), &cfg)));
+}
+
+std::string distill_html(const std::string &html,
+                         uint32_t top_k_containers,
+                         uint32_t max_instances_per_container,
+                         uint32_t max_text_chars,
+                         size_t max_output_bytes,
+                         bool ignore_hashed_classes,
+                         const std::string &format) {
+    eidos_distill_config_t cfg = eidos_default_distill_config();
+    cfg.top_k_containers = top_k_containers;
+    cfg.max_instances_per_container = max_instances_per_container;
+    cfg.max_text_chars = max_text_chars;
+    cfg.max_output_bytes = max_output_bytes;
+    cfg.ignore_hashed_classes = ignore_hashed_classes;
+    cfg.format = (format == "json") ? EIDOS_DISTILL_JSON : EIDOS_DISTILL_HTML;
+    char *raw = eidos_distill_html(html.data(), html.size(), &cfg);
+    if (!raw) throw std::runtime_error("Distillation failed");
+    std::string out(raw);
+    eidos_free_string(raw);
+    return out;
 }
 
 PyModel load_rules_json(const std::string &rules_json) {
@@ -103,6 +169,14 @@ NB_MODULE(eidos_py, m) {
 
     nb::class_<PyModel>(m, "Model")
         .def("extract_html_json", &PyModel::extract_html_json, nb::arg("html"))
+        .def("extract_html_with_diagnostics", &PyModel::extract_html_with_diagnostics,
+             nb::arg("html"),
+             nb::arg("min_required_fill_rate") = 0.90f,
+             nb::arg("min_type_conformance") = 0.80f,
+             nb::arg("max_simhash_hamming") = 0,
+             nb::arg("min_record_count") = 1,
+             nb::arg("max_cardinality_drop_ratio") = 0.0f)
+        .def("bind_slots", &PyModel::bind_slots, nb::arg("mapping_json"))
         .def("emit_template", &PyModel::emit_template, nb::arg("dialect") = "jinja2")
         .def("save_rules_json", &PyModel::save_rules_json)
         .def("export_xsel2_spec", &PyModel::export_xsel2_spec);
@@ -113,6 +187,15 @@ NB_MODULE(eidos_py, m) {
           nb::arg("simhash_max_hamming") = 12,
           nb::arg("ignore_hashed_classes") = true,
           nb::arg("min_slot_entropy") = 0.05f,
-          nb::arg("wanted_seeds") = std::vector<std::string>{});
+          nb::arg("wanted_seeds") = std::vector<std::string>{},
+          nb::arg("labeled_seeds") = std::unordered_map<std::string, std::vector<std::string>>{});
+    m.def("distill_html", &distill_html,
+          nb::arg("html"),
+          nb::arg("top_k_containers") = 3,
+          nb::arg("max_instances_per_container") = 2,
+          nb::arg("max_text_chars") = 120,
+          nb::arg("max_output_bytes") = 16384,
+          nb::arg("ignore_hashed_classes") = true,
+          nb::arg("format") = "html");
     m.def("load_rules_json", &load_rules_json, nb::arg("rules_json"));
 }

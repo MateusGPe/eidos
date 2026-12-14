@@ -431,12 +431,14 @@ std::vector<uint32_t> build_lcp_array(std::span<const uint32_t> seq,
     return lcp;
 }
 
-std::optional<ContainerCandidate> discover_records(
+std::vector<ContainerCandidate> discover_top_candidates(
     const std::vector<FlatDom> &doms,
     const StringInterner &interner,
-    const MdrConfig &cfg) {
-    if (doms.empty()) {
-        return std::nullopt;
+    const MdrConfig &cfg,
+    size_t max_candidates) {
+    std::vector<ContainerCandidate> ranked;
+    if (doms.empty() || max_candidates == 0) {
+        return ranked;
     }
 
     struct GroupedCandidate {
@@ -484,7 +486,7 @@ std::optional<ContainerCandidate> discover_records(
         }
     }
 
-    std::optional<ContainerCandidate> best;
+    ranked.reserve(groups.size());
     for (auto &[key, grp] : groups) {
         if (grp.instances.size() < 2) {
             continue;
@@ -504,19 +506,35 @@ std::optional<ContainerCandidate> discover_records(
             score *= 0.25;
         }
 
-        if (!best.has_value() || score > best->score) {
-            ContainerCandidate cand;
-            cand.stride = grp.stride;
-            cand.instances = std::move(grp.instances);
-            cand.score = score;
-            cand.is_doc_root_fallback = false;
-            cand.container_node_per_doc = std::move(grp.container_node_per_doc);
-            best = std::move(cand);
-        }
+        ContainerCandidate cand;
+        cand.stride = grp.stride;
+        cand.instances = std::move(grp.instances);
+        cand.score = score;
+        cand.is_doc_root_fallback = false;
+        cand.container_node_per_doc = std::move(grp.container_node_per_doc);
+        ranked.push_back(std::move(cand));
     }
 
-    if (best.has_value()) {
-        return best;
+    std::sort(ranked.begin(), ranked.end(), [](const ContainerCandidate &a, const ContainerCandidate &b) {
+        return a.score > b.score;
+    });
+    if (ranked.size() > max_candidates) {
+        ranked.resize(max_candidates);
+    }
+    return ranked;
+}
+
+std::optional<ContainerCandidate> discover_records(
+    const std::vector<FlatDom> &doms,
+    const StringInterner &interner,
+    const MdrConfig &cfg) {
+    if (doms.empty()) {
+        return std::nullopt;
+    }
+
+    auto top = discover_top_candidates(doms, interner, cfg, 1);
+    if (!top.empty()) {
+        return std::move(top.front());
     }
 
     // Multi-document root alignment fallback for detail pages (2+ docs, no repeating list)

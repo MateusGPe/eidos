@@ -137,4 +137,75 @@ if(rc EQUAL 0)
   message(FATAL_ERROR "Expected non-zero exit code for missing model file")
 endif()
 
-file(REMOVE "${RULES_FILE}")
+# 7. New primitives: --labeled-seed, bind, extract --diagnostics / --strict (exit 2), distill
+set(LABELED_RULES "${WORK_DIR}/cli_labeled_rules.json")
+set(BOUND_RULES "${WORK_DIR}/cli_bound_rules.json")
+set(MAP_FILE "${WORK_DIR}/cli_bind_map.json")
+set(DRIFT_HTML "${WORK_DIR}/cli_drift.html")
+file(WRITE "${MAP_FILE}" "{\"required\":[\"product_name\",\"cost\"]}")
+file(WRITE "${DRIFT_HTML}" "<html><body><h1>404 Not Found</h1></body></html>")
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" fit "${FIXTURES_DIR}/01_ecommerce_cards_train.html"
+          --labeled-seed "product_name=Mechanical Keyboard"
+          --labeled-seed "cost=\$129.00"
+          -o "${LABELED_RULES}"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT EXISTS "${LABELED_RULES}")
+  message(FATAL_ERROR "eidos fit --labeled-seed failed (${rc}): ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" bind --model "${LABELED_RULES}" --map "${MAP_FILE}" -o "${BOUND_RULES}"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT EXISTS "${BOUND_RULES}")
+  message(FATAL_ERROR "eidos bind failed (${rc}): ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract --model "${BOUND_RULES}" --diagnostics "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"healthy\":true" OR NOT out MATCHES "\"product_name\"")
+  message(FATAL_ERROR "eidos extract --diagnostics (healthy) failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract --model "${BOUND_RULES}" --diagnostics "${DRIFT_HTML}"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 2 OR NOT out MATCHES "\"healthy\":false")
+  message(FATAL_ERROR "eidos extract --diagnostics (drift) expected exit 2, got ${rc}: ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract --model "${BOUND_RULES}" --strict "${DRIFT_HTML}"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 2 OR NOT out MATCHES "^\\{\"records\":\\[\\]\\}")
+  message(FATAL_ERROR "eidos extract --strict (drift) expected exit 2 and records JSON, got ${rc}: ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" distill "${FIXTURES_DIR}/01_ecommerce_cards_train.html" --format json
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"mode\":\"candidates\"")
+  message(FATAL_ERROR "eidos distill --format json failed (${rc}): ${out} ${err}")
+endif()
+
+file(REMOVE "${RULES_FILE}" "${LABELED_RULES}" "${BOUND_RULES}" "${MAP_FILE}" "${DRIFT_HTML}")

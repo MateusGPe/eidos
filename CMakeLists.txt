@@ -37,6 +37,7 @@ set(EIDOS_CORE_SOURCES
   src/aligner_stm.cpp
   src/classifier.cpp
   src/evaluator.cpp
+  src/distiller.cpp
   src/rule_compiler.cpp
   src/template_emitter.cpp
 )

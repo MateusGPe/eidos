@@ -27,6 +27,7 @@ struct SlotMetrics {
     float coverage = 0.0f;
     float shannon_entropy = 0.0f;
     SlotType inferred_type = SlotType::TEXT;
+    bool required = false;
 };
 
 struct NodeObservations {

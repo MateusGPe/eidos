@@ -92,9 +92,29 @@ eidos_model_t *eidos_fit_trees(
 ```c
 char *eidos_extract_html_json(const eidos_model_t *model, const char *html, size_t len);
 char *eidos_extract_tree_json(const eidos_model_t *model, const lq_document_t *doc);
+
+eidos_diag_config_t eidos_default_diag_config(void);
+char *eidos_extract_html_with_diag(
+    const eidos_model_t *model, const char *html, size_t len, const eidos_diag_config_t *diag_cfg);
+char *eidos_extract_tree_with_diag(
+    const eidos_model_t *model, const lq_document_t *doc, const eidos_diag_config_t *diag_cfg);
 ```
 
-Returns a newly allocated NUL-terminated JSON string `{"records":[...]}`. Free with `eidos_free_string()`.
+- `eidos_extract_*_json`: Returns `{"records":[...]}`.
+- `eidos_extract_*_with_diag`: Returns `{"records":[...],"diagnostics":{...}}` with container anchor health, SimHash drift, per-slot fill rate & type conformance, cardinality delta, and deterministic Exam Gate verdicts (`healthy`, `failed_gates`). Free with `eidos_free_string()`.
+
+### Semantic Slot Binding & DOM Distillation
+
+```c
+eidos_model_t *eidos_bind_slots(const eidos_model_t *model, const char *mapping_json, size_t len);
+
+eidos_distill_config_t eidos_default_distill_config(void);
+char *eidos_distill_html(const char *html, size_t len, const eidos_distill_config_t *cfg);
+char *eidos_distill_tree(const lq_document_t *doc, const eidos_distill_config_t *cfg);
+```
+
+- `eidos_bind_slots`: Returns a new immutable `eidos_model_t *` with renamed slots, updated `slot_aliases`, `required` flags, and `parent_version` chained to the original `version_hash` (returns `NULL` on invalid mapping).
+- `eidos_distill_html` / `eidos_distill_tree`: Strips `<script>`, `<style>`, `<svg>`, comments, and hashed classes, collapsing repeating containers into a compact HTML or JSON candidate digest. Free with `eidos_free_string()`.
 
 ### Template Emission
 

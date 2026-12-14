@@ -27,6 +27,18 @@ public:
         return out;
     }
 
+    [[nodiscard]] std::string extractHtmlWithDiagnostics(const std::string &html) const {
+        char *raw = eidos_extract_html_with_diag(model_.get(), html.data(), html.size(), nullptr);
+        if (!raw) return "{\"records\":[],\"diagnostics\":{\"healthy\":false}}";
+        std::string out(raw);
+        eidos_free_string(raw);
+        return out;
+    }
+
+    [[nodiscard]] WasmModel bindSlots(const std::string &mappingJson) const {
+        return WasmModel(UniqueModel(eidos_bind_slots(model_.get(), mappingJson.data(), mappingJson.size())));
+    }
+
     [[nodiscard]] std::string emitTemplate(int dialect) const {
         const auto d = (dialect == 1) ? EIDOS_TEMPLATE_MUSTACHE : EIDOS_TEMPLATE_JINJA2;
         char *raw = eidos_emit_template(model_.get(), d);
@@ -69,14 +81,27 @@ WasmModel fitHtmlBatch(const std::vector<std::string> &html_docs) {
     return WasmModel(UniqueModel(eidos_fit_html(ptrs.data(), lens.data(), ptrs.size(), &cfg)));
 }
 
+std::string distillHtml(const std::string &html, const std::string &format) {
+    eidos_distill_config_t cfg = eidos_default_distill_config();
+    cfg.format = (format == "json") ? EIDOS_DISTILL_JSON : EIDOS_DISTILL_HTML;
+    char *raw = eidos_distill_html(html.data(), html.size(), &cfg);
+    if (!raw) return {};
+    std::string out(raw);
+    eidos_free_string(raw);
+    return out;
+}
+
 } // namespace
 
 EMSCRIPTEN_BINDINGS(eidos_wasm) {
     emscripten::register_vector<std::string>("StringList");
     emscripten::class_<WasmModel>("EidosModel")
         .function("extractHtmlJson", &WasmModel::extractHtmlJson)
+        .function("extractHtmlWithDiagnostics", &WasmModel::extractHtmlWithDiagnostics)
+        .function("bindSlots", &WasmModel::bindSlots)
         .function("emitTemplate", &WasmModel::emitTemplate)
         .function("saveRulesJson", &WasmModel::saveRulesJson)
         .function("exportXsel2Spec", &WasmModel::exportXsel2Spec);
     emscripten::function("fitHtmlBatch", &fitHtmlBatch);
+    emscripten::function("distillHtml", &distillHtml);
 }

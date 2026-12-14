@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -64,6 +65,8 @@ void print_usage() {
         << "Commands:\n"
         << "  fit           Induce a reusable extraction schema (rules.json) from HTML example(s)\n"
         << "  extract       Extract structured JSON records from an HTML document using a model\n"
+        << "  bind          Rename slots and set required/optional flags on an existing model\n"
+        << "  distill       Emit a token-minimized structural HTML or JSON digest of a page\n"
         << "  template      Emit a reduced Jinja2 or Mustache HTML template from a model\n"
         << "  export-xsel2  Export a runnable xsel2 DSL pipeline from a model\n"
         << "  help          Show general help or detailed help for a specific command\n\n"
@@ -95,6 +98,8 @@ void print_help_fit() {
         << "  -o, --output <rules.json>  Write induced model JSON to file (default: stdout)\n"
         << "  --seed <str>               Wanted seed string to guide container/slot discovery\n"
         << "                             (repeatable; AutoScraper-style example text)\n"
+        << "  --labeled-seed <k=v>       Labeled seed (slot_name=example_value) to guide discovery\n"
+        << "                             and bind semantic slot names (repeatable)\n"
         << "  --similarity <float>       Minimum structural similarity threshold in [0.0, 1.0]\n"
         << "                             (default: 0.65)\n"
         << "  --simhash-hamming <n>      Maximum SimHash Hamming distance in bits for clustering\n"
@@ -116,7 +121,7 @@ void print_help_fit() {
 void print_help_extract() {
     std::cout
         << "Usage:\n"
-        << "  eidos extract --model <rules.json> <html_file|->\n\n"
+        << "  eidos extract --model <rules.json> [--diagnostics] [--strict] <html_file|->\n\n"
         << "Description:\n"
         << "  Applies a previously induced model (rules.json) to an HTML document and\n"
         << "  prints extracted records to stdout as JSON: {\"records\": [...]}.\n\n"
@@ -124,13 +129,46 @@ void print_help_extract() {
         << "  <html_file|->              Input HTML file path, or '-' to read HTML from stdin\n\n"
         << "Options:\n"
         << "  -m, --model <rules.json>   Path to the induced rules JSON file (required)\n"
+        << "  --diagnostics              Include drift/health telemetry and enforce Exam Gates\n"
+        << "  --strict                   Enforce Exam Gates (exit 2 on failure) with normal output\n"
         << "  -h, --help                 Show this help message and exit\n\n"
         << "Exit Codes:\n"
-        << "  0  Extraction succeeded and JSON was written to stdout\n"
-        << "  1  Invalid arguments, unreadable model/HTML, or extraction failure\n\n"
+        << "  0  Extraction succeeded (and Exam Gates passed when --diagnostics/--strict is set)\n"
+        << "  1  Invalid arguments, unreadable model/HTML, or extraction failure\n"
+        << "  2  Exam Gate failure (drift, missing container, or required slot / type violation)\n\n"
         << "Examples:\n"
         << "  eidos extract --model rules.json test.html\n"
+        << "  eidos extract --model rules.json --diagnostics test.html\n"
         << "  cat test.html | eidos extract -m rules.json -\n";
+}
+
+void print_help_distill() {
+    std::cout
+        << "Usage:\n"
+        << "  eidos distill <html_file|-> [options]\n\n"
+        << "Description:\n"
+        << "  Produces a token-minimized structural HTML or JSON digest of an HTML document.\n\n"
+        << "Options:\n"
+        << "  --format <html|json>       Output format (default: html)\n"
+        << "  --top-k <n>                Maximum candidate containers to keep (default: 3)\n"
+        << "  --max-instances <n>        Sample instances per repeating container (default: 2)\n"
+        << "  --max-text <n>             Max characters per text node (default: 120)\n"
+        << "  --max-bytes <n>            Maximum output size in bytes (default: 16384)\n"
+        << "  --keep-hashed-classes      Retain CSS-in-JS / utility hash classes\n"
+        << "  -h, --help                 Show this help message and exit\n";
+}
+
+void print_help_bind() {
+    std::cout
+        << "Usage:\n"
+        << "  eidos bind --model <rules.json> --map <file|json> [-o <out.json>]\n\n"
+        << "Description:\n"
+        << "  Applies semantic slot renames and required/optional flags to a rules.json model.\n\n"
+        << "Options:\n"
+        << "  -m, --model <rules.json>   Input rules JSON file (required)\n"
+        << "  --map <file|json>          Mapping JSON string or path to JSON file (required)\n"
+        << "  -o, --output <out.json>    Write updated rules JSON to file (default: stdout)\n"
+        << "  -h, --help                 Show this help message and exit\n";
 }
 
 void print_help_template() {
@@ -182,6 +220,14 @@ int cmd_help(int argc, char **argv) {
         print_help_extract();
         return 0;
     }
+    if (topic == "bind") {
+        print_help_bind();
+        return 0;
+    }
+    if (topic == "distill") {
+        print_help_distill();
+        return 0;
+    }
     if (topic == "template") {
         print_help_template();
         return 0;
@@ -218,6 +264,7 @@ int cmd_fit(int argc, char **argv) {
     std::string out_path;
     std::vector<std::string> html_files;
     std::vector<std::string> seed_storage;
+    std::map<std::string, std::vector<std::string>> labeled_seed_map;
 
     for (int i = 2; i < argc; ++i) {
         const std::string_view arg = argv[i];
@@ -233,6 +280,18 @@ int cmd_fit(int argc, char **argv) {
                 return 1;
             }
             seed_storage.emplace_back(argv[++i]);
+        } else if (arg == "--labeled-seed") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: missing argument for --labeled-seed\n";
+                return 1;
+            }
+            const std::string_view kv = argv[++i];
+            const size_t eq = kv.find('=');
+            if (eq == std::string_view::npos || eq == 0 || eq + 1 >= kv.size()) {
+                std::cerr << "Error: --labeled-seed must be formatted as slot_name=value\n";
+                return 1;
+            }
+            labeled_seed_map[std::string(kv.substr(0, eq))].emplace_back(kv.substr(eq + 1));
         } else if (arg == "--similarity") {
             if (i + 1 >= argc) {
                 std::cerr << "Error: missing argument for --similarity\n";
@@ -297,6 +356,26 @@ int cmd_fit(int argc, char **argv) {
     cfg.wanted_seeds = seed_ptrs.empty() ? nullptr : seed_ptrs.data();
     cfg.wanted_seeds_count = seed_ptrs.size();
 
+    std::vector<std::vector<const char *>> labeled_val_ptrs;
+    std::vector<eidos_labeled_seed_t> labeled_structs;
+    labeled_val_ptrs.reserve(labeled_seed_map.size());
+    labeled_structs.reserve(labeled_seed_map.size());
+    for (const auto &[sname, vals] : labeled_seed_map) {
+        std::vector<const char *> vptrs;
+        vptrs.reserve(vals.size());
+        for (const auto &v : vals) {
+            vptrs.push_back(v.c_str());
+        }
+        labeled_val_ptrs.push_back(std::move(vptrs));
+        eidos_labeled_seed_t ls{};
+        ls.slot_name = sname.c_str();
+        ls.values = labeled_val_ptrs.back().data();
+        ls.values_count = labeled_val_ptrs.back().size();
+        labeled_structs.push_back(ls);
+    }
+    cfg.labeled_seeds = labeled_structs.empty() ? nullptr : labeled_structs.data();
+    cfg.labeled_seeds_count = labeled_structs.size();
+
     UniqueModel model(eidos_fit_html(ptrs.data(), lens.data(), ptrs.size(), &cfg));
     if (!model) {
         std::cerr << "Error: failed to induce schema from provided HTML document(s)\n";
@@ -321,6 +400,8 @@ int cmd_fit(int argc, char **argv) {
 int cmd_extract(int argc, char **argv) {
     std::string model_path;
     std::string html_path;
+    bool diagnostics = false;
+    bool strict = false;
 
     for (int i = 2; i < argc; ++i) {
         const std::string_view arg = argv[i];
@@ -330,6 +411,10 @@ int cmd_extract(int argc, char **argv) {
                 return 1;
             }
             model_path = argv[++i];
+        } else if (arg == "--diagnostics") {
+            diagnostics = true;
+        } else if (arg == "--strict") {
+            strict = true;
         } else if (arg == "-h" || arg == "--help") {
             print_help_extract();
             return 0;
@@ -357,12 +442,182 @@ int cmd_extract(int argc, char **argv) {
         return 1;
     }
 
+    if (diagnostics || strict) {
+        UniqueCString diag_out(eidos_extract_html_with_diag(model.get(), html.data(), html.size(), nullptr));
+        if (!diag_out) {
+            std::cerr << "Error: extraction failed\n";
+            return 1;
+        }
+        const std::string_view diag_sv(diag_out.get());
+        const bool unhealthy = diag_sv.find("\"diagnostics\":{\"healthy\":false") != std::string_view::npos;
+        if (diagnostics) {
+            std::cout << diag_sv << "\n";
+        } else {
+            UniqueCString rec_out(eidos_extract_html_json(model.get(), html.data(), html.size()));
+            if (!rec_out) {
+                std::cerr << "Error: extraction failed\n";
+                return 1;
+            }
+            std::cout << rec_out.get() << "\n";
+        }
+        return unhealthy ? 2 : 0;
+    }
+
     UniqueCString json_out(eidos_extract_html_json(model.get(), html.data(), html.size()));
     if (!json_out) {
         std::cerr << "Error: extraction failed\n";
         return 1;
     }
     std::cout << json_out.get() << "\n";
+    return 0;
+}
+
+int cmd_distill(int argc, char **argv) {
+    eidos_distill_config_t cfg = eidos_default_distill_config();
+    std::string html_path;
+
+    for (int i = 2; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        if (arg == "--format") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: missing argument for --format\n";
+                return 1;
+            }
+            const std::string_view fmt = argv[++i];
+            if (fmt == "html") {
+                cfg.format = EIDOS_DISTILL_HTML;
+            } else if (fmt == "json") {
+                cfg.format = EIDOS_DISTILL_JSON;
+            } else {
+                std::cerr << "Error: unknown format '" << fmt << "' (expected html or json)\n";
+                return 1;
+            }
+        } else if (arg == "--top-k") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: missing argument for --top-k\n";
+                return 1;
+            }
+            cfg.top_k_containers = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        } else if (arg == "--max-instances") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: missing argument for --max-instances\n";
+                return 1;
+            }
+            cfg.max_instances_per_container = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        } else if (arg == "--max-text") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: missing argument for --max-text\n";
+                return 1;
+            }
+            cfg.max_text_chars = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        } else if (arg == "--max-bytes") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: missing argument for --max-bytes\n";
+                return 1;
+            }
+            cfg.max_output_bytes = static_cast<size_t>(std::strtoull(argv[++i], nullptr, 10));
+        } else if (arg == "--keep-hashed-classes") {
+            cfg.ignore_hashed_classes = false;
+        } else if (arg == "-h" || arg == "--help") {
+            print_help_distill();
+            return 0;
+        } else if (arg.starts_with("-") && arg != "-") {
+            std::cerr << "Error: unknown option '" << arg << "'\n";
+            return 1;
+        } else {
+            html_path = std::string(arg);
+        }
+    }
+
+    if (html_path.empty()) {
+        std::cerr << "Error: 'distill' requires <html_file|->\n";
+        return 1;
+    }
+
+    std::string html;
+    if (!read_file_bytes(html_path, html)) {
+        std::cerr << "Error: cannot read HTML file '" << html_path << "'\n";
+        return 1;
+    }
+
+    UniqueCString out(eidos_distill_html(html.data(), html.size(), &cfg));
+    if (!out) {
+        std::cerr << "Error: distillation failed\n";
+        return 1;
+    }
+    std::cout << out.get() << "\n";
+    return 0;
+}
+
+int cmd_bind(int argc, char **argv) {
+    std::string model_path;
+    std::string map_arg;
+    std::string out_path;
+
+    for (int i = 2; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        if (arg == "--model" || arg == "-m") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: missing argument for " << arg << "\n";
+                return 1;
+            }
+            model_path = argv[++i];
+        } else if (arg == "--map") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: missing argument for --map\n";
+                return 1;
+            }
+            map_arg = argv[++i];
+        } else if (arg == "--output" || arg == "-o") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: missing argument for " << arg << "\n";
+                return 1;
+            }
+            out_path = argv[++i];
+        } else if (arg == "-h" || arg == "--help") {
+            print_help_bind();
+            return 0;
+        } else {
+            std::cerr << "Error: unknown option '" << arg << "'\n";
+            return 1;
+        }
+    }
+
+    if (model_path.empty() || map_arg.empty()) {
+        std::cerr << "Error: 'bind' requires --model <rules.json> and --map <file|json>\n";
+        return 1;
+    }
+
+    UniqueModel model = load_model_from_file(model_path);
+    if (!model) {
+        return 1;
+    }
+
+    std::string map_json;
+    if (!map_arg.empty() && map_arg.front() == '{') {
+        map_json = map_arg;
+    } else if (!read_file_bytes(map_arg, map_json)) {
+        std::cerr << "Error: cannot read mapping file '" << map_arg << "'\n";
+        return 1;
+    }
+
+    UniqueModel bound(eidos_bind_slots(model.get(), map_json.data(), map_json.size()));
+    if (!bound) {
+        std::cerr << "Error: invalid slot binding mapping\n";
+        return 1;
+    }
+
+    UniqueCString rules(eidos_save_rules_json(bound.get()));
+    if (!rules) {
+        std::cerr << "Error: failed to serialize bound model\n";
+        return 1;
+    }
+    if (out_path.empty()) {
+        std::cout << rules.get() << "\n";
+    } else if (!write_file_bytes(out_path, rules.get())) {
+        std::cerr << "Error: failed to write rules to '" << out_path << "'\n";
+        return 1;
+    }
     return 0;
 }
 
@@ -483,6 +738,12 @@ int main(int argc, char **argv) {
     }
     if (subcmd == "extract") {
         return cmd_extract(argc, argv);
+    }
+    if (subcmd == "bind") {
+        return cmd_bind(argc, argv);
+    }
+    if (subcmd == "distill") {
+        return cmd_distill(argc, argv);
     }
     if (subcmd == "template") {
         return cmd_template(argc, argv);

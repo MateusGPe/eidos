@@ -24,6 +24,21 @@ struct ContainerSpec {
     std::vector<AnchorStep> anchor_path;
 };
 
+struct ModelBaseline {
+    uint64_t centroid_simhash = 0;
+    uint32_t train_doc_count = 0;
+    uint32_t train_record_count_min = 0;
+    uint32_t train_record_count_max = 0;
+    uint32_t train_record_count_total = 0;
+    bool has_baseline = false;
+};
+
+struct ModelMetadata {
+    std::string version_hash;
+    std::string parent_version;
+    std::vector<std::pair<std::string, std::string>> slot_aliases;
+};
+
 struct CompiledModel {
     float similarity_threshold = 0.65f;
     uint8_t simhash_max_hamming = 12;
@@ -35,6 +50,8 @@ struct CompiledModel {
     ContainerSpec container;
     SchemaNode record_schema;
     std::vector<SlotMetrics> slots;
+    ModelBaseline baseline;
+    ModelMetadata metadata;
 };
 
 } // namespace eidos

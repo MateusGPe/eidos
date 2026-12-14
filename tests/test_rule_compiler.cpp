@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "eidos.h"
+#include "rule_compiler.hpp"
 #include <jsoncons/json.hpp>
 
 #include <string>
@@ -129,4 +130,97 @@ TEST_CASE("export_xsel2_spec generates valid runnable xsel2 DSL", "[rule_compile
     REQUIRE(dsl.find("classes() -> \"card_classes\"") != std::string::npos);
 
     eidos_free_model(model);
+}
+
+TEST_CASE("rules.json supports legacy v1 loading and round-trips baseline, metadata, and required flags", "[rule_compiler]") {
+    // 1. Legacy v1 JSON without baseline, metadata, or required loads cleanly
+    const std::string legacy_v1 = R"({
+        "version": 1,
+        "similarity_threshold": 0.65,
+        "simhash_max_hamming": 12,
+        "ignore_hashed_classes": true,
+        "min_slot_entropy": 0.05,
+        "stride": 1,
+        "is_doc_root_fallback": false,
+        "container": {"tag_name": "ul", "static_classes": [], "static_attrs": [], "anchor_path": []},
+        "record_schema": {"tag_name": "li", "text_slot_id": 0},
+        "slots": [{"slot_id": 0, "name": "item", "coverage": 1.0, "shannon_entropy": 1.0, "inferred_type": 0}]
+    })";
+    auto legacy_model = eidos::load_rules_json(legacy_v1);
+    REQUIRE(legacy_model != nullptr);
+    REQUIRE_FALSE(legacy_model->baseline.has_baseline);
+    REQUIRE(legacy_model->slots.size() == 1);
+    REQUIRE_FALSE(legacy_model->slots[0].required);
+    REQUIRE(legacy_model->metadata.version_hash.size() == 16);
+    REQUIRE(legacy_model->metadata.parent_version.empty());
+
+    // 2. Fitted model populates baseline and deterministic version_hash
+    const std::string html =
+        "<ul class=\"list\"><li>Alpha</li><li>Beta</li><li>Gamma</li></ul>";
+    const char *docs[] = {html.data()};
+    const size_t lens[] = {html.size()};
+    const eidos_config_t cfg = eidos_default_config();
+
+    eidos_model_t *fitted_a = eidos_fit_html(docs, lens, 1, &cfg);
+    eidos_model_t *fitted_b = eidos_fit_html(docs, lens, 1, &cfg);
+    REQUIRE(fitted_a != nullptr);
+    REQUIRE(fitted_b != nullptr);
+    REQUIRE(fitted_a->compiled->baseline.has_baseline);
+    REQUIRE(fitted_a->compiled->baseline.train_doc_count == 1);
+    REQUIRE(fitted_a->compiled->baseline.train_record_count_min == 3);
+    REQUIRE(fitted_a->compiled->baseline.train_record_count_max == 3);
+    REQUIRE(fitted_a->compiled->baseline.train_record_count_total == 3);
+    REQUIRE(fitted_a->compiled->baseline.centroid_simhash != 0);
+    REQUIRE(fitted_a->compiled->metadata.version_hash.size() == 16);
+    REQUIRE(fitted_a->compiled->metadata.version_hash == fitted_b->compiled->metadata.version_hash);
+
+    // 3. Modifying slot required flag or name changes version_hash
+    auto modified = std::make_unique<eidos::CompiledModel>(*fitted_a->compiled);
+    modified->slots[0].required = true;
+    modified->metadata.parent_version = fitted_a->compiled->metadata.version_hash;
+    modified->metadata.slot_aliases.emplace_back(modified->slots[0].name, "label");
+    modified->slots[0].name = "label";
+    modified->metadata.version_hash = eidos::compute_model_version_hash(*modified);
+    REQUIRE(modified->metadata.version_hash != fitted_a->compiled->metadata.version_hash);
+
+    // 4. Round-trip preserves baseline, metadata, slot_aliases, and required
+    const std::string saved = eidos::save_rules_json(*modified);
+    const auto saved_j = jsoncons::json::parse(saved);
+    REQUIRE(saved_j["version"].as<int>() == 1);
+    REQUIRE(saved_j["baseline"]["centroid_simhash"].is_string());
+    REQUIRE(saved_j["metadata"]["version_hash"].as<std::string>() == modified->metadata.version_hash);
+    REQUIRE(saved_j["metadata"]["parent_version"].as<std::string>() == modified->metadata.parent_version);
+
+    auto reloaded = eidos::load_rules_json(saved);
+    REQUIRE(reloaded != nullptr);
+    REQUIRE(reloaded->baseline.has_baseline);
+    REQUIRE(reloaded->baseline.centroid_simhash == modified->baseline.centroid_simhash);
+    REQUIRE(reloaded->baseline.train_record_count_total == 3);
+    REQUIRE(reloaded->metadata.version_hash == modified->metadata.version_hash);
+    REQUIRE(reloaded->metadata.parent_version == modified->metadata.parent_version);
+    REQUIRE(reloaded->metadata.slot_aliases == modified->metadata.slot_aliases);
+    REQUIRE(reloaded->slots[0].required);
+    REQUIRE(reloaded->slots[0].name == "label");
+
+    // 5. Malformed baseline/metadata types are rejected
+    const std::string bad_baseline = R"({
+        "version": 1,
+        "container": {"tag_name": "ul"},
+        "record_schema": {"tag_name": "li", "text_slot_id": 0},
+        "slots": [{"slot_id": 0, "name": "item"}],
+        "baseline": "not-an-object"
+    })";
+    REQUIRE(eidos::load_rules_json(bad_baseline) == nullptr);
+
+    const std::string bad_meta = R"({
+        "version": 1,
+        "container": {"tag_name": "ul"},
+        "record_schema": {"tag_name": "li", "text_slot_id": 0},
+        "slots": [{"slot_id": 0, "name": "item"}],
+        "metadata": []
+    })";
+    REQUIRE(eidos::load_rules_json(bad_meta) == nullptr);
+
+    eidos_free_model(fitted_a);
+    eidos_free_model(fitted_b);
 }

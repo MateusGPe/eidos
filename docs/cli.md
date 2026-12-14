@@ -85,8 +85,13 @@ eidos extract --model <rules.json> <html_file|->
 | Argument / Option | Default | Description |
 | --- | --- | --- |
 | `-m`, `--model <rules.json>` | *(required)* | Path to the induced rules JSON file. |
+| `--diagnostics` | `false` | Include drift/health telemetry in JSON output and exit `2` on Exam Gate failure. |
+| `--strict` | `false` | Enforce Exam Gates (exit `2` on failure) while keeping `{"records":[...]}` stdout. |
 | `<html_file\|->` | *(required)* | Input HTML file path, or `-` to read HTML from `stdin`. |
 | `-h`, `--help` | — | Show `extract`-specific help and exit with `0`. |
+
+> Also supported on `fit`: `--labeled-seed <slot_name=value>` (repeatable) to guide discovery and bind semantic slot names.
+> Additional subcommands: `eidos bind --model <rules.json> --map <file|json> [-o out.json]` and `eidos distill <html_file|-> [--format html|json]`.
 
 #### Examples
 

@@ -19,12 +19,18 @@ cmake --build build-py --target eidos_py --parallel
 
 Module `eidos_py` exposes:
 
-- **`fit_html(html_docs, similarity_threshold=0.65, simhash_max_hamming=12, ignore_hashed_classes=True, min_slot_entropy=0.05, wanted_seeds=[]) -> Model`**
+- **`fit_html(html_docs, similarity_threshold=0.65, simhash_max_hamming=12, ignore_hashed_classes=True, min_slot_entropy=0.05, wanted_seeds=[], labeled_seeds={}) -> Model`**
   Induces a `Model` from a list of HTML strings. Raises `RuntimeError` if induction fails.
+- **`distill_html(html, top_k_containers=3, max_instances_per_container=2, max_text_chars=120, max_output_bytes=16384, ignore_hashed_classes=True, format="html") -> str`**
+  Distills `html` into a compact structural HTML or JSON digest.
 - **`load_rules_json(rules_json: str) -> Model`**
   Loads a serialized `rules.json` string into a `Model`. Raises `RuntimeError` if invalid.
 - **`Model.extract_html_json(html: str) -> str`**
   Extracts records from `html` and returns a JSON string `{"records": [...]}`.
+- **`Model.extract_html_with_diagnostics(html: str, min_required_fill_rate=0.90, min_type_conformance=0.80, max_simhash_hamming=0, min_record_count=1, max_cardinality_drop_ratio=0.0) -> str`**
+  Extracts records alongside telemetry and Exam Gate verdicts (`{"records":[...],"diagnostics":{...}}`).
+- **`Model.bind_slots(mapping_json: str) -> Model`**
+  Returns a new immutable `Model` with renamed slots and `required`/`optional` flags.
 - **`Model.emit_template(dialect: str = "jinja2") -> str`**
   Emits a reduced template (`"jinja2"` or `"mustache"`).
 - **`Model.save_rules_json() -> str`**
@@ -71,8 +77,14 @@ Embind exports:
 - **`StringList`** (`std::vector<std::string>`)
 - **`fitHtmlBatch(html_docs: StringList) -> EidosModel`**
   Fits a model using `eidos_default_config()`.
+- **`distillHtml(html: string, format: string) -> string`**
+  Distills `html` (`"html"` or `"json"`).
 - **`EidosModel.extractHtmlJson(html: string) -> string`**
   Returns JSON `{"records": [...]}` (falls back to `'{"records":[]}'` on failure).
+- **`EidosModel.extractHtmlWithDiagnostics(html: string) -> string`**
+  Returns JSON `{"records":[...],"diagnostics":{...}}`.
+- **`EidosModel.bindSlots(mappingJson: string) -> EidosModel`**
+  Returns a new immutable `EidosModel` with updated slot names/flags.
 - **`EidosModel.emitTemplate(dialect: number) -> string`**
   `0` for Jinja2, `1` for Mustache.
 - **`EidosModel.saveRulesJson() -> string`**

@@ -39,6 +39,13 @@ struct ContainerCandidate {
 [[nodiscard]] std::vector<uint32_t> build_lcp_array(std::span<const uint32_t> seq,
                                                     std::span<const uint32_t> sa);
 
+/// Discovers the top-K highest-scoring repeating record containers (sorted by score descending).
+[[nodiscard]] std::vector<ContainerCandidate> discover_top_candidates(
+    const std::vector<FlatDom> &doms,
+    const StringInterner &interner,
+    const MdrConfig &cfg,
+    size_t max_candidates);
+
 /// Discovers the highest-scoring repeating record container (or multi-doc root fallback).
 [[nodiscard]] std::optional<ContainerCandidate> discover_records(
     const std::vector<FlatDom> &doms,
