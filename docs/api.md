@@ -1,0 +1,165 @@
+# C & C++ API Reference
+
+Eidos exposes a stable C11-compatible ABI in [`include/eidos.h`](../include/eidos.h) and an optional C++20 zero-copy adapter in [`include/eidos_lxq.hpp`](../include/eidos_lxq.hpp) for callers that already hold `lxml2-query` `Document` instances.
+
+---
+
+## Headers & Linking
+
+Link against the CMake target `eidos::eidos` (alias for `eidos`):
+
+```cmake
+target_link_libraries(my_app PRIVATE eidos::eidos)
+```
+
+Include the C ABI header:
+
+```c
+#include "eidos.h"
+```
+
+---
+
+## Configuration (`eidos_config_t`)
+
+Always initialize configuration with `eidos_default_config()` before overriding fields:
+
+```c
+typedef struct {
+    float similarity_threshold;     /* Default: 0.65 */
+    uint8_t simhash_max_hamming;    /* Default: 12 bits */
+    bool ignore_hashed_classes;     /* Default: true (filter CSS-in-JS / utility noise) */
+    float min_slot_entropy;         /* Default: 0.05 (drops static boilerplate) */
+    const char **wanted_seeds;      /* Optional AutoScraper-style seed strings */
+    size_t wanted_seeds_count;      /* Default: 0 */
+} eidos_config_t;
+
+eidos_config_t eidos_default_config(void);
+```
+
+Passing `NULL` for `cfg` in `eidos_fit_html` or `eidos_fit_trees` uses `eidos_default_config()` automatically.
+
+---
+
+## Lifecycle & Memory Ownership
+
+All heap-allocated objects returned by Eidos must be freed with their matching destructor:
+
+| Producer | Type | Destructor |
+| --- | --- | --- |
+| `eidos_fit_html`, `eidos_fit_trees`, `eidos_load_rules_json` | `eidos_model_t *` | `eidos_free_model(model)` |
+| `eidos_doc_parse_html` | `lq_document_t *` | `eidos_doc_free(doc)` |
+| `eidos_extract_html_json`, `eidos_extract_tree_json`, `eidos_emit_template`, `eidos_save_rules_json`, `eidos_export_xsel2_spec` | `char *` | `eidos_free_string(str)` |
+
+`eidos_free_model(NULL)`, `eidos_doc_free(NULL)`, and `eidos_free_string(NULL)` are safe no-ops.
+
+---
+
+## Functions
+
+### Document Parsing Helpers
+
+```c
+lq_document_t *eidos_doc_parse_html(const char *html, size_t len);
+void eidos_doc_free(lq_document_t *doc);
+```
+
+Parses an HTML buffer using `lxml2-query` into an opaque `lq_document_t *` handle for reuse across `eidos_fit_trees` and `eidos_extract_tree_json`. Returns `NULL` on invalid input.
+
+### Schema Induction (`fit`)
+
+```c
+eidos_model_t *eidos_fit_html(
+    const char **html_docs,
+    const size_t *html_lens,
+    size_t doc_count,
+    const eidos_config_t *cfg
+);
+
+eidos_model_t *eidos_fit_trees(
+    const lq_document_t *const *docs,
+    size_t doc_count,
+    const eidos_config_t *cfg
+);
+```
+
+- `eidos_fit_html`: Parses each `(html_docs[i], html_lens[i])` internally and induces an `eidos_model_t *`.
+- `eidos_fit_trees`: Induces directly from pre-parsed `lq_document_t` trees without re-parsing HTML.
+- Both return `NULL` if `doc_count == 0`, inputs are invalid, or no viable schema could be induced.
+
+### Extraction
+
+```c
+char *eidos_extract_html_json(const eidos_model_t *model, const char *html, size_t len);
+char *eidos_extract_tree_json(const eidos_model_t *model, const lq_document_t *doc);
+```
+
+Returns a newly allocated NUL-terminated JSON string `{"records":[...]}`. Free with `eidos_free_string()`.
+
+### Template Emission
+
+```c
+typedef enum {
+    EIDOS_TEMPLATE_JINJA2   = 0,
+    EIDOS_TEMPLATE_MUSTACHE = 1
+} eidos_template_dialect_t;
+
+char *eidos_emit_template(const eidos_model_t *model, eidos_template_dialect_t dialect);
+```
+
+Returns a newly allocated reduced HTML template in the requested dialect. Free with `eidos_free_string()`.
+
+### Persistence & `xsel2` Export
+
+```c
+char *eidos_save_rules_json(const eidos_model_t *model);
+char *eidos_export_xsel2_spec(const eidos_model_t *model);
+eidos_model_t *eidos_load_rules_json(const char *rules_json, size_t len);
+```
+
+- `eidos_save_rules_json`: Serializes the compiled model to versioned JSON.
+- `eidos_load_rules_json`: Deserializes and validates a `rules.json` buffer; returns `NULL` on invalid JSON.
+- `eidos_export_xsel2_spec`: Exports a runnable `xsel2` DSL pipeline.
+
+---
+
+## C Example
+
+```c
+#include "eidos.h"
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    const char *train_html = "<ul><li><span>A</span><b>1</b></li><li><span>B</span><b>2</b></li></ul>";
+    const size_t train_len = strlen(train_html);
+
+    eidos_config_t cfg = eidos_default_config();
+    eidos_model_t *model = eidos_fit_html(&train_html, &train_len, 1, &cfg);
+    if (!model) return 1;
+
+    const char *test_html = "<ul><li><span>C</span><b>3</b></li></ul>";
+    char *json = eidos_extract_html_json(model, test_html, strlen(test_html));
+    if (json) {
+        printf("%s\n", json);
+        eidos_free_string(json);
+    }
+
+    eidos_free_model(model);
+    return 0;
+}
+```
+
+---
+
+## C++20 `lxml2-query` Adapter (`include/eidos_lxq.hpp`)
+
+If your C++ application already owns an `lxml2-query` `Document`, use `eidos::LxqDocumentRef` to pass it without copying or transferring ownership:
+
+```cpp
+#include "eidos_lxq.hpp"
+
+Document doc = /* existing lxml2-query Document */;
+eidos::LxqDocumentRef ref(doc);
+char *json = eidos_extract_tree_json(model, ref);
+```

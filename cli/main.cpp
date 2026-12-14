@@ -10,6 +10,10 @@
 #include <string_view>
 #include <vector>
 
+#ifndef EIDOS_VERSION
+#define EIDOS_VERSION "0.1.0"
+#endif
+
 namespace {
 
 struct ModelDeleter {
@@ -47,14 +51,152 @@ bool write_file_bytes(const std::string &path, std::string_view content) {
     return ofs.good();
 }
 
+void print_version() {
+    std::cout << "eidos " << EIDOS_VERSION << "\n";
+}
+
 void print_usage() {
     std::cout
+        << "eidos " << EIDOS_VERSION << " - Deterministic HTML Template Induction & Structured Extraction Engine\n\n"
         << "Usage:\n"
-        << "  eidos fit <html1> [html2 ...] [-o <rules.json>] [--seed <str> ...]\n"
-        << "            [--similarity <f>] [--simhash-hamming <n>] [--min-entropy <f>] [--keep-hashed-classes]\n"
-        << "  eidos extract --model <rules.json> <html_file|->\n"
-        << "  eidos template --model <rules.json> [--dialect jinja2|mustache]\n"
-        << "  eidos export-xsel2 --model <rules.json>\n";
+        << "  eidos <command> [options] [args]\n"
+        << "  eidos [global-options]\n\n"
+        << "Commands:\n"
+        << "  fit           Induce a reusable extraction schema (rules.json) from HTML example(s)\n"
+        << "  extract       Extract structured JSON records from an HTML document using a model\n"
+        << "  template      Emit a reduced Jinja2 or Mustache HTML template from a model\n"
+        << "  export-xsel2  Export a runnable xsel2 DSL pipeline from a model\n"
+        << "  help          Show general help or detailed help for a specific command\n\n"
+        << "Global Options:\n"
+        << "  -h, --help     Show this help message and exit\n"
+        << "  -V, --version  Print version information and exit\n\n"
+        << "Examples:\n"
+        << "  eidos fit page1.html page2.html -o rules.json\n"
+        << "  eidos extract --model rules.json page_new.html\n"
+        << "  curl -s https://example.com/list | eidos extract -m rules.json -\n"
+        << "  eidos template --model rules.json --dialect jinja2\n"
+        << "  eidos export-xsel2 --model rules.json\n\n"
+        << "Run 'eidos help <command>' or 'eidos <command> --help' for command options, defaults, and exit codes.\n";
+}
+
+void print_help_fit() {
+    std::cout
+        << "Usage:\n"
+        << "  eidos fit <html1> [html2 ...] [options]\n\n"
+        << "Description:\n"
+        << "  Induces a deterministic extraction schema from one or more HTML documents.\n"
+        << "  When a single document contains repeating items (e.g. product cards, table rows,\n"
+        << "  search results), eidos discovers the repeating container and aligns its records.\n"
+        << "  When multiple detail pages are provided without repeating records, eidos aligns\n"
+        << "  the documents at the root level to extract page-level fields.\n\n"
+        << "Arguments:\n"
+        << "  <html1> [html2 ...]        One or more input HTML file paths (use '-' to read from stdin)\n\n"
+        << "Options:\n"
+        << "  -o, --output <rules.json>  Write induced model JSON to file (default: stdout)\n"
+        << "  --seed <str>               Wanted seed string to guide container/slot discovery\n"
+        << "                             (repeatable; AutoScraper-style example text)\n"
+        << "  --similarity <float>       Minimum structural similarity threshold in [0.0, 1.0]\n"
+        << "                             (default: 0.65)\n"
+        << "  --simhash-hamming <n>      Maximum SimHash Hamming distance in bits for clustering\n"
+        << "                             (default: 12)\n"
+        << "  --min-entropy <float>      Minimum normalized Shannon entropy to keep a dynamic slot\n"
+        << "                             in [0.0, 1.0]; drops static boilerplate (default: 0.05)\n"
+        << "  --keep-hashed-classes      Retain CSS-in-JS / utility hash classes during fingerprinting\n"
+        << "                             and rule compilation (default: filtered out)\n"
+        << "  -h, --help                 Show this help message and exit\n\n"
+        << "Exit Codes:\n"
+        << "  0  Schema induced and serialized successfully\n"
+        << "  1  Invalid arguments, unreadable input, or schema induction failure\n\n"
+        << "Examples:\n"
+        << "  eidos fit train.html -o rules.json\n"
+        << "  eidos fit detail1.html detail2.html --seed \"In Stock\" --min-entropy 0.0 -o detail.json\n"
+        << "  eidos fit cards.html --similarity 0.70 --simhash-hamming 8 -o cards.json\n";
+}
+
+void print_help_extract() {
+    std::cout
+        << "Usage:\n"
+        << "  eidos extract --model <rules.json> <html_file|->\n\n"
+        << "Description:\n"
+        << "  Applies a previously induced model (rules.json) to an HTML document and\n"
+        << "  prints extracted records to stdout as JSON: {\"records\": [...]}.\n\n"
+        << "Arguments:\n"
+        << "  <html_file|->              Input HTML file path, or '-' to read HTML from stdin\n\n"
+        << "Options:\n"
+        << "  -m, --model <rules.json>   Path to the induced rules JSON file (required)\n"
+        << "  -h, --help                 Show this help message and exit\n\n"
+        << "Exit Codes:\n"
+        << "  0  Extraction succeeded and JSON was written to stdout\n"
+        << "  1  Invalid arguments, unreadable model/HTML, or extraction failure\n\n"
+        << "Examples:\n"
+        << "  eidos extract --model rules.json test.html\n"
+        << "  cat test.html | eidos extract -m rules.json -\n";
+}
+
+void print_help_template() {
+    std::cout
+        << "Usage:\n"
+        << "  eidos template --model <rules.json> [--dialect jinja2|mustache]\n\n"
+        << "Description:\n"
+        << "  Emits a reduced HTML template representing the induced schema, with static\n"
+        << "  boilerplate collapsed and dynamic slots bound to template variables.\n\n"
+        << "Options:\n"
+        << "  -m, --model <rules.json>   Path to the induced rules JSON file (required)\n"
+        << "  --dialect <name>           Template syntax: 'jinja2' or 'mustache' (default: jinja2)\n"
+        << "  -h, --help                 Show this help message and exit\n\n"
+        << "Exit Codes:\n"
+        << "  0  Template emitted to stdout\n"
+        << "  1  Invalid arguments, unreadable model, or template emission failure\n\n"
+        << "Examples:\n"
+        << "  eidos template --model rules.json\n"
+        << "  eidos template -m rules.json --dialect mustache > template.mustache\n";
+}
+
+void print_help_export_xsel2() {
+    std::cout
+        << "Usage:\n"
+        << "  eidos export-xsel2 --model <rules.json>\n\n"
+        << "Description:\n"
+        << "  Exports the induced model as a runnable xsel2 DSL pipeline to stdout.\n\n"
+        << "Options:\n"
+        << "  -m, --model <rules.json>   Path to the induced rules JSON file (required)\n"
+        << "  -h, --help                 Show this help message and exit\n\n"
+        << "Exit Codes:\n"
+        << "  0  xsel2 pipeline exported to stdout\n"
+        << "  1  Invalid arguments, unreadable model, or export failure\n\n"
+        << "Example:\n"
+        << "  eidos export-xsel2 --model rules.json > scraper.xsel2\n";
+}
+
+int cmd_help(int argc, char **argv) {
+    if (argc < 3) {
+        print_usage();
+        return 0;
+    }
+    const std::string_view topic = argv[2];
+    if (topic == "fit") {
+        print_help_fit();
+        return 0;
+    }
+    if (topic == "extract") {
+        print_help_extract();
+        return 0;
+    }
+    if (topic == "template") {
+        print_help_template();
+        return 0;
+    }
+    if (topic == "export-xsel2") {
+        print_help_export_xsel2();
+        return 0;
+    }
+    if (topic == "-h" || topic == "--help" || topic == "help") {
+        print_usage();
+        return 0;
+    }
+    std::cerr << "Error: unknown help topic '" << topic << "'\n\n";
+    print_usage();
+    return 1;
 }
 
 UniqueModel load_model_from_file(const std::string &model_path) {
@@ -112,7 +254,7 @@ int cmd_fit(int argc, char **argv) {
         } else if (arg == "--keep-hashed-classes") {
             cfg.ignore_hashed_classes = false;
         } else if (arg == "-h" || arg == "--help") {
-            print_usage();
+            print_help_fit();
             return 0;
         } else if (arg.starts_with("-")) {
             std::cerr << "Error: unknown option '" << arg << "'\n";
@@ -189,7 +331,7 @@ int cmd_extract(int argc, char **argv) {
             }
             model_path = argv[++i];
         } else if (arg == "-h" || arg == "--help") {
-            print_usage();
+            print_help_extract();
             return 0;
         } else if (arg.starts_with("-") && arg != "-") {
             std::cerr << "Error: unknown option '" << arg << "'\n";
@@ -251,7 +393,7 @@ int cmd_template(int argc, char **argv) {
                 return 1;
             }
         } else if (arg == "-h" || arg == "--help") {
-            print_usage();
+            print_help_template();
             return 0;
         } else {
             std::cerr << "Error: unknown option '" << arg << "'\n";
@@ -290,7 +432,7 @@ int cmd_export_xsel2(int argc, char **argv) {
             }
             model_path = argv[++i];
         } else if (arg == "-h" || arg == "--help") {
-            print_usage();
+            print_help_export_xsel2();
             return 0;
         } else {
             std::cerr << "Error: unknown option '" << arg << "'\n";
@@ -328,6 +470,13 @@ int main(int argc, char **argv) {
     if (subcmd == "-h" || subcmd == "--help") {
         print_usage();
         return 0;
+    }
+    if (subcmd == "-V" || subcmd == "--version") {
+        print_version();
+        return 0;
+    }
+    if (subcmd == "help") {
+        return cmd_help(argc, argv);
     }
     if (subcmd == "fit") {
         return cmd_fit(argc, argv);

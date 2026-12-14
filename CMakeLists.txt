@@ -66,6 +66,7 @@ if(EIDOS_BUILD_CLI AND NOT EMSCRIPTEN AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cl
   set_target_properties(eidos_cli PROPERTIES OUTPUT_NAME "eidos")
   eidos_configure_target(eidos_cli)
   target_link_libraries(eidos_cli PRIVATE eidos)
+  target_compile_definitions(eidos_cli PRIVATE EIDOS_VERSION="${PROJECT_VERSION}")
 endif()
 
 if(EIDOS_BUILD_BENCHMARKS AND NOT EMSCRIPTEN AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/bench_eidos.cpp")

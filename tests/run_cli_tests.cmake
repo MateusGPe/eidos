@@ -5,7 +5,7 @@ endif()
 set(RULES_FILE "${WORK_DIR}/cli_test_rules.json")
 file(REMOVE "${RULES_FILE}")
 
-# 1. --help returns 0
+# 1. --help, --version, and per-subcommand help
 execute_process(
   COMMAND "${EIDOS_BIN}" --help
   RESULT_VARIABLE rc
@@ -15,8 +15,48 @@ execute_process(
 if(NOT rc EQUAL 0)
   message(FATAL_ERROR "eidos --help failed with ${rc}: ${err}")
 endif()
-if(NOT out MATCHES "Usage:")
-  message(FATAL_ERROR "Expected Usage: in --help output, got: ${out}")
+if(NOT out MATCHES "Usage:" OR NOT out MATCHES "Commands:")
+  message(FATAL_ERROR "Expected Usage: and Commands: in --help output, got: ${out}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" --version
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "^eidos [0-9]+\\.[0-9]+\\.[0-9]+")
+  message(FATAL_ERROR "eidos --version failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" help fit
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "--simhash-hamming" OR NOT out MATCHES "Exit Codes:")
+  message(FATAL_ERROR "eidos help fit failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract --help
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "--model" OR NOT out MATCHES "Exit Codes:")
+  message(FATAL_ERROR "eidos extract --help failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" help unknown-topic
+  RESULT_VARIABLE rc
+  OUTPUT_QUIET
+  ERROR_QUIET
+)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit code for unknown help topic")
 endif()
 
 # 2. fit -> rules.json
