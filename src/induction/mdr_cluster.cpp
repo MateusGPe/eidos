@@ -107,21 +107,31 @@ struct ParentMatch {
     std::string group_key;
 };
 
-double compute_record_richness(const FlatDom &dom, const RecordInstance &inst) noexcept {
+double compute_record_richness(const FlatDom &dom, const RecordInstance &inst,
+                               const StringInterner &interner) noexcept {
     uint32_t text_nodes = 0;
     uint32_t attr_signals = 0;
+    uint32_t media_link_nodes = 0;
     for (uint32_t root_idx : inst.root_node_indices) {
         const uint32_t end = root_idx + dom.nodes[root_idx].subtree_size;
         for (uint32_t i = root_idx; i < end && i < dom.nodes.size(); ++i) {
             const FlatNode &n = dom.nodes[i];
             if (n.kind == FlatNodeKind::TEXT && n.text_len > 0) {
                 ++text_nodes;
-            } else if (n.kind == FlatNodeKind::ELEMENT && n.attr_span_len > 0) {
-                ++attr_signals;
+            } else if (n.kind == FlatNodeKind::ELEMENT) {
+                if (n.attr_span_len > 0) {
+                    ++attr_signals;
+                }
+                const std::string_view tag = interner.resolve(n.tag_id);
+                if (tag == "a" || tag == "img" || tag == "picture" || tag == "video") {
+                    ++media_link_nodes;
+                }
             }
         }
     }
-    return static_cast<double>(text_nodes) + 0.5 * static_cast<double>(attr_signals);
+    return static_cast<double>(text_nodes) +
+           0.5 * static_cast<double>(attr_signals) +
+           1.0 * static_cast<double>(media_link_nodes);
 }
 
 bool has_nav_chrome_ancestor(const FlatDom &dom, uint32_t node_idx,
@@ -454,7 +464,7 @@ std::optional<ParentMatch> analyze_parent_node(
     pm.instances = std::move(best_instances);
     double sum_richness = 0.0;
     for (const auto &inst : pm.instances) {
-        sum_richness += compute_record_richness(dom, inst);
+        sum_richness += compute_record_richness(dom, inst, interner);
     }
     pm.richness = sum_richness / static_cast<double>(pm.instances.size());
     pm.inside_nav_chrome = has_nav_chrome_ancestor(dom, parent_idx, interner);
@@ -590,8 +600,12 @@ std::vector<ContainerCandidate> discover_top_candidates(
             : (0.5 + doc_coverage);
         const double count_factor = std::log2(1.0 + static_cast<double>(grp.instances.size()));
         const double stride_bonus = (grp.stride > 1) ? 1.15 : 1.0;
+        const bool is_semantic_list =
+            key.starts_with("ul") || key.starts_with("ol") ||
+            key.starts_with("table") || key.starts_with("tbody");
+        const double list_bonus = is_semantic_list ? 1.25 : 1.0;
 
-        double score = (0.5 + mean_richness) * count_factor * coverage_factor * stride_bonus;
+        double score = (0.5 + mean_richness) * count_factor * coverage_factor * stride_bonus * list_bonus;
         const size_t seed_hits = count_seed_matches(doms, grp.instances, cfg.wanted_seeds);
         if (seed_hits > 0) {
             score += static_cast<double>(seed_hits) * 1000.0;
@@ -617,9 +631,81 @@ std::vector<ContainerCandidate> discover_top_candidates(
     return ranked;
 }
 
+uint32_t find_seed_subtree_root(
+    const FlatDom &dom,
+    const StringInterner &interner,
+    std::span<const std::string> wanted_seeds) {
+    const uint32_t body_idx = find_body_or_root(dom, interner);
+    if (body_idx == EIDOS_NO_NODE || wanted_seeds.empty()) {
+        return body_idx;
+    }
+
+    auto node_text_contains = [&](uint32_t u, std::string_view needle) -> bool {
+        if (needle.empty()) return false;
+        const uint32_t end = u + dom.nodes[u].subtree_size;
+        std::string buf;
+        for (uint32_t i = u; i < end && i < dom.nodes.size(); ++i) {
+            const FlatNode &n = dom.nodes[i];
+            if (n.kind == FlatNodeKind::TEXT && n.text_len > 0) {
+                if (!buf.empty()) buf.push_back(' ');
+                buf.append(dom.text_view(n));
+                if (buf.find(needle) != std::string::npos) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    uint32_t best_u = EIDOS_NO_NODE;
+    uint32_t best_depth = 0;
+    size_t best_hits = 0;
+    const uint32_t body_end = body_idx + dom.nodes[body_idx].subtree_size;
+    for (uint32_t u = body_idx + 1; u < body_end && u < dom.nodes.size(); ++u) {
+        if (dom.nodes[u].kind != FlatNodeKind::ELEMENT || dom.nodes[u].first_child_idx == EIDOS_NO_NODE) {
+            continue;
+        }
+        size_t hits = 0;
+        for (const auto &seed : wanted_seeds) {
+            if (node_text_contains(u, seed)) {
+                ++hits;
+            }
+        }
+        if (hits == 0) {
+            continue;
+        }
+        if (hits > best_hits || (hits == best_hits && dom.nodes[u].depth > best_depth)) {
+            best_hits = hits;
+            best_depth = dom.nodes[u].depth;
+            best_u = u;
+        }
+    }
+
+    if (best_u == EIDOS_NO_NODE) {
+        return EIDOS_NO_NODE;
+    }
+
+    // If the tightest match is a heading or leaf/inline tag, step up 1 parent
+    // so sibling detail fields (e.g. views, author, date) are included.
+    const std::string_view tag = interner.resolve(dom.nodes[best_u].tag_id);
+    const bool is_leaf_or_heading =
+        tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" ||
+        tag == "h5" || tag == "h6" || tag == "span" || tag == "p" ||
+        tag == "a" || tag == "em" || tag == "strong" || tag == "time";
+    if (is_leaf_or_heading) {
+        const uint32_t parent = dom.nodes[best_u].parent_idx;
+        if (parent != EIDOS_NO_NODE && parent != body_idx &&
+            interner.resolve(dom.nodes[parent].tag_id) != "html") {
+            best_u = parent;
+        }
+    }
+    return best_u;
+}
+
 std::optional<ContainerCandidate> build_doc_root_candidate(
     const std::vector<FlatDom> &doms,
-    const StringInterner &interner) {
+    const StringInterner &interner,
+    std::span<const std::string> wanted_seeds = {}) {
     if (doms.empty()) {
         return std::nullopt;
     }
@@ -628,8 +714,52 @@ std::optional<ContainerCandidate> build_doc_root_candidate(
     fallback.is_doc_root_fallback = true;
     fallback.score = 1.0;
     fallback.container_node_per_doc.assign(doms.size(), EIDOS_NO_NODE);
+
+    std::string_view target_tag;
+    std::string_view target_id;
+    if (!wanted_seeds.empty()) {
+        for (size_t doc_idx = 0; doc_idx < doms.size(); ++doc_idx) {
+            const uint32_t seed_u = find_seed_subtree_root(doms[doc_idx], interner, wanted_seeds);
+            if (seed_u != EIDOS_NO_NODE) {
+                fallback.container_node_per_doc[doc_idx] = seed_u;
+                target_tag = interner.resolve(doms[doc_idx].nodes[seed_u].tag_id);
+                for (uint16_t a = 0; a < doms[doc_idx].nodes[seed_u].attr_span_len; ++a) {
+                    const FlatAttr &fa = doms[doc_idx].attrs[doms[doc_idx].nodes[seed_u].attr_span_offset + a];
+                    if (interner.resolve(fa.name_id) == "id") {
+                        target_id = doms[doc_idx].attr_value_view(fa);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     for (size_t doc_idx = 0; doc_idx < doms.size(); ++doc_idx) {
-        const uint32_t root_idx = find_body_or_root(doms[doc_idx], interner);
+        uint32_t root_idx = fallback.container_node_per_doc[doc_idx];
+        if (root_idx == EIDOS_NO_NODE && !target_tag.empty()) {
+            for (uint32_t u = 0; u < doms[doc_idx].nodes.size(); ++u) {
+                const FlatNode &n = doms[doc_idx].nodes[u];
+                if (n.kind != FlatNodeKind::ELEMENT || interner.resolve(n.tag_id) != target_tag) {
+                    continue;
+                }
+                if (!target_id.empty()) {
+                    bool id_ok = false;
+                    for (uint16_t a = 0; a < n.attr_span_len; ++a) {
+                        const FlatAttr &fa = doms[doc_idx].attrs[n.attr_span_offset + a];
+                        if (interner.resolve(fa.name_id) == "id" && doms[doc_idx].attr_value_view(fa) == target_id) {
+                            id_ok = true;
+                            break;
+                        }
+                    }
+                    if (!id_ok) continue;
+                }
+                root_idx = u;
+                break;
+            }
+        }
+        if (root_idx == EIDOS_NO_NODE) {
+            root_idx = find_body_or_root(doms[doc_idx], interner);
+        }
         if (root_idx == EIDOS_NO_NODE) {
             return std::nullopt;
         }
@@ -652,7 +782,7 @@ std::optional<ContainerCandidate> discover_records(
     }
 
     if (cfg.fit_mode == FitMode::PAGE) {
-        return build_doc_root_candidate(doms, interner);
+        return build_doc_root_candidate(doms, interner, cfg.wanted_seeds);
     }
 
     auto top = discover_top_candidates(doms, interner, cfg, 1);

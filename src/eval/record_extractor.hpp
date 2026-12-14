@@ -31,6 +31,22 @@ struct EvalWorkspace {
     EvalObserver *diag = nullptr;
 };
 
+struct PrimaryLocateResult {
+    const CompiledModel *active_model = nullptr;
+    ContainerLocateResult loc;
+};
+
+[[nodiscard]] PrimaryLocateResult locate_primary_or_cluster(
+    const CompiledModel &model,
+    const FlatDom &dom,
+    const StringInterner &interner);
+
+void append_regions_json(
+    const CompiledModel &model,
+    const FlatDom &dom,
+    const StringInterner &interner,
+    EvalWorkspace &ws);
+
 [[nodiscard]] size_t extract_records_core(
     const CompiledModel &model,
     const FlatDom &dom,

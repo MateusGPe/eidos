@@ -116,10 +116,77 @@ std::string derive_region_name(
     return "region_" + std::to_string(rank_idx);
 }
 
+bool contains_ci(std::string_view haystack, std::string_view needle) noexcept {
+    if (needle.empty() || haystack.size() < needle.size()) {
+        return false;
+    }
+    for (size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
+        bool ok = true;
+        for (size_t j = 0; j < needle.size(); ++j) {
+            unsigned char a = static_cast<unsigned char>(haystack[i + j]);
+            unsigned char b = static_cast<unsigned char>(needle[j]);
+            if (a >= 'A' && a <= 'Z') a = static_cast<unsigned char>(a + 32);
+            if (b >= 'A' && b <= 'Z') b = static_cast<unsigned char>(b + 32);
+            if (a != b) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) return true;
+    }
+    return false;
+}
+
+bool is_page_boilerplate_node(
+    const eidos::FlatDom &dom,
+    uint32_t u,
+    const eidos::StringInterner &interner) noexcept {
+    const eidos::FlatNode &n = dom.nodes[u];
+    if (n.kind != eidos::FlatNodeKind::ELEMENT) {
+        return false;
+    }
+    const std::string_view tag = interner.resolve(n.tag_id);
+    if (tag == "head" || tag == "script" || tag == "style" ||
+        tag == "noscript" || tag == "template" || tag == "nav" ||
+        tag == "footer" || tag == "header" || tag == "svg") {
+        return true;
+    }
+    for (uint16_t i = 0; i < n.attr_span_len; ++i) {
+        const eidos::FlatAttr &fa = dom.attrs[n.attr_span_offset + i];
+        const std::string_view k = interner.resolve(fa.name_id);
+        const std::string_view v = dom.attr_value_view(fa);
+        if ((k == "aria-modal" && v == "true") ||
+            (k == "role" && v == "dialog") ||
+            k == "hidden" ||
+            (k == "style" && (contains_ci(v, "display:none") || contains_ci(v, "display: none")))) {
+            return true;
+        }
+    }
+    for (uint16_t i = 0; i < n.class_span_len; ++i) {
+        const std::string_view cls = interner.resolve(dom.class_token_ids[n.class_span_offset + i]);
+        if (contains_ci(cls, "modal") || contains_ci(cls, "displaynone") ||
+            contains_ci(cls, "toast") || contains_ci(cls, "snackbar")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::vector<eidos::FlatDom> make_masked_doms(
     const std::vector<eidos::FlatDom> &doms,
+    const eidos::StringInterner &interner,
     const std::vector<eidos::ContainerCandidate> &mask_cands) {
     std::vector<eidos::FlatDom> masked = doms;
+    for (auto &d : masked) {
+        for (uint32_t u = 0; u < d.nodes.size(); ++u) {
+            if (is_page_boilerplate_node(d, u, interner)) {
+                d.nodes[u].first_child_idx = eidos::EIDOS_NO_NODE;
+                d.nodes[u].attr_span_len = 0;
+                d.nodes[u].class_span_len = 0;
+                d.nodes[u].text_len = 0;
+            }
+        }
+    }
     for (const auto &mc : mask_cands) {
         if (mc.is_doc_root_fallback) {
             continue;
@@ -247,7 +314,7 @@ eidos_model_t *fit_from_flat_doms(
 
         eidos::MdrConfig page_cfg = mdr_cfg;
         page_cfg.fit_mode = eidos::FitMode::PAGE;
-        const std::vector<eidos::FlatDom> masked_doms = make_masked_doms(doms, list_cands);
+        const std::vector<eidos::FlatDom> masked_doms = make_masked_doms(doms, interner, list_cands);
         const auto page_cand = eidos::discover_records(masked_doms, interner, page_cfg);
         if (!page_cand.has_value() || page_cand->instances.empty()) {
             return nullptr;
@@ -277,10 +344,78 @@ eidos_model_t *fit_from_flat_doms(
         list_cfg.fit_mode = eidos::FitMode::LIST;
         auto list_cands = eidos::discover_top_candidates(doms, interner, list_cfg, 8);
         if (!list_cands.empty()) {
-            const std::vector<eidos::FlatDom> masked_doms = make_masked_doms(doms, list_cands);
+            const std::vector<eidos::FlatDom> masked_doms = make_masked_doms(doms, interner, list_cands);
             auto compiled = compile_candidate_model(
                 masked_doms, interner, cfg, *cand, seeds, labeled, "page");
             return new eidos_model{std::move(compiled)};
+        }
+    }
+
+    // Cross-layout clustering: if multi-doc discovery picked a shared secondary list
+    // (e.g. a language/nav picker) that is NOT the primary top-1 container on any
+    // individual doc, partition docs by their per-doc top-1 container.
+    if (doms.size() >= 2 && !cand->is_doc_root_fallback &&
+        (cfg.fit_mode == EIDOS_FIT_MODE_AUTO || cfg.fit_mode == EIDOS_FIT_MODE_LIST)) {
+        const std::string multi_name = derive_region_name(doms, interner, *cand, 0);
+        std::map<std::string, std::vector<size_t>> by_top1;
+        bool multi_is_any_top1 = false;
+        for (size_t d = 0; d < doms.size(); ++d) {
+            std::vector<eidos::FlatDom> one_dom = {doms[d]};
+            const auto one_cand = eidos::discover_records(one_dom, interner, mdr_cfg);
+            if (!one_cand.has_value() || one_cand->instances.empty() || one_cand->is_doc_root_fallback) {
+                continue;
+            }
+            const std::string one_name = derive_region_name(one_dom, interner, *one_cand, 0);
+            if (one_name == multi_name) {
+                multi_is_any_top1 = true;
+                break;
+            }
+            by_top1[one_name].push_back(d);
+        }
+        if (!multi_is_any_top1 && by_top1.size() > 1) {
+            std::vector<std::vector<size_t>> layout_clusters;
+            layout_clusters.reserve(by_top1.size());
+            for (auto &[k, idxs] : by_top1) {
+                layout_clusters.push_back(std::move(idxs));
+            }
+            std::stable_sort(
+                layout_clusters.begin(),
+                layout_clusters.end(),
+                [](const std::vector<size_t> &a, const std::vector<size_t> &b) {
+                    return a.size() > b.size();
+                });
+
+            auto build_sub_doms = [&](const std::vector<size_t> &idxs) {
+                std::vector<eidos::FlatDom> sub;
+                sub.reserve(idxs.size());
+                for (size_t idx : idxs) {
+                    sub.push_back(doms[idx]);
+                }
+                return sub;
+            };
+
+            const std::vector<eidos::FlatDom> primary_doms = build_sub_doms(layout_clusters[0]);
+            const auto primary_cand = eidos::discover_records(primary_doms, interner, mdr_cfg);
+            if (primary_cand.has_value() && !primary_cand->instances.empty()) {
+                auto compiled = compile_candidate_model(
+                    primary_doms, interner, cfg, *primary_cand, seeds, labeled,
+                    derive_region_name(primary_doms, interner, *primary_cand, 0));
+                for (size_t c = 1; c < layout_clusters.size() && c <= 4; ++c) {
+                    const std::vector<eidos::FlatDom> sub_doms = build_sub_doms(layout_clusters[c]);
+                    const auto sub_cand = eidos::discover_records(sub_doms, interner, mdr_cfg);
+                    if (!sub_cand.has_value() || sub_cand->instances.empty()) {
+                        continue;
+                    }
+                    auto reg = compile_candidate_model(
+                        sub_doms, interner, cfg, *sub_cand, seeds, labeled,
+                        "cluster_" + std::to_string(c));
+                    compiled->regions.push_back(std::move(*reg));
+                }
+                if (!compiled->regions.empty()) {
+                    compiled->metadata.version_hash = eidos::compute_model_version_hash(*compiled);
+                }
+                return new eidos_model{std::move(compiled)};
+            }
         }
     }
 

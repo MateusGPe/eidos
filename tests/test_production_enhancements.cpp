@@ -453,3 +453,221 @@ TEST_CASE("P2: Outlier diagnostics flags max_simhash_hamming > 2 * threshold as 
 
     eidos_free_model(model);
 }
+
+TEST_CASE("AuditFix 1: Diagnostics emits regions array and gates on primary region", "[p_audit_fixes]") {
+    const std::string html =
+        "<html><body>\n"
+        "  <ul id=\"primary\">\n"
+        "    <li class=\"card\"><a href=\"/1\"><img src=\"/1.jpg\" alt=\"A\"/><span>Title 1</span></a></li>\n"
+        "    <li class=\"card\"><a href=\"/2\"><img src=\"/2.jpg\" alt=\"B\"/><span>Title 2</span></a></li>\n"
+        "    <li class=\"card\"><a href=\"/3\"><img src=\"/3.jpg\" alt=\"C\"/><span>Title 3</span></a></li>\n"
+        "    <li class=\"card\"><a href=\"/4\"><img src=\"/4.jpg\" alt=\"D\"/><span>Title 4</span></a></li>\n"
+        "  </ul>\n"
+        "  <ul id=\"secondary\">\n"
+        "    <li><a href=\"/t1\">Tag 1</a></li>\n"
+        "    <li><a href=\"/t2\">Tag 2</a></li>\n"
+        "    <li><a href=\"/t3\">Tag 3</a></li>\n"
+        "  </ul>\n"
+        "</body></html>\n";
+
+    const char *docs[] = {html.data()};
+    const size_t lens[] = {html.size()};
+    eidos_config_t cfg = eidos_default_config();
+    cfg.top_k_regions = 2;
+
+    eidos_model_t *model = eidos_fit_html(docs, lens, 1, &cfg);
+    REQUIRE(model != nullptr);
+    REQUIRE_FALSE(model->compiled->regions.empty());
+
+    char *diag_c = eidos_extract_html_with_diag(model, html.data(), html.size(), nullptr);
+    REQUIRE(diag_c != nullptr);
+    const auto res = jsoncons::json::parse(diag_c);
+    eidos_free_string(diag_c);
+
+    INFO(res["diagnostics"].to_string());
+    REQUIRE(res["diagnostics"]["healthy"].as<bool>());
+    REQUIRE(res.contains("regions"));
+    REQUIRE(res["regions"].is_array());
+    REQUIRE(res["regions"].size() >= 1);
+
+    eidos_free_model(model);
+}
+
+TEST_CASE("AuditFix 2: Diagnostics falls back to cluster_1 when primary layout is absent", "[p_audit_fixes]") {
+    auto make_desktop = [](const std::string &p) {
+        return "<html><body><div class=\"desktop-wrap\"><ul id=\"dlist\">\n"
+               "  <li><a href=\"/d1\"><img src=\"/d1.jpg\" alt=\"1\"/><span>D " + p + "0</span></a></li>\n"
+               "  <li><a href=\"/d2\"><img src=\"/d2.jpg\" alt=\"2\"/><span>D " + p + "1</span></a></li>\n"
+               "  <li><a href=\"/d3\"><img src=\"/d3.jpg\" alt=\"3\"/><span>D " + p + "2</span></a></li>\n"
+               "  <li><a href=\"/d4\"><img src=\"/d4.jpg\" alt=\"4\"/><span>D " + p + "3</span></a></li>\n"
+               "</ul></div></body></html>\n";
+    };
+    auto make_mobile = [](const std::string &p) {
+        return "<html><body><main id=\"mwrap\"><section><ol id=\"mlist\">\n"
+               "  <li><a href=\"/m1\">M " + p + "0</a><em>10</em></li>\n"
+               "  <li><a href=\"/m2\">M " + p + "1</a><em>20</em></li>\n"
+               "  <li><a href=\"/m3\">M " + p + "2</a><em>30</em></li>\n"
+               "  <li><a href=\"/m4\">M " + p + "3</a><em>40</em></li>\n"
+               "</ol></section></main></body></html>\n";
+    };
+
+    const std::string d1 = make_desktop("A");
+    const std::string d2 = make_desktop("B");
+    const std::string m1 = make_mobile("C");
+    const std::string m_test = make_mobile("D");
+
+    const char *docs[] = {m1.data(), d1.data(), d2.data()};
+    const size_t lens[] = {m1.size(), d1.size(), d2.size()};
+    eidos_config_t cfg = eidos_default_config();
+
+    eidos_model_t *model = eidos_fit_html(docs, lens, 3, &cfg);
+    REQUIRE(model != nullptr);
+
+    char *diag_c = eidos_extract_html_with_diag(model, m_test.data(), m_test.size(), nullptr);
+    REQUIRE(diag_c != nullptr);
+    const auto res = jsoncons::json::parse(diag_c);
+    eidos_free_string(diag_c);
+
+    INFO(res["diagnostics"].to_string());
+    REQUIRE(res["diagnostics"]["healthy"].as<bool>());
+    REQUIRE(res["records"].size() == 4);
+
+    eidos_free_model(model);
+}
+
+TEST_CASE("AuditFix 3: Page mode excludes boilerplate and narrows to seed subtree", "[p_audit_fixes]") {
+    auto make_detail = [](const std::string &title, const std::string &views, const std::string &ver, bool alt_modal) {
+        std::string head = "<head>";
+        for (int i = 0; i < 6; ++i) {
+            head += "<link rel=\"stylesheet\" href=\"/css/" + std::to_string(i) + ".css?v=" + ver + "\"/>";
+        }
+        head += "</head>";
+        const std::string modal_media = alt_modal
+            ? "<img src=\"\" alt=\"Pay\"/>"
+            : "<img src=\"/pay_" + ver + ".png\" alt=\"Pay\"/>";
+        return "<html>" + head + "<body>"
+               "<header><a href=\"/h" + ver + "\">Home " + ver + "</a></header>"
+               "<nav><a href=\"/c1?v=" + ver + "\">Cat 1</a><a href=\"/c2?v=" + ver + "\">Cat 2</a></nav>"
+               "<div class=\"modalWrap displayNone\" aria-modal=\"true\">" + modal_media + "<p>Upgrade " + ver + "</p></div>"
+               "<main id=\"detail\"><h1>" + title + "</h1><span class=\"views\">" + views + "</span></main>"
+               "<footer><p>Copyright " + ver + "</p></footer>"
+               "</body></html>\n";
+    };
+
+    const std::string p1 = make_detail("First Video Title", "1200", "1", false);
+    const std::string p2 = make_detail("Second Video Title", "3400", "2", false);
+    const std::string p3 = make_detail("Third Video Title", "5600", "3", true);
+
+    const char *docs[] = {p1.data(), p2.data()};
+    const size_t lens[] = {p1.size(), p2.size()};
+    const char *seeds[] = {"First Video Title"};
+    eidos_config_t cfg = eidos_default_config();
+    cfg.fit_mode = EIDOS_FIT_MODE_PAGE;
+    cfg.wanted_seeds = seeds;
+    cfg.wanted_seeds_count = 1;
+
+    eidos_model_t *model = eidos_fit_html(docs, lens, 2, &cfg);
+    REQUIRE(model != nullptr);
+    REQUIRE(model->compiled->is_doc_root_fallback);
+    REQUIRE(model->compiled->slots.size() <= 4);
+
+    char *diag_c = eidos_extract_html_with_diag(model, p3.data(), p3.size(), nullptr);
+    REQUIRE(diag_c != nullptr);
+    const auto res = jsoncons::json::parse(diag_c);
+    eidos_free_string(diag_c);
+
+    INFO(res["diagnostics"].to_string());
+    REQUIRE(res["diagnostics"]["healthy"].as<bool>());
+    REQUIRE(res["records"].size() == 1);
+    REQUIRE(res["records"][0].to_string().find("Third Video Title") != std::string::npos);
+
+    eidos_free_model(model);
+}
+
+TEST_CASE("AuditFix 4: Cross-layout fit clusters distinct layouts instead of shared chrome", "[p_audit_fixes]") {
+    auto make_lang_chrome = []() -> std::string {
+        return "<ul class=\"lang-picker\">"
+               "<li><a href=\"/en\">English</a></li><li><a href=\"/es\">Spanish</a></li>"
+               "<li><a href=\"/fr\">French</a></li><li><a href=\"/de\">German</a></li>"
+               "<li><a href=\"/it\">Italian</a></li><li><a href=\"/pt\">Portuguese</a></li>"
+               "</ul>";
+    };
+    const std::string desktop =
+        "<html><body><div class=\"desktop-shell\"><aside class=\"sidebar\"><div class=\"box\">Menu</div></aside>"
+        "<main class=\"content-grid\"><section class=\"player\"><div class=\"video\">V</div></section>"
+        "<ul id=\"desktop-feed\">\n"
+        "  <li><a href=\"/1\"><img src=\"/1.jpg\" alt=\"A\"/><span>Desk 1</span></a></li>\n"
+        "  <li><a href=\"/2\"><img src=\"/2.jpg\" alt=\"B\"/><span>Desk 2</span></a></li>\n"
+        "  <li><a href=\"/3\"><img src=\"/3.jpg\" alt=\"C\"/><span>Desk 3</span></a></li>\n"
+        "  <li><a href=\"/4\"><img src=\"/4.jpg\" alt=\"D\"/><span>Desk 4</span></a></li>\n"
+        "</ul></main><footer>" + make_lang_chrome() + "</footer></div></body></html>\n";
+
+    const std::string mobile =
+        "<html><body><div id=\"mobile-shell\"><header class=\"m-head\"><span>App</span></header>"
+        "<div class=\"m-tabs\"><ol id=\"mobile-feed\">\n"
+        "  <li><a href=\"/m1\"><img src=\"/m1.jpg\" alt=\"MA\"/><span>Mob 1</span></a><em>10s</em></li>\n"
+        "  <li><a href=\"/m2\"><img src=\"/m2.jpg\" alt=\"MB\"/><span>Mob 2</span></a><em>20s</em></li>\n"
+        "  <li><a href=\"/m3\"><img src=\"/m3.jpg\" alt=\"MC\"/><span>Mob 3</span></a><em>30s</em></li>\n"
+        "  <li><a href=\"/m4\"><img src=\"/m4.jpg\" alt=\"MD\"/><span>Mob 4</span></a><em>40s</em></li>\n"
+        "</ol></div>" + make_lang_chrome() + "</div></body></html>\n";
+
+    const char *docs[] = {mobile.data(), desktop.data()};
+    const size_t lens[] = {mobile.size(), desktop.size()};
+    eidos_config_t cfg = eidos_default_config();
+
+    eidos_model_t *model = eidos_fit_html(docs, lens, 2, &cfg);
+    REQUIRE(model != nullptr);
+    REQUIRE(model->compiled->region_name != "ul.lang-picker");
+    REQUIRE_FALSE(model->compiled->regions.empty());
+
+    eidos_free_model(model);
+}
+
+TEST_CASE("AuditFix 5: Single-page fit prefers rich media ul over shallow comment div", "[p_audit_fixes]") {
+    std::string html = "<html><body><ul id=\"feed\">\n";
+    for (int i = 0; i < 10; ++i) {
+        html += "  <li class=\"card\"><a href=\"/v" + std::to_string(i) + "\">"
+                "<img src=\"/t" + std::to_string(i) + ".jpg\" alt=\"Thumb " + std::to_string(i) + "\"/>"
+                "<span class=\"title\">Item " + std::to_string(i) + "</span>"
+                "</a><span class=\"views\">" + std::to_string(100 + i) + " views</span></li>\n";
+    }
+    html += "</ul><div id=\"comments\">\n";
+    for (int i = 0; i < 65; ++i) {
+        html += "  <div class=\"cmt\"><span class=\"user\">User" + std::to_string(i) + "</span>"
+                "<span class=\"date\">2026-01-01</span>"
+                "<p>Comment text " + std::to_string(i) + "</p></div>\n";
+    }
+    html += "</div></body></html>\n";
+
+    const char *docs[] = {html.data()};
+    const size_t lens[] = {html.size()};
+    eidos_config_t cfg = eidos_default_config();
+
+    eidos_model_t *model = eidos_fit_html(docs, lens, 1, &cfg);
+    REQUIRE(model != nullptr);
+    REQUIRE(model->compiled->region_name == "ul#feed");
+
+    eidos_free_model(model);
+}
+
+TEST_CASE("AuditFix 6: Slot naming filters mixed-case tooltipTrig and displayNone classes", "[p_audit_fixes]") {
+    const std::string html =
+        "<html><body><ul id=\"cards\">\n"
+        "  <li><a class=\"tooltipTrig\" href=\"/a\">Alpha</a></li>\n"
+        "  <li><a class=\"tooltipTrig\" href=\"/b\">Beta</a></li>\n"
+        "  <li><a class=\"tooltipTrig\" href=\"/c\">Gamma</a></li>\n"
+        "  <li><a class=\"tooltipTrig\" href=\"/d\">Delta</a></li>\n"
+        "</ul></body></html>\n";
+
+    const char *docs[] = {html.data()};
+    const size_t lens[] = {html.size()};
+    eidos_config_t cfg = eidos_default_config();
+
+    eidos_model_t *model = eidos_fit_html(docs, lens, 1, &cfg);
+    REQUIRE(model != nullptr);
+    for (const auto &slot : model->compiled->slots) {
+        REQUIRE(slot.name.find("tooltiptrig") == std::string::npos);
+    }
+
+    eidos_free_model(model);
+}

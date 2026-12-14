@@ -404,6 +404,53 @@ size_t extract_records_core(
     return rec_count;
 }
 
+PrimaryLocateResult locate_primary_or_cluster(
+    const CompiledModel &model,
+    const FlatDom &dom,
+    const StringInterner &interner) {
+    ContainerLocateResult loc = locate_container_detailed(model, dom, interner);
+    if (loc.container_idx == EIDOS_NO_NODE && !model.regions.empty()) {
+        for (const auto &reg : model.regions) {
+            if (!reg.region_name.starts_with("cluster_")) {
+                continue;
+            }
+            const ContainerLocateResult cloc = locate_container_detailed(reg, dom, interner);
+            if (cloc.container_idx != EIDOS_NO_NODE) {
+                return {&reg, cloc};
+            }
+        }
+    }
+    return {&model, loc};
+}
+
+void append_regions_json(
+    const CompiledModel &model,
+    const FlatDom &dom,
+    const StringInterner &interner,
+    EvalWorkspace &ws) {
+    if (model.regions.empty()) {
+        return;
+    }
+    ws.json_out.append(",\"regions\":[");
+    for (size_t i = 0; i < model.regions.size(); ++i) {
+        if (i > 0) {
+            ws.json_out.push_back(',');
+        }
+        const auto &reg = model.regions[i];
+        const ContainerLocateResult rloc = locate_container_detailed(reg, dom, interner);
+        const size_t reg_start = ws.json_out.size();
+        (void)extract_records_core(reg, dom, interner, rloc, ws);
+        // extract_records_core appends "{\"records\":[...]"
+        // Insert "\"name\":\"...\"," right after '{'
+        std::string name_prefix = "\"name\":";
+        common::append_json_escaped(name_prefix, reg.region_name);
+        name_prefix.push_back(',');
+        ws.json_out.insert(reg_start + 1, name_prefix);
+        ws.json_out.push_back('}');
+    }
+    ws.json_out.push_back(']');
+}
+
 } // namespace eidos::eval
 
 namespace eidos {
@@ -417,44 +464,9 @@ std::string extract_to_json(
     ws.text_scratch.reserve(256);
     ws.json_out.reserve(dom.text_arena.size() + 256);
 
-    const eval::ContainerLocateResult loc = eval::locate_container_detailed(model, dom, interner);
-    bool used_cluster_fallback = false;
-    if (loc.container_idx == EIDOS_NO_NODE && !model.regions.empty()) {
-        for (const auto &reg : model.regions) {
-            if (!reg.region_name.starts_with("cluster_")) {
-                continue;
-            }
-            const eval::ContainerLocateResult cloc = eval::locate_container_detailed(reg, dom, interner);
-            if (cloc.container_idx != EIDOS_NO_NODE) {
-                (void)eval::extract_records_core(reg, dom, interner, cloc, ws);
-                used_cluster_fallback = true;
-                break;
-            }
-        }
-    }
-    if (!used_cluster_fallback) {
-        (void)eval::extract_records_core(model, dom, interner, loc, ws);
-    }
-    if (!model.regions.empty()) {
-        ws.json_out.append(",\"regions\":[");
-        for (size_t i = 0; i < model.regions.size(); ++i) {
-            if (i > 0) {
-                ws.json_out.push_back(',');
-            }
-            const auto &reg = model.regions[i];
-            const eval::ContainerLocateResult rloc = eval::locate_container_detailed(reg, dom, interner);
-            const size_t reg_start = ws.json_out.size();
-            (void)eval::extract_records_core(reg, dom, interner, rloc, ws);
-            // extract_records_core appends "{\"records\":[...]"
-            // Insert "\"name\":\"...\"," right after '{'
-            std::string name_prefix = "\"name\":";
-            common::append_json_escaped(name_prefix, reg.region_name);
-            name_prefix.push_back(',');
-            ws.json_out.insert(reg_start + 1, name_prefix);
-            ws.json_out.push_back('}');
-        }
-        ws.json_out.push_back(']');
-    }
+    const eval::PrimaryLocateResult primary = eval::locate_primary_or_cluster(model, dom, interner);
+    (void)eval::extract_records_core(*primary.active_model, dom, interner, primary.loc, ws);
+    eval::append_regions_json(model, dom, interner, ws);
     ws.json_out.push_back('}');
     return std::move(ws.json_out);
 }

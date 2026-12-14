@@ -183,7 +183,7 @@ ContainerLocateResult locate_container_detailed(
     if (dom.nodes.empty()) {
         return res;
     }
-    if (model.is_doc_root_fallback) {
+    if (model.is_doc_root_fallback && model.container.anchor_path.size() <= 1) {
         res.container_idx = find_body_or_root(dom, interner);
         res.matched_via_anchor = (res.container_idx != EIDOS_NO_NODE);
         return res;
@@ -226,7 +226,8 @@ ContainerLocateResult locate_container_detailed(
                 cur = chosen;
             }
         }
-        if (ok && count_matching_records_in_container(model, dom, cur, interner) > 0) {
+        if (ok && (model.is_doc_root_fallback ||
+                   count_matching_records_in_container(model, dom, cur, interner) > 0)) {
             res.container_idx = cur;
             res.matched_via_anchor = true;
             return res;

@@ -6,7 +6,14 @@
 namespace eidos::induction {
 namespace {
 
-bool is_generic_or_utility_class(std::string_view cls) noexcept {
+bool is_generic_or_utility_class(std::string_view raw_cls) {
+    std::string lower;
+    lower.reserve(raw_cls.size());
+    for (unsigned char c : raw_cls) {
+        lower.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : static_cast<char>(c));
+    }
+    const std::string_view cls = lower;
+
     constexpr std::array<std::string_view, 22> kGeneric{
         "card", "item", "row", "col", "wrapper", "container", "box", "inner",
         "flex", "grid", "block", "inline", "list", "entry", "post", "product",
@@ -51,7 +58,7 @@ bool is_generic_or_utility_class(std::string_view cls) noexcept {
             return true;
         }
     }
-    if (cls == "logged-out" || cls == "logged-in" || cls == "notPremium") {
+    if (cls == "logged-out" || cls == "logged-in" || cls == "notpremium" || cls == "displaynone") {
         return true;
     }
     return false;

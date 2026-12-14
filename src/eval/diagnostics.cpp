@@ -226,16 +226,23 @@ std::string extract_with_diagnostics_json(
         compute_simhashes(dom, interner, model.ignore_hashed_classes);
     }
 
-    DiagCollector diag(model);
+    const eval::PrimaryLocateResult primary = eval::locate_primary_or_cluster(model, dom, interner);
+    const CompiledModel &active_model = *primary.active_model;
+    if (active_model.baseline.has_baseline && !model.baseline.has_baseline) {
+        compute_simhashes(dom, interner, active_model.ignore_hashed_classes);
+    }
+
+    DiagCollector diag(active_model);
     eval::EvalWorkspace ws;
     ws.child_buf.reserve(64);
     ws.text_scratch.reserve(256);
     ws.json_out.reserve(dom.text_arena.size() + 1024);
     ws.diag = &diag;
 
-    const eval::ContainerLocateResult loc = eval::locate_container_detailed(model, dom, interner);
-    const size_t rec_count = eval::extract_records_core(model, dom, interner, loc, ws);
-    append_diagnostics_object(ws.json_out, model, loc, rec_count, diag, cfg, {});
+    const size_t rec_count = eval::extract_records_core(active_model, dom, interner, primary.loc, ws);
+    ws.diag = nullptr;
+    eval::append_regions_json(model, dom, interner, ws);
+    append_diagnostics_object(ws.json_out, active_model, primary.loc, rec_count, diag, cfg, {});
     return std::move(ws.json_out);
 }
 
