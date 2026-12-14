@@ -1,4 +1,4 @@
-#include <catch2/catch_test_macros.hpp>
+﻿#include <catch2/catch_test_macros.hpp>
 
 #include "eidos.h"
 #include "rule_compiler.hpp"
@@ -154,4 +154,147 @@ TEST_CASE("eidos_bind_slots returns immutable clone, chains parent_version, and 
 
     eidos_free_model(orig);
     eidos_free_model(bound);
+}
+
+// ===== Hardening additions =====
+
+namespace {
+
+eidos_model_t *lb_fit_products(const eidos_config_t *cfg = nullptr) {
+    const std::string html =
+        "<section class=\"products\">"
+        "<article class=\"card\"><h2 class=\"title\">Keyboard</h2><span class=\"price\">$99.00</span></article>"
+        "<article class=\"card\"><h2 class=\"title\">Mouse</h2><span class=\"price\">$49.00</span></article>"
+        "<article class=\"card\"><h2 class=\"title\">Monitor</h2><span class=\"price\">$299.00</span></article>"
+        "</section>";
+    const char *docs[] = {html.data()};
+    const size_t lens[] = {html.size()};
+    eidos_model_t *m = eidos_fit_html(docs, lens, 1, cfg);
+    REQUIRE(m != nullptr);
+    return m;
+}
+
+eidos_model_t *lb_bind(const eidos_model_t *m, const std::string &mapping) {
+    return eidos_bind_slots(m, mapping.data(), mapping.size());
+}
+
+std::string lb_extract_first(const eidos_model_t *m, const char *key) {
+    const std::string html =
+        "<section class=\"products\"><article class=\"card\"><h2 class=\"title\">T1</h2><span class=\"price\">$1.00</span></article>"
+        "<article class=\"card\"><h2 class=\"title\">T2</h2><span class=\"price\">$2.00</span></article></section>";
+    char *c = eidos_extract_html_json(m, html.data(), html.size());
+    REQUIRE(c != nullptr);
+    const auto j = jsoncons::json::parse(c);
+    eidos_free_string(c);
+    REQUIRE(j["records"].size() == 2);
+    REQUIRE(j["records"][0].contains(key));
+    return j["records"][0][key].as<std::string>();
+}
+
+} // namespace
+
+TEST_CASE("bind_slots swaps two slot names atomically and extraction follows the new names", "[bind_slots][hardening]") {
+    eidos_model_t *m = lb_fit_products();
+    eidos_model_t *swapped = lb_bind(m, R"({"rename":{"title":"price","price":"title"}})");
+    REQUIRE(swapped != nullptr);
+    // The slot that held product names is now called "price" (and vice versa).
+    REQUIRE(lb_extract_first(swapped, "price") == "T1");
+    REQUIRE(lb_extract_first(swapped, "title") == "$1.00");
+    // Names stay unique.
+    std::set<std::string> names;
+    for (const auto &s : swapped->compiled->slots) REQUIRE(names.insert(s.name).second);
+    // Original model is untouched.
+    REQUIRE(lb_extract_first(m, "title") == "T1");
+    eidos_free_model(swapped);
+    eidos_free_model(m);
+}
+
+TEST_CASE("bind_slots resolves original names after a rename within the same mapping and via later aliases", "[bind_slots][hardening]") {
+    eidos_model_t *m = lb_fit_products();
+    eidos_model_t *b1 = lb_bind(m, R"({"rename":{"title":"name"},"required":["title"],"optional":["price"]})");
+    REQUIRE(b1 != nullptr);
+    for (const auto &s : b1->compiled->slots) {
+        if (s.name == "name") REQUIRE(s.required);
+        if (s.name == "price") REQUIRE_FALSE(s.required);
+    }
+    // Second-generation binding may still refer to the first-generation (alias) name.
+    eidos_model_t *b2 = lb_bind(b1, R"({"required":["title"],"rename":{"name":"label"}})");
+    REQUIRE(b2 != nullptr);
+    bool seen = false;
+    for (const auto &s : b2->compiled->slots) {
+        if (s.name == "label") { seen = true; REQUIRE(s.required); }
+    }
+    REQUIRE(seen);
+    REQUIRE(b2->compiled->metadata.parent_version == b1->compiled->metadata.version_hash);
+    REQUIRE(b1->compiled->metadata.parent_version == m->compiled->metadata.version_hash);
+    REQUIRE(b2->compiled->metadata.version_hash != b1->compiled->metadata.version_hash);
+    eidos_free_model(b2);
+    eidos_free_model(b1);
+    eidos_free_model(m);
+}
+
+TEST_CASE("bind_slots rejects colliding, empty, mistyped and unknown mappings without side effects", "[bind_slots][hardening]") {
+    eidos_model_t *m = lb_fit_products();
+    const std::string before = m->compiled->metadata.version_hash;
+    for (const std::string &bad : {
+             std::string(R"({"rename":{"title":"price"}})"),               // collides with existing slot
+             std::string(R"({"rename":{"title":"x","price":"x"}})"),       // two slots to one name
+             std::string(R"({"rename":{"title":""}})"),                    // empty target
+             std::string(R"({"rename":{"title":5}})"),                     // non-string target
+             std::string(R"({"rename":{"ghost":"x"}})"),                   // unknown source slot
+             std::string(R"({"rename":["title"]})"),                       // wrong container type
+             std::string(R"({"required":["ghost"]})"),                     // unknown required slot
+             std::string(R"({"required":"title"})"),                       // not an array
+             std::string(R"({"optional":[1]})"),                           // non-string element
+             std::string("[]"), std::string("\"title\""), std::string("null"), std::string("")}) {
+        INFO("mapping: " << bad);
+        if (bad.empty()) {
+            REQUIRE(eidos_bind_slots(m, "", 0) == nullptr);
+        } else {
+            REQUIRE(lb_bind(m, bad) == nullptr);
+        }
+    }
+    REQUIRE(m->compiled->metadata.version_hash == before);
+    REQUIRE(lb_extract_first(m, "title") == "T1");
+    // A no-op mapping is valid and yields a fresh immutable clone with lineage recorded.
+    eidos_model_t *noop = lb_bind(m, "{}");
+    REQUIRE(noop != nullptr);
+    REQUIRE(noop != m);
+    REQUIRE(noop->compiled->metadata.parent_version == before);
+    eidos_free_model(noop);
+    eidos_free_model(m);
+}
+
+TEST_CASE("Labeled seeds tolerate null entries, empty values and unmatched labels", "[labeled_seeds][hardening]") {
+    const char *vals_with_null[] = {nullptr, "Keyboard", nullptr};
+    const char *no_match[] = {"zzz-not-on-page"};
+    const char *dup_a[] = {"Mouse"};
+    const eidos_labeled_seed_t seeds[] = {
+        {nullptr, vals_with_null, 3},       // null label
+        {"orphan", nullptr, 2},             // null values pointer
+        {"empty", vals_with_null, 0},       // zero values
+        {"ghost_label", no_match, 1},       // matches nothing
+        {"first", dup_a, 1},
+        {"second", dup_a, 1},               // same evidence as "first"
+    };
+    eidos_config_t cfg = eidos_default_config();
+    cfg.labeled_seeds = seeds;
+    cfg.labeled_seeds_count = sizeof(seeds) / sizeof(seeds[0]);
+    eidos_model_t *m = lb_fit_products(&cfg);
+
+    std::set<std::string> names;
+    for (const auto &s : m->compiled->slots) {
+        REQUIRE_FALSE(s.name.empty());
+        REQUIRE(names.insert(s.name).second);
+    }
+    // Unmatched / invalid labels must not create or rename anything.
+    REQUIRE(names.count("ghost_label") == 0);
+    REQUIRE(names.count("orphan") == 0);
+    REQUIRE(names.count("empty") == 0);
+    // "first" claims the slot containing "Mouse"; "second" must not steal the same slot.
+    REQUIRE(names.count("first") == 1);
+    REQUIRE(names.count("second") == 0);
+    // Extraction under the bound name still works end-to-end.
+    REQUIRE(lb_extract_first(m, "first") == "T1");
+    eidos_free_model(m);
 }

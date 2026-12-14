@@ -39,6 +39,22 @@ bool is_iso_date_val(std::string_view raw) noexcept {
     if (s[4] != '-' || s[7] != '-') {
         return false;
     }
+    const int year = (s[0] - '0') * 1000 + (s[1] - '0') * 100 + (s[2] - '0') * 10 + (s[3] - '0');
+    const int month = (s[5] - '0') * 10 + (s[6] - '0');
+    const int day = (s[8] - '0') * 10 + (s[9] - '0');
+    if (month < 1 || month > 12 || day < 1) {
+        return false;
+    }
+    static constexpr std::array<int, 12> kDaysInMonth{
+        31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
+    };
+    int max_day = kDaysInMonth[static_cast<size_t>(month - 1)];
+    if (month == 2 && ((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0))) {
+        max_day = 29;
+    }
+    if (day > max_day) {
+        return false;
+    }
     if (s.size() == 10) {
         return true;
     }
@@ -63,6 +79,15 @@ bool is_currency_val(std::string_view raw) noexcept {
     std::string_view s = trim_ascii(raw);
     if (s.empty()) {
         return false;
+    }
+    bool has_leading_sign = false;
+    if (s.front() == '-' || s.front() == '+') {
+        has_leading_sign = true;
+        s.remove_prefix(1);
+        s = trim_ascii(s);
+        if (s.empty()) {
+            return false;
+        }
     }
     bool has_currency_marker = false;
     constexpr std::array<std::string_view, 12> kPrefixes{
@@ -91,10 +116,17 @@ bool is_currency_val(std::string_view raw) noexcept {
         return false;
     }
     bool has_digit = false;
-    for (unsigned char c : s) {
+    bool seen_inner_sign = false;
+    for (size_t i = 0; i < s.size(); ++i) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
         if (is_digit(c)) {
             has_digit = true;
-        } else if (c != '.' && c != ',' && c != '-' && c != '+' && c != ' ') {
+        } else if (c == '-' || c == '+') {
+            if (has_leading_sign || seen_inner_sign || i != 0) {
+                return false;
+            }
+            seen_inner_sign = true;
+        } else if (c != '.' && c != ',' && c != ' ') {
             return false;
         }
     }
@@ -409,12 +441,13 @@ void classify_node_recursive(
         const float txt_entropy = compute_normalized_entropy(node.obs.observed_texts);
         const bool seed_hit = matches_any_seed(node.obs.observed_texts, all_seeds);
         const bool low_entropy = (txt_entropy < cfg.min_slot_entropy);
+        const bool has_empty_text = (node.obs.observed_texts.size() < node.obs.instance_hits);
 
-        if (low_entropy && !seed_hit && !node.is_optional) {
+        if (low_entropy && !seed_hit && !node.is_optional && !has_empty_text) {
             // Zero/low-entropy mandatory boilerplate -> prune slot, keep static_text
             node.static_text = node.obs.observed_texts.front();
         } else {
-            if (low_entropy) {
+            if (low_entropy && !has_empty_text) {
                 // Optional fixed badge/label: preserve static_text AND capture slot when present
                 node.static_text = node.obs.observed_texts.front();
             }
@@ -709,6 +742,35 @@ bool contains_icase(std::string_view hay, std::string_view needle) noexcept {
     return false;
 }
 
+bool is_word_boundary_char(unsigned char c) noexcept {
+    return !std::isalnum(c);
+}
+
+bool contains_word_icase(std::string_view hay, std::string_view needle) noexcept {
+    if (needle.empty() || hay.size() < needle.size()) {
+        return false;
+    }
+    for (size_t i = 0; i + needle.size() <= hay.size(); ++i) {
+        if (i > 0 && !is_word_boundary_char(static_cast<unsigned char>(hay[i - 1]))) {
+            continue;
+        }
+        if (i + needle.size() < hay.size() &&
+            !is_word_boundary_char(static_cast<unsigned char>(hay[i + needle.size()]))) {
+            continue;
+        }
+        bool eq = true;
+        for (size_t j = 0; j < needle.size(); ++j) {
+            if (std::tolower(static_cast<unsigned char>(hay[i + j])) !=
+                std::tolower(static_cast<unsigned char>(needle[j]))) {
+                eq = false;
+                break;
+            }
+        }
+        if (eq) return true;
+    }
+    return false;
+}
+
 bool has_purchase_cue(const SchemaNode &ch, const std::vector<SlotMetrics> &slots) noexcept {
     if (ch.text_slot_id >= 0 &&
         static_cast<size_t>(ch.text_slot_id) < slots.size() &&
@@ -719,12 +781,12 @@ bool has_purchase_cue(const SchemaNode &ch, const std::vector<SlotMetrics> &slot
         "buy", "cart", "comprar", "checkout", "add to bag", "price", "shop"
     };
     for (std::string_view cue : kCues) {
-        if (contains_icase(ch.static_text, cue)) return true;
+        if (contains_word_icase(ch.static_text, cue)) return true;
         for (const auto &cls : ch.static_classes) {
-            if (contains_icase(cls, cue)) return true;
+            if (contains_word_icase(cls, cue)) return true;
         }
         for (const auto &txt : ch.obs.observed_texts) {
-            if (contains_icase(txt, cue)) return true;
+            if (contains_word_icase(txt, cue)) return true;
         }
     }
     return false;

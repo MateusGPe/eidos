@@ -222,3 +222,130 @@ TEST_CASE("extract_html_with_diag detects broken anchor, missing container, fill
 
     eidos_free_model(model);
 }
+
+// ===== Hardening additions =====
+
+namespace {
+
+std::string hd_page(int n_cards, int n_with_price) {
+    std::string h = "<html><body><main id=\"catalog\"><section class=\"products\">";
+    for (int i = 0; i < n_cards; ++i) {
+        h += "<article class=\"card\"><h2 class=\"title\">T" + std::to_string(i) + "</h2>";
+        if (i < n_with_price) {
+            h += "<span class=\"price\">$" + std::to_string(10 + i) + ".00</span>";
+        }
+        h += "<a class=\"buy\" href=\"/p/" + std::to_string(i) + "\">Buy</a></article>";
+    }
+    h += "</section></main></body></html>";
+    return h;
+}
+
+jsoncons::json hd_diag(const eidos_model_t *m, const std::string &html, const eidos_diag_config_t *cfg) {
+    char *c = eidos_extract_html_with_diag(m, html.data(), html.size(), cfg);
+    REQUIRE(c != nullptr);
+    std::string s(c);
+    eidos_free_string(c);
+    return jsoncons::json::parse(s);
+}
+
+bool hd_has_gate(const jsoncons::json &res, const std::string &gate) {
+    for (const auto &g : res["diagnostics"]["failed_gates"].array_range()) {
+        if (g.as<std::string>() == gate) return true;
+    }
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("Diagnostics: min_record_count gate triggers exactly below the threshold", "[diagnostics][hardening]") {
+    eidos_model_t *model = fit_required_cards_model();
+    const std::string page = hd_page(3, 3);
+    eidos_diag_config_t cfg = eidos_default_diag_config();
+
+    cfg.min_record_count = 3; // exactly met
+    auto ok = hd_diag(model, page, &cfg);
+    REQUIRE(ok["records"].size() == 3);
+    REQUIRE_FALSE(hd_has_gate(ok, "min_record_count"));
+    REQUIRE(ok["diagnostics"]["healthy"].as<bool>());
+
+    cfg.min_record_count = 4; // one short
+    auto bad = hd_diag(model, page, &cfg);
+    REQUIRE(hd_has_gate(bad, "min_record_count"));
+    REQUIRE_FALSE(bad["diagnostics"]["healthy"].as<bool>());
+    eidos_free_model(model);
+}
+
+TEST_CASE("Diagnostics: required-slot fill-rate gate is inclusive at the threshold", "[diagnostics][hardening]") {
+    eidos_model_t *model = fit_required_cards_model();
+    eidos_diag_config_t cfg = eidos_default_diag_config(); // min fill 0.90
+
+    const auto at_threshold = hd_diag(model, hd_page(10, 9), &cfg); // 9/10 == 0.90 -> passes
+    REQUIRE(at_threshold["records"].size() == 10);
+    REQUIRE_FALSE(hd_has_gate(at_threshold, "required_slot_fill_rate:price"));
+
+    const auto below = hd_diag(model, hd_page(10, 8), &cfg);         // 0.80 -> fails
+    REQUIRE(hd_has_gate(below, "required_slot_fill_rate:price"));
+    for (const auto &s : below["diagnostics"]["slots"].array_range()) {
+        if (s["name"].as<std::string>() == "price") {
+            REQUIRE(s["populated_records"].as<int>() == 8);
+            REQUIRE(s["fill_rate"].as<double>() == 0.8);
+        }
+    }
+    eidos_free_model(model);
+}
+
+TEST_CASE("Diagnostics: cardinality-drop gate uses baseline minimum and strict boundary", "[diagnostics][hardening]") {
+    eidos_model_t *model = fit_required_cards_model(); // trained on 3 records
+    eidos_diag_config_t cfg = eidos_default_diag_config();
+    cfg.max_cardinality_drop_ratio = 0.5f; // min expected = 1.5 records
+
+    const auto two = hd_diag(model, hd_page(2, 2), &cfg);
+    REQUIRE_FALSE(hd_has_gate(two, "cardinality_drop"));
+    REQUIRE(two["diagnostics"]["cardinality"]["baseline_min"].as<int>() == 3);
+    REQUIRE(two["diagnostics"]["cardinality"]["delta"].as<int>() == -1);
+
+    const auto one = hd_diag(model, hd_page(1, 1), &cfg);
+    // a single <article> in a list container is not a repeating record set; either 0 or 1 records are an
+    // unambiguous drop below 1.5
+    REQUIRE(hd_has_gate(one, "cardinality_drop"));
+
+    // Disabled (0.0) => never flagged regardless of drop.
+    cfg.max_cardinality_drop_ratio = 0.0f;
+    REQUIRE_FALSE(hd_has_gate(hd_diag(model, hd_page(2, 2), &cfg), "cardinality_drop"));
+    eidos_free_model(model);
+}
+
+TEST_CASE("Diagnostics: blank and unparsable inputs yield a complete unhealthy report", "[diagnostics][hardening]") {
+    eidos_model_t *model = fit_required_cards_model();
+    for (const std::string &input : {std::string("   \n\t "), std::string("<html><body><h1>CAPTCHA</h1></body></html>")}) {
+        INFO("input: " << input);
+        const auto res = hd_diag(model, input, nullptr);
+        REQUIRE(res["records"].is_array());
+        REQUIRE(res["records"].empty());
+        const auto &d = res["diagnostics"];
+        REQUIRE_FALSE(d["healthy"].as<bool>());
+        REQUIRE_FALSE(d["failed_gates"].empty());
+        REQUIRE_FALSE(d["container"]["found"].as<bool>());
+        REQUIRE(d["cardinality"]["extracted_records"].as<int>() == 0);
+        // Every model slot is still reported, with zero populated records.
+        REQUIRE_FALSE(d["slots"].empty());
+        for (const auto &s : d["slots"].array_range()) {
+            REQUIRE(s["populated_records"].as<int>() == 0);
+            REQUIRE(s["fill_rate"].as<double>() == 0.0);
+        }
+    }
+    eidos_free_model(model);
+}
+
+TEST_CASE("Diagnostic records are identical to plain extraction records", "[diagnostics][hardening]") {
+    eidos_model_t *model = fit_required_cards_model();
+    const std::string page = hd_page(6, 6);
+    char *plain_c = eidos_extract_html_json(model, page.data(), page.size());
+    REQUIRE(plain_c != nullptr);
+    const auto plain = jsoncons::json::parse(plain_c);
+    eidos_free_string(plain_c);
+    const auto diag = hd_diag(model, page, nullptr);
+    REQUIRE(diag["records"] == plain["records"]);
+    REQUIRE(diag["diagnostics"]["cardinality"]["extracted_records"].as<size_t>() == plain["records"].size());
+    eidos_free_model(model);
+}

@@ -258,3 +258,160 @@ TEST_CASE("Weighted STM assigns higher match score to semantic tags and structur
     const int32_t weighted_gen = eidos::stm_match_score(gen_schema, doms[1], gen_root, ws, &interner, true);
     REQUIRE(weighted_sem > weighted_gen);
 }
+
+// ===== Adversarial additions =====
+
+namespace {
+
+uint32_t nth_element_by_tag(const eidos::FlatDom &dom, const eidos::StringInterner &interner,
+                            std::string_view tag, size_t nth = 0) {
+    const uint32_t id = interner.find(tag);
+    size_t seen = 0;
+    for (uint32_t i = 0; i < dom.nodes.size(); ++i) {
+        if (dom.nodes[i].kind == eidos::FlatNodeKind::ELEMENT && dom.nodes[i].tag_id == id) {
+            if (seen++ == nth) {
+                return i;
+            }
+        }
+    }
+    return eidos::EIDOS_NO_NODE;
+}
+
+} // namespace
+
+TEST_CASE("is_transparent_wrapper rejects invalid indices, text nodes, semantic attrs and mixed text", "[aligner][hardening]") {
+    eidos::StringInterner interner;
+    const auto doms = parse_all({
+        "<body><div><p>x</p></div>"
+        "<div id=\"k\"><p>x</p></div>"
+        "<div>hello<p>x</p></div>"
+        "<div>  \n <p>x</p> </div>"
+        "<div><p>a</p><p>b</p></div>"
+        "<span></span></body>"}, interner);
+    const auto &dom = doms[0];
+
+    // Invalid indices must be rejected (function is noexcept; must not read out of bounds).
+    REQUIRE_FALSE(eidos::is_transparent_wrapper(dom, eidos::EIDOS_NO_NODE, interner));
+    REQUIRE_FALSE(eidos::is_transparent_wrapper(dom, static_cast<uint32_t>(dom.nodes.size()), interner));
+
+    REQUIRE(eidos::is_transparent_wrapper(dom, nth_element_by_tag(dom, interner, "div", 0), interner));
+    REQUIRE_FALSE(eidos::is_transparent_wrapper(dom, nth_element_by_tag(dom, interner, "div", 1), interner)); // id
+    REQUIRE_FALSE(eidos::is_transparent_wrapper(dom, nth_element_by_tag(dom, interner, "div", 2), interner)); // direct text
+    REQUIRE(eidos::is_transparent_wrapper(dom, nth_element_by_tag(dom, interner, "div", 3), interner));      // whitespace only
+    REQUIRE_FALSE(eidos::is_transparent_wrapper(dom, nth_element_by_tag(dom, interner, "div", 4), interner)); // 2 children
+    REQUIRE_FALSE(eidos::is_transparent_wrapper(dom, nth_element_by_tag(dom, interner, "span", 0), interner)); // 0 children
+    REQUIRE_FALSE(eidos::is_transparent_wrapper(dom, nth_element_by_tag(dom, interner, "p", 0), interner));    // not div/span
+
+    // A TEXT node is never a wrapper.
+    for (uint32_t i = 0; i < dom.nodes.size(); ++i) {
+        if (dom.nodes[i].kind == eidos::FlatNodeKind::TEXT) {
+            REQUIRE_FALSE(eidos::is_transparent_wrapper(dom, i, interner));
+        }
+    }
+}
+
+TEST_CASE("unwrap_transparent descends mixed div/span chains to the first non-wrapper", "[aligner][hardening]") {
+    eidos::StringInterner interner;
+    const auto doms = parse_all({"<body><div><span><div><h1>t</h1></div></span></div></body>"}, interner);
+    const auto &dom = doms[0];
+    const uint32_t outer = nth_element_by_tag(dom, interner, "div", 0);
+    const uint32_t h1 = nth_element_by_tag(dom, interner, "h1", 0);
+    REQUIRE(eidos::unwrap_transparent(dom, outer, interner) == h1);
+    // Non-wrapper input is returned unchanged.
+    REQUIRE(eidos::unwrap_transparent(dom, h1, interner) == h1);
+    // Out-of-range input must be returned as-is, not dereferenced.
+    REQUIRE(eidos::unwrap_transparent(dom, eidos::EIDOS_NO_NODE, interner) == eidos::EIDOS_NO_NODE);
+}
+
+TEST_CASE("Weighted STM scores exact tag/attribute weights; unweighted is flat", "[aligner][hardening]") {
+    eidos::StringInterner interner;
+    const auto doms = parse_all({"<body><div><a href=\"/x\">t</a><span>s</span></div></body>"}, interner);
+    const auto &dom = doms[0];
+    const uint32_t root = nth_element_by_tag(dom, interner, "div", 0);
+    const auto proto = eidos::build_schema_prototype(dom, root, interner);
+    REQUIRE(proto.tag_name == "div");
+    REQUIRE(proto.children.size() == 2);
+
+    eidos::StmWorkspace ws;
+    // div(512) + a(1536 + 256 for href) + span(512) = 2816, no class overlap.
+    REQUIRE(eidos::stm_match_score(proto, dom, root, ws, &interner, true) == 2816);
+    // Unweighted: 3 nodes * 1024.
+    REQUIRE(eidos::stm_match_score(proto, dom, root, ws, &interner, false) == 3072);
+    // The legacy overload returns node count.
+    REQUIRE(eidos::stm_match_score(proto, dom, root, ws) == 3);
+    // Mismatched root tag scores zero.
+    const uint32_t a_idx = nth_element_by_tag(dom, interner, "a", 0);
+    REQUIRE(eidos::stm_match_score(proto, dom, a_idx, ws, &interner, true) == 0);
+}
+
+TEST_CASE("align_records on an empty candidate returns an empty schema", "[aligner][hardening]") {
+    eidos::StringInterner interner;
+    const std::vector<eidos::FlatDom> doms;
+    eidos::ContainerCandidate cand;
+    for (const bool partial : {true, false}) {
+        eidos::AlignerConfig cfg;
+        cfg.enable_partial_tree_alignment = partial;
+        const auto s = eidos::align_records(doms, interner, cand, cfg);
+        REQUIRE(s.tag_name.empty());
+        REQUIRE(s.children.empty());
+        REQUIRE(s.obs.instance_hits == 0);
+        REQUIRE_FALSE(s.is_virtual_record);
+    }
+}
+
+TEST_CASE("align_records computes per-node hit counts and optional flags across heterogeneous records", "[aligner][hardening]") {
+    eidos::StringInterner interner;
+    const auto doms = parse_all({
+        "<body><article><h2>A</h2><span class=\"p\">1</span></article></body>",
+        "<body><article><h2>B</h2></article></body>",
+        "<body><article><h2>C</h2><span class=\"p\">3</span><em>x</em></article></body>"}, interner);
+
+    eidos::ContainerCandidate cand;
+    for (size_t d = 0; d < doms.size(); ++d) {
+        eidos::RecordInstance inst;
+        inst.doc_idx = d;
+        inst.root_node_indices = {nth_element_by_tag(doms[d], interner, "article")};
+        cand.instances.push_back(inst);
+    }
+
+    for (const bool partial : {true, false}) {
+        eidos::AlignerConfig cfg;
+        cfg.enable_partial_tree_alignment = partial;
+        const auto root = eidos::align_records(doms, interner, cand, cfg);
+        REQUIRE(root.tag_name == "article");
+        REQUIRE(root.obs.instance_hits == 3);
+        REQUIRE_FALSE(root.is_optional);
+
+        const auto *h2 = find_child_by_tag(root, "h2");
+        const auto *span = find_child_by_tag(root, "span");
+        const auto *em = find_child_by_tag(root, "em");
+        REQUIRE(h2 != nullptr);
+        REQUIRE(span != nullptr);
+        REQUIRE(em != nullptr);
+        REQUIRE(h2->obs.instance_hits == 3);
+        REQUIRE_FALSE(h2->is_optional);
+        REQUIRE(span->obs.instance_hits == 2);
+        REQUIRE(span->is_optional);
+        REQUIRE(em->obs.instance_hits == 1);
+        REQUIRE(em->is_optional);
+        REQUIRE(h2->obs.observed_texts.size() == 3);
+    }
+}
+
+TEST_CASE("Prototype collapses adjacent identical siblings into one repeating node", "[aligner][hardening]") {
+    eidos::StringInterner interner;
+    const auto doms = parse_all({"<body><ul><li>a</li><li>b</li><li>c</li></ul></body>"}, interner);
+    eidos::ContainerCandidate cand;
+    eidos::RecordInstance inst;
+    inst.doc_idx = 0;
+    inst.root_node_indices = {nth_element_by_tag(doms[0], interner, "ul")};
+    cand.instances.push_back(inst);
+    const auto root = eidos::align_records(doms, interner, cand, eidos::AlignerConfig{});
+    REQUIRE(root.tag_name == "ul");
+    REQUIRE(root.children.size() == 1);
+    REQUIRE(root.children[0].tag_name == "li");
+    REQUIRE(root.children[0].is_repeating);
+    // Every <li> instance must be observed (3 texts), not just the first.
+    REQUIRE(root.children[0].obs.instance_hits == 3);
+    REQUIRE(root.children[0].obs.observed_texts == std::vector<std::string>({"a", "b", "c"}));
+}

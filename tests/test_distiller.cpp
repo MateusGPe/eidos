@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "distiller.hpp"
 #include "eidos.h"
 #include <jsoncons/json.hpp>
 
@@ -108,4 +109,135 @@ TEST_CASE("eidos_distill_html supports detail-page fallback, JSON format, and ma
     REQUIRE(capped_c != nullptr);
     REQUIRE(std::string(capped_c).size() <= 120);
     eidos_free_string(capped_c);
+}
+
+// ===== Hardening additions =====
+
+TEST_CASE("distill_dom handles empty DOMs and invalid tree handles in HTML and JSON modes", "[distiller][hardening]") {
+    eidos::FlatDom empty_dom;
+    eidos::StringInterner interner;
+    eidos::DistillConfig hcfg;
+    hcfg.format = eidos::DistillFormat::HTML;
+    REQUIRE(eidos::distill_dom(empty_dom, interner, hcfg).empty());
+
+    eidos::DistillConfig jcfg;
+    jcfg.format = eidos::DistillFormat::JSON;
+    const std::string empty_json = eidos::distill_dom(empty_dom, interner, jcfg);
+    const auto parsed = jsoncons::json::parse(empty_json);
+    REQUIRE(parsed["mode"].as<std::string>() == "empty");
+    REQUIRE(parsed["raw_node_count"].as<int>() == 0);
+    REQUIRE(parsed["candidates"].is_array());
+    REQUIRE(parsed["candidates"].empty());
+
+    REQUIRE(eidos_distill_tree(nullptr, nullptr) == nullptr);
+}
+
+TEST_CASE("distill_dom prunes non-content subtrees and filters attributes by allowlist and length", "[distiller][hardening]") {
+    const std::string long_data(65, 'z');
+    const std::string ok_data(64, 'k');
+    const std::string html =
+        "<html><head><title>T</title><meta name=\"x\" content=\"y\"><link rel=\"stylesheet\" href=\"a.css\"></head>"
+        "<body>"
+        "<iframe src=\"/frame\"></iframe>"
+        "<svg><path d=\"M0 0\"/></svg>"
+        "<noscript>nojs</noscript>"
+        "<template><p>tpl</p></template>"
+        "<main>"
+        "  <a id=\"lnk\" href=\"/go\" title=\"Go &amp; See\" onclick=\"evil()\" style=\"color:red\" "
+        "     data-ok=\"" + ok_data + "\" data-empty=\"\" data-toolong=\"" + long_data + "\">Click &lt;Here&gt;</a>"
+        "</main>"
+        "</body></html>";
+
+    char *out_c = eidos_distill_html(html.data(), html.size(), nullptr);
+    REQUIRE(out_c != nullptr);
+    const std::string out(out_c);
+    eidos_free_string(out_c);
+
+    for (const char *pruned : {"<head", "<meta", "<link", "<iframe", "<svg", "<path", "<noscript", "<template"}) {
+        INFO("pruned tag: " << pruned);
+        REQUIRE(out.find(pruned) == std::string::npos);
+    }
+    REQUIRE(out.find("id=\"lnk\"") != std::string::npos);
+    REQUIRE(out.find("href=\"/go\"") != std::string::npos);
+    REQUIRE(out.find("title=\"Go &amp; See\"") != std::string::npos);
+    REQUIRE(out.find("data-ok=\"" + ok_data + "\"") != std::string::npos);
+
+    REQUIRE(out.find("onclick=") == std::string::npos);
+    REQUIRE(out.find("style=") == std::string::npos);
+    REQUIRE(out.find("data-empty=") == std::string::npos);
+    REQUIRE(out.find("data-toolong=") == std::string::npos);
+    REQUIRE(out.find("Click &lt;Here&gt;") != std::string::npos);
+}
+
+TEST_CASE("distill_dom respects ignore_hashed_classes=false, max_text_chars=0, and max_instances_per_container=0", "[distiller][hardening]") {
+    const std::string long_text(200, 'a');
+    std::string html = "<html><body><section class=\"list\">";
+    for (int i = 0; i < 5; ++i) {
+        html += "<div class=\"card css-1a2b3c4\"><span>" + long_text + "</span></div>";
+    }
+    html += "</section></body></html>";
+
+    eidos_distill_config_t cfg = eidos_default_distill_config();
+    cfg.ignore_hashed_classes = false;
+    cfg.max_text_chars = 0; // disable truncation
+    cfg.max_instances_per_container = 0;
+
+    char *zero_inst_c = eidos_distill_html(html.data(), html.size(), &cfg);
+    REQUIRE(zero_inst_c != nullptr);
+    const std::string zero_inst(zero_inst_c);
+    eidos_free_string(zero_inst_c);
+    REQUIRE(zero_inst.find("<!-- ... 5 more similar items ... -->") != std::string::npos);
+    REQUIRE(zero_inst.find(long_text) == std::string::npos);
+
+    cfg.max_instances_per_container = 1;
+    char *one_inst_c = eidos_distill_html(html.data(), html.size(), &cfg);
+    REQUIRE(one_inst_c != nullptr);
+    const std::string one_inst(one_inst_c);
+    eidos_free_string(one_inst_c);
+    REQUIRE(one_inst.find("css-1a2b3c4") != std::string::npos);
+    REQUIRE(one_inst.find(long_text) != std::string::npos);
+    REQUIRE(one_inst.find(long_text + "...") == std::string::npos);
+    REQUIRE(one_inst.find("<!-- ... 4 more similar items ... -->") != std::string::npos);
+}
+
+TEST_CASE("distill_dom respects top_k_containers across multiple distinct lists", "[distiller][hardening]") {
+    const std::string html =
+        "<html><body>"
+        "<nav class=\"menu\"><ul>"
+        "  <li><a href=\"/1\">Home</a></li>"
+        "  <li><a href=\"/2\">Docs</a></li>"
+        "  <li><a href=\"/3\">Blog</a></li>"
+        "</ul></nav>"
+        "<section class=\"catalog\">"
+        "  <article class=\"item\"><h2>Alpha</h2><span class=\"price\">$10</span><p>Desc A</p></article>"
+        "  <article class=\"item\"><h2>Beta</h2><span class=\"price\">$20</span><p>Desc B</p></article>"
+        "  <article class=\"item\"><h2>Gamma</h2><span class=\"price\">$30</span><p>Desc C</p></article>"
+        "</section>"
+        "</body></html>";
+
+    eidos_distill_config_t cfg1 = eidos_default_distill_config();
+    cfg1.top_k_containers = 1;
+    cfg1.format = EIDOS_DISTILL_JSON;
+    char *j1_c = eidos_distill_html(html.data(), html.size(), &cfg1);
+    REQUIRE(j1_c != nullptr);
+    const auto j1 = jsoncons::json::parse(j1_c);
+    eidos_free_string(j1_c);
+    REQUIRE(j1["candidates"].size() == 1);
+    REQUIRE(j1["candidates"][0]["tag"].as<std::string>() == "section");
+
+    eidos_distill_config_t cfg2 = cfg1;
+    cfg2.top_k_containers = 2;
+    char *j2_c = eidos_distill_html(html.data(), html.size(), &cfg2);
+    REQUIRE(j2_c != nullptr);
+    const auto j2 = jsoncons::json::parse(j2_c);
+    eidos_free_string(j2_c);
+    REQUIRE(j2["candidates"].size() == 2);
+
+    cfg2.format = EIDOS_DISTILL_HTML;
+    char *h2_c = eidos_distill_html(html.data(), html.size(), &cfg2);
+    REQUIRE(h2_c != nullptr);
+    const std::string h2(h2_c);
+    eidos_free_string(h2_c);
+    REQUIRE(h2.find("<section class=\"catalog\">") != std::string::npos);
+    REQUIRE(h2.find("<ul>") != std::string::npos);
 }

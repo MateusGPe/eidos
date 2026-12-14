@@ -129,10 +129,14 @@ std::string escape_dsl_string(std::string_view s) {
     std::string out;
     out.reserve(s.size() + 4);
     for (char c : s) {
-        if (c == '\\' || c == '"') {
-            out.push_back('\\');
+        switch (c) {
+            case '\\': out.append("\\\\"); break;
+            case '"':  out.append("\\\""); break;
+            case '\n': out.append("\\n"); break;
+            case '\r': out.append("\\r"); break;
+            case '\t': out.append("\\t"); break;
+            default:   out.push_back(c); break;
         }
-        out.push_back(c);
     }
     return out;
 }
@@ -399,7 +403,19 @@ std::unique_ptr<CompiledModel> load_rules_json(std::string_view rules_json) {
 
         auto model = std::make_unique<CompiledModel>();
         model->similarity_threshold = root.get_value_or<float>("similarity_threshold", 0.65f);
-        model->simhash_max_hamming = root.get_value_or<uint8_t>("simhash_max_hamming", 12);
+        if (root.contains("simhash_max_hamming")) {
+            const auto &v = root["simhash_max_hamming"];
+            if (!v.is_int64() && !v.is_uint64()) {
+                return nullptr;
+            }
+            const int64_t val = v.as<int64_t>();
+            if (val < 0 || val > 255) {
+                return nullptr;
+            }
+            model->simhash_max_hamming = static_cast<uint8_t>(val);
+        } else {
+            model->simhash_max_hamming = 12;
+        }
         model->ignore_hashed_classes = root.get_value_or<bool>("ignore_hashed_classes", true);
         model->min_slot_entropy = root.get_value_or<float>("min_slot_entropy", 0.05f);
         model->enable_wrapper_contraction = root.get_value_or<bool>("enable_wrapper_contraction", true);
@@ -424,7 +440,19 @@ std::unique_ptr<CompiledModel> load_rules_json(std::string_view rules_json) {
             }
             sm.coverage = el.get_value_or<float>("coverage", 0.0f);
             sm.shannon_entropy = el.get_value_or<float>("shannon_entropy", 0.0f);
-            sm.inferred_type = static_cast<SlotType>(el.get_value_or<uint8_t>("inferred_type", 0));
+            if (el.contains("inferred_type")) {
+                const auto &v = el["inferred_type"];
+                if (!v.is_int64() && !v.is_uint64()) {
+                    return nullptr;
+                }
+                const int64_t val = v.as<int64_t>();
+                if (val < 0 || val > static_cast<int64_t>(SlotType::CLASS_LIST)) {
+                    return nullptr;
+                }
+                sm.inferred_type = static_cast<SlotType>(val);
+            } else {
+                sm.inferred_type = SlotType::TEXT;
+            }
             if (el.contains("required")) {
                 if (!el["required"].is_bool()) return nullptr;
                 sm.required = el["required"].as<bool>();
@@ -559,18 +587,23 @@ std::unique_ptr<CompiledModel> bind_slots(const CompiledModel &model, std::strin
             : model.metadata.version_hash;
 
         auto find_slot_index = [&](std::string_view key) -> size_t {
-            for (size_t i = 0; i < cloned->slots.size(); ++i) {
-                if (cloned->slots[i].name == key) {
-                    return i;
-                }
-            }
-            for (const auto &[orig, bound] : cloned->metadata.slot_aliases) {
-                if (orig == key) {
-                    for (size_t i = 0; i < cloned->slots.size(); ++i) {
-                        if (cloned->slots[i].name == bound) {
-                            return i;
-                        }
+            std::string_view cur = key;
+            for (size_t hop = 0; hop <= cloned->metadata.slot_aliases.size(); ++hop) {
+                for (size_t i = 0; i < cloned->slots.size(); ++i) {
+                    if (cloned->slots[i].name == cur) {
+                        return i;
                     }
+                }
+                bool advanced = false;
+                for (const auto &[orig, bound] : cloned->metadata.slot_aliases) {
+                    if (orig == cur) {
+                        cur = bound;
+                        advanced = true;
+                        break;
+                    }
+                }
+                if (!advanced) {
+                    break;
                 }
             }
             return cloned->slots.size();
@@ -609,15 +642,8 @@ std::unique_ptr<CompiledModel> bind_slots(const CompiledModel &model, std::strin
             }
         }
 
-        for (const auto &[idx, target] : pending_renames) {
-            const std::string old_name = cloned->slots[idx].name;
-            if (old_name != target) {
-                cloned->slots[idx].name = target;
-                cloned->metadata.slot_aliases.emplace_back(old_name, target);
-            }
-        }
-
-        auto apply_required_flag = [&](const char *field, bool flag_val) -> bool {
+        std::vector<std::pair<size_t, bool>> pending_flags;
+        auto collect_required_flag = [&](const char *field, bool flag_val) -> bool {
             if (!doc.contains(field)) {
                 return true;
             }
@@ -629,17 +655,38 @@ std::unique_ptr<CompiledModel> bind_slots(const CompiledModel &model, std::strin
                 if (!el.is_string()) {
                     return false;
                 }
-                const size_t idx = find_slot_index(el.as<std::string>());
+                const std::string key = el.as<std::string>();
+                size_t idx = find_slot_index(key);
+                if (idx >= cloned->slots.size()) {
+                    for (const auto &[r_idx, r_target] : pending_renames) {
+                        if (r_target == key) {
+                            idx = r_idx;
+                            break;
+                        }
+                    }
+                }
                 if (idx >= cloned->slots.size()) {
                     return false;
                 }
-                cloned->slots[idx].required = flag_val;
+                pending_flags.emplace_back(idx, flag_val);
             }
             return true;
         };
 
-        if (!apply_required_flag("required", true) || !apply_required_flag("optional", false)) {
+        if (!collect_required_flag("required", true) || !collect_required_flag("optional", false)) {
             return nullptr;
+        }
+
+        for (const auto &[idx, target] : pending_renames) {
+            const std::string old_name = cloned->slots[idx].name;
+            if (old_name != target) {
+                cloned->slots[idx].name = target;
+                cloned->metadata.slot_aliases.emplace_back(old_name, target);
+            }
+        }
+
+        for (const auto &[idx, flag_val] : pending_flags) {
+            cloned->slots[idx].required = flag_val;
         }
 
         cloned->metadata.parent_version = orig_version;

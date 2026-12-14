@@ -45,6 +45,20 @@ bool looks_like_hash_suffix(std::string_view s, size_t min_len) noexcept {
     return has_digit || (has_lower && has_upper);
 }
 
+bool is_lowercase_word_with_trailing_digits(std::string_view s) noexcept {
+    size_t i = 0;
+    while (i < s.size() && is_ascii_lower(static_cast<unsigned char>(s[i]))) {
+        ++i;
+    }
+    if (i == 0 || i == s.size()) {
+        return false;
+    }
+    while (i < s.size() && is_ascii_digit(static_cast<unsigned char>(s[i]))) {
+        ++i;
+    }
+    return i == s.size();
+}
+
 void add_simhash_feature(std::array<int32_t, 64> &acc, uint64_t feature_hash, int32_t weight) noexcept {
     for (size_t b = 0; b < 64; ++b) {
         if ((feature_hash >> b) & 1ULL) {
@@ -72,16 +86,21 @@ bool is_hashed_class(std::string_view token) noexcept {
         "css-", "sc-", "jsx-", "emotion-", "styled-"
     };
     for (std::string_view prefix : kPrefixes) {
-        if (token.size() > prefix.size() + 3 && token.starts_with(prefix)) {
-            return true;
+        if (token.starts_with(prefix)) {
+            const std::string_view suffix = token.substr(prefix.size());
+            if (looks_like_hash_suffix(suffix, 4)) {
+                return true;
+            }
         }
     }
 
     // CSS Modules double-underscore hash suffix e.g. Card_root__a7B2c
+    // Ignore numbered BEM elements like card__item2 or menu__link1.
     const size_t dunder = token.rfind("__");
     if (dunder != std::string_view::npos && dunder > 0) {
         const std::string_view suffix = token.substr(dunder + 2);
-        if (looks_like_hash_suffix(suffix, 4)) {
+        if (looks_like_hash_suffix(suffix, 4) &&
+            !is_lowercase_word_with_trailing_digits(suffix)) {
             return true;
         }
     }
@@ -144,6 +163,11 @@ void compute_simhashes(FlatDom &dom, const StringInterner &interner, bool ignore
         return;
     }
 
+    std::vector<uint64_t> token_hashes(interner.size(), 0);
+    for (size_t id = 1; id < interner.size(); ++id) {
+        token_hashes[id] = fnv1a_64(interner.resolve(static_cast<uint32_t>(id)));
+    }
+
     std::vector<uint8_t> token_is_hashed;
     if (ignore_hashed_classes) {
         token_is_hashed.assign(interner.size(), 0);
@@ -204,9 +228,11 @@ void compute_simhashes(FlatDom &dom, const StringInterner &interner, bool ignore
                 const uint64_t f = mix64((static_cast<uint64_t>(rel_depth) << 48) | 0x100000001ULL);
                 add_unique(acc, f, 1);
             } else {
+                const uint64_t tag_h = (cur.tag_id < token_hashes.size())
+                    ? token_hashes[cur.tag_id]
+                    : static_cast<uint64_t>(cur.tag_id);
                 const uint64_t tag_feat = mix64(
-                    (static_cast<uint64_t>(rel_depth) << 48) |
-                    static_cast<uint64_t>(cur.tag_id));
+                    (static_cast<uint64_t>(rel_depth) << 48) ^ tag_h);
                 add_unique(acc, tag_feat, 2);
 
                 for (uint16_t ci = 0; ci < cur.class_span_len; ++ci) {
@@ -215,10 +241,13 @@ void compute_simhashes(FlatDom &dom, const StringInterner &interner, bool ignore
                         token_is_hashed[tok_id] != 0) {
                         continue;
                     }
+                    const uint64_t tok_h = (tok_id < token_hashes.size())
+                        ? token_hashes[tok_id]
+                        : static_cast<uint64_t>(tok_id);
                     const uint64_t cls_feat = mix64(
                         (static_cast<uint64_t>(rel_depth) << 48) ^
-                        (static_cast<uint64_t>(cur.tag_id) << 24) ^
-                        (static_cast<uint64_t>(tok_id) * 0x9e3779b185ebca87ULL));
+                        (tag_h * 0x9e3779b185ebca87ULL) ^
+                        (tok_h * 0xbf58476d1ce4e5b9ULL));
                     add_unique(acc, cls_feat, 3);
                 }
             }

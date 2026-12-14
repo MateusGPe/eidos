@@ -1,4 +1,4 @@
-#include <catch2/catch_test_macros.hpp>
+﻿#include <catch2/catch_test_macros.hpp>
 
 #include "ahocorasick.hpp"
 
@@ -332,4 +332,132 @@ TEST_CASE("Expanded TDD: AhoCorasick empty patterns, single-byte, and Clear >64 
   ac.Compile();
   CHECK(ac.HasAllPatterns(hay));
   CHECK_FALSE(ac.HasAllPatterns(hay.substr(0, hay.size() - 5)));
+}
+
+// ===== Adversarial additions =====
+
+TEST_CASE("AhoCorasick overlapping self-matches report every occurrence", "[ahocorasick][hardening]") {
+  AhoCorasick ac;
+  const uint32_t a = ac.AddPattern("aa");
+  const uint32_t aaa = ac.AddPattern("aaa");
+  ac.Compile();
+
+  AhoCorasick::MatchList m;
+  REQUIRE(ac.Find("aaaa", m));
+  // "aa"@0,1,2 ; "aaa"@0,1  => 5 matches
+  REQUIRE(m.size() == 5u);
+  size_t cnt_a = 0, cnt_aaa = 0;
+  for (const auto &x : m) {
+    if (x.pattern_id == a) {
+      ++cnt_a;
+      REQUIRE(x.length == 2u);
+      REQUIRE(x.start <= 2u);
+    } else {
+      REQUIRE(x.pattern_id == aaa);
+      ++cnt_aaa;
+      REQUIRE(x.length == 3u);
+      REQUIRE(x.start <= 1u);
+    }
+  }
+  REQUIRE(cnt_a == 3u);
+  REQUIRE(cnt_aaa == 2u);
+}
+
+TEST_CASE("AhoCorasick handles NUL and high-bit bytes in patterns and text", "[ahocorasick][hardening]") {
+  AhoCorasick ac;
+  const std::string nul_pat("a\0b", 3);
+  const std::string hi_pat("\xFF\xFE", 2);
+  const uint32_t id_nul = ac.AddPattern(nul_pat);
+  const uint32_t id_hi = ac.AddPattern(hi_pat);
+  REQUIRE(id_nul == 0u);
+  REQUIRE(id_hi == 1u);
+  ac.Compile();
+
+  const std::string text("xx a\0b yy \xFF\xFE zz \xFF", 20);
+  AhoCorasick::MatchList m;
+  REQUIRE(ac.Find(text, m));
+  REQUIRE(m.size() == 2u);
+  REQUIRE(m[0].pattern_id == id_nul);
+  REQUIRE(m[0].start == 3u);
+  REQUIRE(m[0].length == 3u);
+  REQUIRE(m[1].pattern_id == id_hi);
+  REQUIRE(text.substr(m[1].start, m[1].length) == hi_pat);
+
+  // Text with NUL only should not match "a\0b" prefix-confusion.
+  AhoCorasick::MatchList none;
+  REQUIRE_FALSE(ac.Find(std::string("a\0c", 3), none));
+  REQUIRE(none.empty());
+}
+
+TEST_CASE("AhoCorasick HasAllPatterns around the 64/65 pattern fast-path boundary", "[ahocorasick][hardening]") {
+  for (const uint32_t n : {63u, 64u, 65u, 70u}) {
+    AhoCorasick ac;
+    std::string all_text;
+    for (uint32_t i = 0; i < n; ++i) {
+      std::string p = "p" + std::to_string(1000 + i);
+      REQUIRE(ac.AddPattern(p) == i);
+      all_text += p + "|";
+    }
+    ac.Compile();
+    REQUIRE(ac.PatternCount() == n);
+    REQUIRE(ac.HasAllPatterns(all_text));
+
+    // Remove the last pattern (highest pattern_id) -> must be false.
+    const std::string last = "p" + std::to_string(1000 + n - 1);
+    std::string missing_last = all_text;
+    missing_last.erase(missing_last.find(last), last.size());
+    REQUIRE_FALSE(ac.HasAllPatterns(missing_last));
+
+    // Remove the first pattern -> must be false.
+    std::string missing_first = all_text.substr(all_text.find('|') + 1);
+    REQUIRE_FALSE(ac.HasAllPatterns(missing_first));
+  }
+}
+
+TEST_CASE("AhoCorasick lifecycle misuse throws logic_error and Clear() restores usability", "[ahocorasick][hardening]") {
+  AhoCorasick ac;
+  REQUIRE(ac.AddPattern("abc") == 0u);
+
+  AhoCorasick::MatchList m;
+  REQUIRE_THROWS_AS(ac.Find("abc", m), std::logic_error);
+  REQUIRE_THROWS_AS(ac.FindAny("abc", m), std::logic_error);
+  REQUIRE_THROWS_AS(ac.HasAnyPattern("abc"), std::logic_error);
+  REQUIRE_THROWS_AS(ac.HasAllPatterns("abc"), std::logic_error);
+
+  ac.Compile();
+  ac.Compile(); // idempotent
+  REQUIRE_THROWS_AS(ac.AddPattern("x"), std::logic_error);
+
+  ac.Clear();
+  REQUIRE_FALSE(ac.IsCompiled());
+  REQUIRE(ac.IsEmpty());
+  REQUIRE(ac.AddPattern("xyz") == 0u); // ids restart after Clear
+  ac.Compile();
+  REQUIRE_FALSE(ac.HasAnyPattern("abc")); // old pattern gone
+  REQUIRE(ac.HasAnyPattern("..xyz.."));
+}
+
+TEST_CASE("AhoCorasick Find appends to caller's list and never reports out-of-range spans", "[ahocorasick][hardening]") {
+  AhoCorasick ac;
+  ac.AddPattern("ab");
+  ac.AddPattern("b");
+  ac.AddPattern("bab");
+  ac.Compile();
+
+  const std::string text = "ababab";
+  AhoCorasick::MatchList m;
+  m.push_back({999, 1, 42});
+  REQUIRE(ac.Find(text, m));
+  REQUIRE(m[0].pattern_id == 42u); // pre-existing entry preserved
+  // ab@0,2,4 ; b@1,3,5 ; bab@1,3  => 8 new
+  REQUIRE(m.size() == 1u + 8u);
+  for (size_t i = 1; i < m.size(); ++i) {
+    REQUIRE(m[i].start + m[i].length <= text.size());
+    REQUIRE(text.substr(m[i].start, m[i].length) ==
+            (m[i].pattern_id == 0u ? "ab" : m[i].pattern_id == 1u ? "b" : "bab"));
+  }
+  // Empty text: no matches, no change.
+  const size_t before = m.size();
+  REQUIRE_FALSE(ac.Find("", m));
+  REQUIRE(m.size() == before);
 }

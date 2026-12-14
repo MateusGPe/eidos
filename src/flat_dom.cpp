@@ -1,6 +1,7 @@
 #include "flat_dom.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <limits>
 #include <string>
@@ -35,7 +36,34 @@ bool iequals_ascii(std::string_view a, std::string_view b) noexcept {
 }
 
 bool is_event_handler_attr(std::string_view name_lower) noexcept {
-    return name_lower.size() > 2 && name_lower[0] == 'o' && name_lower[1] == 'n';
+    if (name_lower.size() <= 4 || name_lower[0] != 'o' || name_lower[1] != 'n') {
+        return false;
+    }
+    static constexpr std::array<std::string_view, 106> kEventAttrs{
+        "onabort", "onafterprint", "onanimationend", "onanimationiteration", "onanimationstart",
+        "onauxclick", "onbeforeinput", "onbeforeprint", "onbeforeunload", "onblur",
+        "oncancel", "oncanplay", "oncanplaythrough", "onchange", "onclick",
+        "onclose", "oncontextmenu", "oncopy", "oncuechange", "oncut",
+        "ondblclick", "ondrag", "ondragend", "ondragenter", "ondragleave",
+        "ondragover", "ondragstart", "ondrop", "ondurationchange", "onemptied",
+        "onended", "onerror", "onfocus", "onfocusin", "onfocusout",
+        "onformdata", "ongotpointercapture", "onhashchange", "oninput", "oninvalid",
+        "onkeydown", "onkeypress", "onkeyup", "onlanguagechange", "onload",
+        "onloadeddata", "onloadedmetadata", "onloadstart", "onlostpointercapture", "onmessage",
+        "onmessageerror", "onmousedown", "onmouseenter", "onmouseleave", "onmousemove",
+        "onmouseout", "onmouseover", "onmouseup", "onoffline", "ononline",
+        "onpagehide", "onpageshow", "onpaste", "onpause", "onplay",
+        "onplaying", "onpointercancel", "onpointerdown", "onpointerenter", "onpointerleave",
+        "onpointermove", "onpointerout", "onpointerover", "onpointerup", "onpopstate",
+        "onprogress", "onratechange", "onreset", "onresize", "onscroll",
+        "onscrollend", "onsecuritypolicyviolation", "onseeked", "onseeking", "onselect",
+        "onselectionchange", "onselectstart", "onslotchange", "onstalled", "onstorage",
+        "onsubmit", "onsuspend", "ontimeupdate", "ontoggle", "ontouchcancel",
+        "ontouchend", "ontouchmove", "ontouchstart", "ontransitioncancel", "ontransitionend",
+        "ontransitionrun", "ontransitionstart", "onunload", "onvolumechange", "onwaiting",
+        "onwheel"
+    };
+    return std::binary_search(kEventAttrs.begin(), kEventAttrs.end(), name_lower);
 }
 
 void append_normalized_text(std::string_view raw, std::string &arena,

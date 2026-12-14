@@ -1,13 +1,16 @@
-#include <catch2/catch_test_macros.hpp>
+﻿#include <catch2/catch_test_macros.hpp>
 
 #include "eidos.h"
+#include "eidos_lxq.hpp"
 #include "jinja2_test_helper.hpp"
+#include <Document.h>
 #include <jsoncons/json.hpp>
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -273,5 +276,162 @@ TEST_CASE("wanted_seeds end-to-end disambiguates sidebar vs main catalog", "[cor
     REQUIRE(parsed["records"][0]["heading"].as<std::string>() == "Studio Monitor");
     REQUIRE(parsed["records"][1]["heading"].as<std::string>() == "Audio Mixer");
 
+    eidos_free_model(model);
+}
+
+// ===== Hardening additions =====
+
+namespace {
+
+struct CorpusPair {
+    std::string name;
+    std::vector<std::string> train_files;
+    std::string test_file;
+};
+
+std::vector<CorpusPair> all_corpus_pairs() {
+    return {
+        {"01_ecommerce_cards", {"01_ecommerce_cards_train.html"}, "01_ecommerce_cards_test.html"},
+        {"02_tailwind_utility", {"02_tailwind_utility_train.html"}, "02_tailwind_utility_test.html"},
+        {"03_css_in_js_hashes", {"03_css_in_js_hashes_train.html"}, "03_css_in_js_hashes_test.html"},
+        {"04_optional_badges", {"04_optional_badges_train.html"}, "04_optional_badges_test.html"},
+        {"05_injected_ads", {"05_injected_ads_train.html"}, "05_injected_ads_test.html"},
+        {"06_dl_specs", {"06_dl_specs_train.html"}, "06_dl_specs_test.html"},
+        {"07_alternating_table", {"07_alternating_table_train.html"}, "07_alternating_table_test.html"},
+        {"08_forum_threads", {"08_forum_threads_train.html"}, "08_forum_threads_test.html"},
+        {"09_nested_tag_lists", {"09_nested_tag_lists_train.html"}, "09_nested_tag_lists_test.html"},
+        {"10_detail_pages", {"10_detail_pages_train1.html", "10_detail_pages_train2.html"}, "10_detail_pages_test.html"},
+    };
+}
+
+eidos_model_t *fit_corpus_pair(const CorpusPair &cp) {
+    std::vector<std::string> train_strs;
+    std::vector<const char *> ptrs;
+    std::vector<size_t> lens;
+    for (const auto &f : cp.train_files) {
+        train_strs.push_back(load_fixture(f));
+    }
+    for (const auto &s : train_strs) {
+        ptrs.push_back(s.data());
+        lens.push_back(s.size());
+    }
+    eidos_model_t *m = eidos_fit_html(ptrs.data(), lens.data(), ptrs.size(), nullptr);
+    REQUIRE(m != nullptr);
+    return m;
+}
+
+} // namespace
+
+TEST_CASE("All 10 corpus fixtures emit balanced Mustache templates without void closing tags", "[corpus][hardening]") {
+    for (const auto &cp : all_corpus_pairs()) {
+        INFO("Fixture: " << cp.name);
+        eidos_model_t *m = fit_corpus_pair(cp);
+        char *ms_c = eidos_emit_template(m, EIDOS_TEMPLATE_MUSTACHE);
+        REQUIRE(ms_c != nullptr);
+        const std::string ms(ms_c);
+        eidos_free_string(ms_c);
+
+        REQUIRE_FALSE(ms.empty());
+        REQUIRE(ms.find("{{#records}}") != std::string::npos);
+        REQUIRE(ms.find("{{/records}}") != std::string::npos);
+        REQUIRE(ms.find("</img>") == std::string::npos);
+        REQUIRE(ms.find("</br>") == std::string::npos);
+        REQUIRE(ms.find("</input>") == std::string::npos);
+        eidos_free_model(m);
+    }
+}
+
+TEST_CASE("All 10 corpus fixtures survive rules.json round-trip and pass diagnostics", "[corpus][hardening]") {
+    for (const auto &cp : all_corpus_pairs()) {
+        INFO("Fixture: " << cp.name);
+        eidos_model_t *orig = fit_corpus_pair(cp);
+        char *rules_c = eidos_save_rules_json(orig);
+        REQUIRE(rules_c != nullptr);
+        const std::string rules(rules_c);
+        eidos_free_string(rules_c);
+
+        eidos_model_t *loaded = eidos_load_rules_json(rules.data(), rules.size());
+        REQUIRE(loaded != nullptr);
+
+        const std::string test_html = load_fixture(cp.test_file);
+        char *direct_c = eidos_extract_html_json(orig, test_html.data(), test_html.size());
+        char *diag_c = eidos_extract_html_with_diag(loaded, test_html.data(), test_html.size(), nullptr);
+        REQUIRE(direct_c != nullptr);
+        REQUIRE(diag_c != nullptr);
+
+        const auto direct = jsoncons::json::parse(direct_c);
+        const auto diag = jsoncons::json::parse(diag_c);
+        eidos_free_string(direct_c);
+        eidos_free_string(diag_c);
+
+        REQUIRE(diag["records"] == direct["records"]);
+        REQUIRE(diag["diagnostics"]["healthy"].as<bool>());
+        REQUIRE(diag["diagnostics"]["failed_gates"].empty());
+
+        eidos_free_model(loaded);
+        eidos_free_model(orig);
+    }
+}
+
+TEST_CASE("Pre-parsed tree fit and extraction match HTML fit and extraction on corpus fixtures", "[corpus][hardening]") {
+    for (const auto &cp : all_corpus_pairs()) {
+        INFO("Fixture: " << cp.name);
+        eidos_model_t *html_model = fit_corpus_pair(cp);
+
+        std::vector<Document> docs(cp.train_files.size());
+        std::vector<std::unique_ptr<eidos::LxqDocumentRef>> refs;
+        std::vector<const lq_document_t *> ptrs;
+        refs.reserve(cp.train_files.size());
+        for (size_t i = 0; i < cp.train_files.size(); ++i) {
+            const std::string raw = load_fixture(cp.train_files[i]);
+            REQUIRE(docs[i].parseMemory(raw));
+            refs.push_back(std::make_unique<eidos::LxqDocumentRef>(docs[i]));
+            ptrs.push_back(refs.back()->get());
+        }
+        eidos_model_t *tree_model = eidos_fit_trees(ptrs.data(), ptrs.size(), nullptr);
+        REQUIRE(tree_model != nullptr);
+
+        const std::string test_html = load_fixture(cp.test_file);
+        Document test_doc;
+        REQUIRE(test_doc.parseMemory(test_html));
+        eidos::LxqDocumentRef test_ref(test_doc);
+
+        char *h_c = eidos_extract_html_json(html_model, test_html.data(), test_html.size());
+        char *t_c = eidos_extract_tree_json(tree_model, test_ref.get());
+        REQUIRE(h_c != nullptr);
+        REQUIRE(t_c != nullptr);
+        REQUIRE(std::string(h_c) == std::string(t_c));
+        eidos_free_string(h_c);
+        eidos_free_string(t_c);
+
+        eidos_free_model(tree_model);
+        eidos_free_model(html_model);
+    }
+}
+
+TEST_CASE("Cross-fixture mismatch returns empty records and flags container_not_found", "[corpus][hardening]") {
+    const std::string train = load_fixture("01_ecommerce_cards_train.html");
+    const char *docs[] = {train.data()};
+    const size_t lens[] = {train.size()};
+    eidos_model_t *model = eidos_fit_html(docs, lens, 1, nullptr);
+    REQUIRE(model != nullptr);
+
+    for (const char *unrelated : {"06_dl_specs_test.html", "10_detail_pages_test.html"}) {
+        const std::string html = load_fixture(unrelated);
+        char *diag_c = eidos_extract_html_with_diag(model, html.data(), html.size(), nullptr);
+        REQUIRE(diag_c != nullptr);
+        const auto diag = jsoncons::json::parse(diag_c);
+        eidos_free_string(diag_c);
+
+        REQUIRE(diag["records"].is_array());
+        REQUIRE(diag["records"].empty());
+        REQUIRE_FALSE(diag["diagnostics"]["healthy"].as<bool>());
+        REQUIRE_FALSE(diag["diagnostics"]["container"]["found"].as<bool>());
+        bool has_cnf = false;
+        for (const auto &g : diag["diagnostics"]["failed_gates"].array_range()) {
+            if (g.as<std::string>() == "container_not_found") has_cnf = true;
+        }
+        REQUIRE(has_cnf);
+    }
     eidos_free_model(model);
 }

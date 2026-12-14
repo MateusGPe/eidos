@@ -1,4 +1,4 @@
-#include <catch2/catch_test_macros.hpp>
+﻿#include <catch2/catch_test_macros.hpp>
 
 #include "eidos.h"
 #include "rule_compiler.hpp"
@@ -223,4 +223,170 @@ TEST_CASE("rules.json supports legacy v1 loading and round-trips baseline, metad
 
     eidos_free_model(fitted_a);
     eidos_free_model(fitted_b);
+}
+
+// ===== Hardening additions =====
+
+namespace {
+
+const char *kHvProducts =
+    "<section class=\"products\">"
+    "<article class=\"card\"><h2 class=\"title\">Keyboard</h2><span class=\"price\">$99.00</span></article>"
+    "<article class=\"card\"><h2 class=\"title\">Mouse</h2><span class=\"price\">$49.00</span></article>"
+    "<article class=\"card\"><h2 class=\"title\">Monitor</h2><span class=\"price\">$299.00</span></article>"
+    "</section>";
+
+eidos_model_t *hv_fit_products() {
+    const std::string html = kHvProducts;
+    const char *docs[] = {html.data()};
+    const size_t lens[] = {html.size()};
+    eidos_model_t *m = eidos_fit_html(docs, lens, 1, nullptr);
+    REQUIRE(m != nullptr);
+    return m;
+}
+
+std::string hv_rules(const eidos_model_t *m) {
+    char *c = eidos_save_rules_json(m);
+    REQUIRE(c != nullptr);
+    std::string s(c);
+    eidos_free_string(c);
+    return s;
+}
+
+bool hv_loads(const std::string &json) {
+    eidos_model_t *m = eidos_load_rules_json(json.data(), json.size());
+    if (m != nullptr) {
+        eidos_free_model(m);
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("Model version hash is 16 lowercase hex chars, stable through save/load, sensitive to slot names", "[rule_compiler][hardening]") {
+    eidos_model_t *m = hv_fit_products();
+    const std::string h = eidos::compute_model_version_hash(*m->compiled);
+    REQUIRE(h.size() == 16);
+    for (char c : h) REQUIRE(((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')));
+    REQUIRE(eidos::compute_model_version_hash(*m->compiled) == h);
+
+    const std::string rules = hv_rules(m);
+    eidos_model_t *loaded = eidos_load_rules_json(rules.data(), rules.size());
+    REQUIRE(loaded != nullptr);
+    REQUIRE(eidos::compute_model_version_hash(*loaded->compiled) == h);
+    REQUIRE(loaded->compiled->metadata.version_hash == m->compiled->metadata.version_hash);
+
+    eidos::CompiledModel tweaked = *m->compiled;
+    tweaked.slots.at(0).name += "_x";
+    REQUIRE(eidos::compute_model_version_hash(tweaked) != h);
+    eidos::CompiledModel flagged = *m->compiled;
+    flagged.slots.at(0).required = !flagged.slots.at(0).required;
+    REQUIRE(eidos::compute_model_version_hash(flagged) != h);
+
+    eidos_free_model(loaded);
+    eidos_free_model(m);
+}
+
+TEST_CASE("load_rules_json rejects out-of-range numeric fields instead of silently truncating", "[rule_compiler][hardening]") {
+    eidos_model_t *m = hv_fit_products();
+    const auto base = jsoncons::json::parse(hv_rules(m));
+    REQUIRE(hv_loads(base.to_string()));
+
+    auto mutated = [&](auto &&fn) {
+        jsoncons::json j = base;
+        fn(j);
+        return j.to_string();
+    };
+    // simhash_max_hamming is a uint8_t; 300 would wrap to 44.
+    CHECK_FALSE(hv_loads(mutated([](jsoncons::json &j) { j["simhash_max_hamming"] = 300; })));
+    CHECK_FALSE(hv_loads(mutated([](jsoncons::json &j) { j["simhash_max_hamming"] = -1; })));
+    // Unknown SlotType enumerator.
+    CHECK_FALSE(hv_loads(mutated([](jsoncons::json &j) { j["slots"][0]["inferred_type"] = 200; })));
+    // Slot ids that point outside the slot table.
+    CHECK_FALSE(hv_loads(mutated([](jsoncons::json &j) { j["record_schema"]["children"][0]["text_slot_id"] = 999; })));
+    CHECK_FALSE(hv_loads(mutated([](jsoncons::json &j) { j["record_schema"]["children"][0]["text_slot_id"] = -2; })));
+    // Structural nonsense.
+    CHECK_FALSE(hv_loads(mutated([](jsoncons::json &j) { j["stride"] = 0; })));
+    CHECK_FALSE(hv_loads(mutated([](jsoncons::json &j) { j["slots"][0]["name"] = ""; })));
+    CHECK_FALSE(hv_loads(mutated([](jsoncons::json &j) { j["container"]["tag_name"] = ""; })));
+    CHECK_FALSE(hv_loads(mutated([](jsoncons::json &j) { j["version"] = 2; })));
+    eidos_free_model(m);
+}
+
+TEST_CASE("load_rules_json tolerates unknown keys but rejects trailing garbage and truncation", "[rule_compiler][hardening]") {
+    eidos_model_t *m = hv_fit_products();
+    const std::string rules = hv_rules(m);
+    auto j = jsoncons::json::parse(rules);
+    j["future_field"] = jsoncons::json::parse("{\"a\":[1,2,3]}");
+    j["record_schema"]["future_node_field"] = true;
+    CHECK(hv_loads(j.to_string()));
+    CHECK_FALSE(hv_loads(rules + "garbage"));
+    CHECK_FALSE(hv_loads(rules + "}"));
+    CHECK_FALSE(hv_loads(rules.substr(0, rules.size() - 1)));
+    CHECK_FALSE(hv_loads(std::string(rules.size(), '\0')));
+    CHECK_FALSE(hv_loads("\xEF\xBB\xBF{"));
+    eidos_free_model(m);
+}
+
+TEST_CASE("save -> load -> save is a fixed point including aliases, baseline and required flags", "[rule_compiler][hardening]") {
+    eidos_model_t *m = hv_fit_products();
+    const std::string mapping = R"({"rename":{"title":"product_name"},"required":["product_name","price"]})";
+    eidos_model_t *bound = eidos_bind_slots(m, mapping.data(), mapping.size());
+    REQUIRE(bound != nullptr);
+
+    const std::string s1 = hv_rules(bound);
+    eidos_model_t *l1 = eidos_load_rules_json(s1.data(), s1.size());
+    REQUIRE(l1 != nullptr);
+    const std::string s2 = hv_rules(l1);
+    REQUIRE(s1 == s2);
+
+    REQUIRE(l1->compiled->baseline.has_baseline);
+    REQUIRE(l1->compiled->baseline.train_record_count_total == 3);
+    REQUIRE(l1->compiled->metadata.parent_version == m->compiled->metadata.version_hash);
+    bool found_alias = false;
+    for (const auto &[orig, now] : l1->compiled->metadata.slot_aliases) {
+        if (orig == "title" && now == "product_name") found_alias = true;
+    }
+    REQUIRE(found_alias);
+    for (const auto &s : l1->compiled->slots) {
+        if (s.name == "product_name" || s.name == "price") REQUIRE(s.required);
+    }
+    eidos_free_model(l1);
+    eidos_free_model(bound);
+    eidos_free_model(m);
+}
+
+TEST_CASE("xsel2 export never emits a name that can break out of its quoted DSL string", "[rule_compiler][hardening]") {
+    eidos_model_t *m = hv_fit_products();
+    char *base_c = eidos_export_xsel2_spec(m);
+    REQUIRE(base_c != nullptr);
+    const std::string base(base_c);
+    eidos_free_string(base_c);
+    const auto lines = [](const std::string &s) { return std::count(s.begin(), s.end(), '\n'); };
+
+    for (const std::string &evil : {std::string("a\nb"), std::string("q\"uote"), std::string("back\\slash"),
+                                    std::string("tab\there"), std::string("cr\rlf")}) {
+        jsoncons::json mj(jsoncons::json_object_arg);
+        jsoncons::json ren(jsoncons::json_object_arg);
+        ren["title"] = evil;
+        mj["rename"] = ren;
+        const std::string ms = mj.to_string();
+        eidos_model_t *bound = eidos_bind_slots(m, ms.data(), ms.size());
+        if (bound == nullptr) {
+            continue; // rejecting the unsafe name up-front is an acceptable contract
+        }
+        char *spec_c = eidos_export_xsel2_spec(bound);
+        REQUIRE(spec_c != nullptr);
+        const std::string spec(spec_c);
+        eidos_free_string(spec_c);
+        INFO("slot name: " << evil);
+        // A raw newline/CR inside a quoted string splits one step across lines => invalid DSL.
+        CHECK(lines(spec) == lines(base));
+        CHECK(spec.find('\r') == std::string::npos);
+        // Quotes/backslashes must be escaped: no unescaped quote immediately after the raw name's quote char.
+        CHECK(spec.find("q\"uote") == std::string::npos);
+        eidos_free_model(bound);
+    }
+    eidos_free_model(m);
 }
