@@ -26,12 +26,28 @@ Always initialize configuration with `eidos_default_config()` before overriding 
 
 ```c
 typedef struct {
-    float similarity_threshold;     /* Default: 0.65 */
-    uint8_t simhash_max_hamming;    /* Default: 12 bits */
-    bool ignore_hashed_classes;     /* Default: true (filter CSS-in-JS / utility noise) */
-    float min_slot_entropy;         /* Default: 0.05 (drops static boilerplate) */
-    const char **wanted_seeds;      /* Optional AutoScraper-style seed strings */
-    size_t wanted_seeds_count;      /* Default: 0 */
+    const char *slot_name;      /* Target semantic slot name (e.g. "price") */
+    const char **values;        /* Example values observed in target slot */
+    size_t values_count;
+} eidos_labeled_seed_t;
+
+typedef struct {
+    float similarity_threshold;        /* Default: 0.65 */
+    uint8_t simhash_max_hamming;       /* Default: 12 bits */
+    bool ignore_hashed_classes;        /* Default: true (filter CSS-in-JS / utility noise) */
+    float min_slot_entropy;            /* Default: 0.05 (drops static boilerplate) */
+    const char **wanted_seeds;         /* Optional AutoScraper-style seed strings */
+    size_t wanted_seeds_count;         /* Default: 0 */
+    const eidos_labeled_seed_t *labeled_seeds; /* Optional semantic name -> example values */
+    size_t labeled_seeds_count;        /* Default: 0 */
+    bool enable_wrapper_contraction;   /* Default: true (skip pass-through wrappers) */
+    bool enable_dbscan_clustering;     /* Default: true (SimHash Hamming DBSCAN) */
+    bool enable_token_lcs;             /* Default: true (intra-node micro-slot LCS) */
+    bool enable_partial_tree_alignment;/* Default: true (PTA growing seed tree) */
+    bool enable_minhash_lsh;           /* Default: true (LSH/MinHash subtree shingles) */
+    bool enable_weighted_stm;          /* Default: true (tag/attr-weighted DP costs) */
+    bool enable_landmark_anchoring;    /* Default: true (bottom-up landmark + Aho-Corasick) */
+    bool enable_context_propagation;   /* Default: true (sibling semantic context boost) */
 } eidos_config_t;
 
 eidos_config_t eidos_default_config(void);
@@ -47,9 +63,9 @@ All heap-allocated objects returned by Eidos must be freed with their matching d
 
 | Producer | Type | Destructor |
 | --- | --- | --- |
-| `eidos_fit_html`, `eidos_fit_trees`, `eidos_load_rules_json` | `eidos_model_t *` | `eidos_free_model(model)` |
+| `eidos_fit_html`, `eidos_fit_trees`, `eidos_load_rules_json`, `eidos_bind_slots` | `eidos_model_t *` | `eidos_free_model(model)` |
 | `eidos_doc_parse_html` | `lq_document_t *` | `eidos_doc_free(doc)` |
-| `eidos_extract_html_json`, `eidos_extract_tree_json`, `eidos_emit_template`, `eidos_save_rules_json`, `eidos_export_xsel2_spec` | `char *` | `eidos_free_string(str)` |
+| `eidos_extract_html_json`, `eidos_extract_tree_json`, `eidos_extract_html_with_diag`, `eidos_extract_tree_with_diag`, `eidos_distill_html`, `eidos_distill_tree`, `eidos_emit_template`, `eidos_save_rules_json`, `eidos_export_xsel2_spec` | `char *` | `eidos_free_string(str)` |
 
 `eidos_free_model(NULL)`, `eidos_doc_free(NULL)`, and `eidos_free_string(NULL)` are safe no-ops.
 
@@ -90,10 +106,19 @@ eidos_model_t *eidos_fit_trees(
 ### Extraction
 
 ```c
+typedef struct {
+    float min_required_fill_rate;      /* Default: 0.90 */
+    float min_type_conformance;        /* Default: 0.80 */
+    uint8_t max_simhash_hamming;       /* Default: 0 (use model.simhash_max_hamming) */
+    uint32_t min_record_count;         /* Default: 1 */
+    float max_cardinality_drop_ratio;  /* Default: 0.0 (disabled; e.g. 0.50 flags >50% drop) */
+} eidos_diag_config_t;
+
+eidos_diag_config_t eidos_default_diag_config(void);
+
 char *eidos_extract_html_json(const eidos_model_t *model, const char *html, size_t len);
 char *eidos_extract_tree_json(const eidos_model_t *model, const lq_document_t *doc);
 
-eidos_diag_config_t eidos_default_diag_config(void);
 char *eidos_extract_html_with_diag(
     const eidos_model_t *model, const char *html, size_t len, const eidos_diag_config_t *diag_cfg);
 char *eidos_extract_tree_with_diag(
@@ -106,6 +131,20 @@ char *eidos_extract_tree_with_diag(
 ### Semantic Slot Binding & DOM Distillation
 
 ```c
+typedef enum {
+    EIDOS_DISTILL_HTML = 0,
+    EIDOS_DISTILL_JSON = 1
+} eidos_distill_format_t;
+
+typedef struct {
+    uint32_t top_k_containers;           /* Default: 3 */
+    uint32_t max_instances_per_container;/* Default: 2 */
+    uint32_t max_text_chars;             /* Default: 120 */
+    size_t max_output_bytes;             /* Default: 16384 */
+    bool ignore_hashed_classes;          /* Default: true */
+    eidos_distill_format_t format;       /* Default: EIDOS_DISTILL_HTML */
+} eidos_distill_config_t;
+
 eidos_model_t *eidos_bind_slots(const eidos_model_t *model, const char *mapping_json, size_t len);
 
 eidos_distill_config_t eidos_default_distill_config(void);

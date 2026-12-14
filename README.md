@@ -16,7 +16,9 @@ Eidos is a C++20 library (with a C ABI, standalone CLI, Python bindings, and Web
 - **Zero-LLM, deterministic schema induction** using structural Merkle hashing, 64-bit SimHash clustering, Suffix Array + LCP repeating-region discovery, and Simple Tree Matching (STM) alignment.
 - **Resilient to noisy CSS** with automatic filtering of CSS-in-JS / CSS Module / Tailwind arbitrary hashed classes (configurable via `--keep-hashed-classes` / `ignore_hashed_classes`).
 - **Entropy-based boilerplate pruning** (`min_slot_entropy`) and semantic slot type inference (`TEXT`, `NUMBER`, `CURRENCY`, `URL`, `ISO_DATE`, `CLASS_LIST`).
-- **Optional AutoScraper-style seed guidance** (`--seed` / `wanted_seeds`) to steer container and slot discovery toward known target values.
+- **Optional seed guidance & slot binding** (`--seed` / `wanted_seeds`, `--labeled-seed` / `labeled_seeds`, and `eidos bind`) to steer container discovery and bind semantic slot names and `required` flags.
+- **Deterministic drift diagnostics & Exam Gates** (`--diagnostics` / `--strict`, `eidos_extract_*_with_diag`) to detect missing containers, SimHash drift, and slot fill/type violations.
+- **Token-minimized DOM distillation** (`eidos distill`, `eidos_distill_*`) to collapse repeating structures into compact HTML or JSON digests.
 - **Multiple integration surfaces**: standalone `eidos` CLI, C11/C++20 static library (`eidos`), Python (`eidos_py` via `nanobind`), and WebAssembly (`eidos_wasm` via Emscripten).
 
 ---
@@ -37,13 +39,19 @@ ctest --test-dir build --output-on-failure
 # 1. Induce a schema from one or more training HTML files
 ./build/bin/eidos fit tests/fixtures/01_ecommerce_cards_train.html -o rules.json
 
-# 2. Extract structured JSON records from a new HTML page
+# 2. Extract structured JSON records from a new HTML page (use --diagnostics or --strict for Exam Gates)
 ./build/bin/eidos extract --model rules.json tests/fixtures/01_ecommerce_cards_test.html
 
-# 3. Emit a reduced Jinja2 or Mustache template
+# 3. Rename slots or mark required fields on an existing model
+./build/bin/eidos bind --model rules.json --map '{"required":["col_0"]}' -o bound_rules.json
+
+# 4. Distill a page into a compact structural HTML or JSON digest
+./build/bin/eidos distill tests/fixtures/01_ecommerce_cards_train.html --format json
+
+# 5. Emit a reduced Jinja2 or Mustache template
 ./build/bin/eidos template --model rules.json --dialect jinja2
 
-# 4. Export a runnable xsel2 DSL pipeline
+# 6. Export a runnable xsel2 DSL pipeline
 ./build/bin/eidos export-xsel2 --model rules.json
 ```
 

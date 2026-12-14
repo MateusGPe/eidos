@@ -15,8 +15,8 @@ execute_process(
 if(NOT rc EQUAL 0)
   message(FATAL_ERROR "eidos --help failed with ${rc}: ${err}")
 endif()
-if(NOT out MATCHES "Usage:" OR NOT out MATCHES "Commands:")
-  message(FATAL_ERROR "Expected Usage: and Commands: in --help output, got: ${out}")
+if(NOT out MATCHES "Usage:" OR NOT out MATCHES "Commands:" OR NOT out MATCHES "bind" OR NOT out MATCHES "distill")
+  message(FATAL_ERROR "Expected Usage:, Commands:, bind, and distill in --help output, got: ${out}")
 endif()
 
 execute_process(
@@ -35,8 +35,28 @@ execute_process(
   OUTPUT_VARIABLE out
   ERROR_VARIABLE err
 )
-if(NOT rc EQUAL 0 OR NOT out MATCHES "--simhash-hamming" OR NOT out MATCHES "Exit Codes:")
+if(NOT rc EQUAL 0 OR NOT out MATCHES "--simhash-hamming" OR NOT out MATCHES "--labeled-seed" OR NOT out MATCHES "Exit Codes:")
   message(FATAL_ERROR "eidos help fit failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" help bind
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "--map" OR NOT out MATCHES "Exit Codes:" OR NOT out MATCHES "Examples:")
+  message(FATAL_ERROR "eidos help bind failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" distill --help
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Arguments:" OR NOT out MATCHES "--top-k" OR NOT out MATCHES "--max-bytes" OR NOT out MATCHES "Exit Codes:" OR NOT out MATCHES "Examples:")
+  message(FATAL_ERROR "eidos distill --help failed (${rc}): ${out} ${err}")
 endif()
 
 execute_process(
@@ -179,6 +199,26 @@ if(NOT rc EQUAL 0 OR NOT out MATCHES "\"healthy\":true" OR NOT out MATCHES "\"pr
 endif()
 
 execute_process(
+  COMMAND "${EIDOS_BIN}" bind -m "${LABELED_RULES}" --map "{\"rename\":{\"product_name\":\"item_name\"}}"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"item_name\"")
+  message(FATAL_ERROR "eidos bind inline --map to stdout failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract --model "${BOUND_RULES}" --strict "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "^\\{\"records\":\\[")
+  message(FATAL_ERROR "eidos extract --strict (healthy) failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
   COMMAND "${EIDOS_BIN}" extract --model "${BOUND_RULES}" --diagnostics "${DRIFT_HTML}"
   RESULT_VARIABLE rc
   OUTPUT_VARIABLE out
@@ -206,6 +246,48 @@ execute_process(
 )
 if(NOT rc EQUAL 0 OR NOT out MATCHES "\"mode\":\"candidates\"")
   message(FATAL_ERROR "eidos distill --format json failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" distill "${FIXTURES_DIR}/01_ecommerce_cards_train.html"
+          --format html --top-k 2 --max-instances 1 --max-text 60 --max-bytes 4096 --keep-hashed-classes
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "<")
+  message(FATAL_ERROR "eidos distill --format html with options failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" distill - --format json
+  INPUT_FILE "${FIXTURES_DIR}/01_ecommerce_cards_train.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"mode\":\"candidates\"")
+  message(FATAL_ERROR "eidos distill stdin failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" distill "${FIXTURES_DIR}/01_ecommerce_cards_train.html" --format invalid
+  RESULT_VARIABLE rc
+  OUTPUT_QUIET
+  ERROR_QUIET
+)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit code for invalid --format")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" fit "${FIXTURES_DIR}/01_ecommerce_cards_train.html" --labeled-seed invalid_no_equals
+  RESULT_VARIABLE rc
+  OUTPUT_QUIET
+  ERROR_QUIET
+)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit code for malformed --labeled-seed")
 endif()
 
 file(REMOVE "${RULES_FILE}" "${LABELED_RULES}" "${BOUND_RULES}" "${MAP_FILE}" "${DRIFT_HTML}")

@@ -1,6 +1,6 @@
 # CLI Reference
 
-The `eidos` command-line tool exposes schema induction, extraction, template emission, and `xsel2` export over HTML files and standard input/output.
+The `eidos` command-line tool exposes schema induction, extraction, slot binding, structural DOM distillation, template emission, and `xsel2` export over HTML files and standard input/output.
 
 ## Synopsis
 
@@ -28,7 +28,7 @@ Display general help or detailed help for a specific subcommand.
 
 ```bash
 eidos help
-eidos help <fit|extract|template|export-xsel2>
+eidos help <fit|extract|bind|distill|template|export-xsel2>
 ```
 
 ---
@@ -51,6 +51,7 @@ eidos fit <html1> [html2 ...] [options]
 | `<html1> [html2 ...]` | *(required)* | One or more HTML file paths. Pass `-` to read HTML from `stdin`. |
 | `-o`, `--output <file>` | `stdout` | Write the serialized `rules.json` model to `<file>` instead of `stdout`. |
 | `--seed <str>` | *(none)* | AutoScraper-style wanted seed string to guide container/slot discovery. May be passed multiple times. |
+| `--labeled-seed <k=v>` | *(none)* | Labeled seed (`slot_name=example_value`) to guide discovery and bind semantic slot names. May be passed multiple times. |
 | `--similarity <float>` | `0.65` | Minimum structural similarity threshold in `[0.0, 1.0]` for clustering. |
 | `--simhash-hamming <n>` | `12` | Maximum SimHash Hamming distance (in bits) for fuzzy structural matching. |
 | `--min-entropy <float>` | `0.05` | Minimum normalized Shannon entropy in `[0.0, 1.0]` required to retain a dynamic slot; drops static boilerplate. |
@@ -90,14 +91,69 @@ eidos extract --model <rules.json> <html_file|->
 | `<html_file\|->` | *(required)* | Input HTML file path, or `-` to read HTML from `stdin`. |
 | `-h`, `--help` | — | Show `extract`-specific help and exit with `0`. |
 
-> Also supported on `fit`: `--labeled-seed <slot_name=value>` (repeatable) to guide discovery and bind semantic slot names.
-> Additional subcommands: `eidos bind --model <rules.json> --map <file|json> [-o out.json]` and `eidos distill <html_file|-> [--format html|json]`.
-
 #### Examples
 
 ```bash
 eidos extract --model rules.json page.html
+eidos extract --model rules.json --diagnostics page.html
 curl -s https://example.com/catalog | eidos extract -m rules.json -
+```
+
+---
+
+### `bind`
+
+Apply semantic slot renames and `required`/`optional` flags to an existing `rules.json` model, producing a new versioned model.
+
+```text
+eidos bind --model <rules.json> --map <file|json> [-o <out.json>]
+```
+
+#### Options
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `-m`, `--model <rules.json>` | *(required)* | Input rules JSON file. |
+| `--map <file\|json>` | *(required)* | Mapping JSON string or path to a mapping JSON file. |
+| `-o`, `--output <out.json>` | `stdout` | Write updated rules JSON to `<out.json>` instead of `stdout`. |
+| `-h`, `--help` | — | Show `bind`-specific help and exit with `0`. |
+
+#### Examples
+
+```bash
+eidos bind --model rules.json --map '{"rename":{"col_0":"title"},"required":["title"]}' -o bound.json
+eidos bind -m rules.json --map mapping.json -o bound.json
+```
+
+---
+
+### `distill`
+
+Produce a token-minimized structural HTML or JSON digest of an HTML document, stripping `<script>`, `<style>`, `<svg>`, comments, and hashed classes while collapsing repeating containers.
+
+```text
+eidos distill <html_file|-> [options]
+```
+
+#### Arguments & Options
+
+| Argument / Option | Default | Description |
+| --- | --- | --- |
+| `<html_file\|->` | *(required)* | Input HTML file path, or `-` to read HTML from `stdin`. |
+| `--format <html\|json>` | `html` | Output format (`html` or `json`). |
+| `--top-k <n>` | `3` | Maximum candidate containers to keep. |
+| `--max-instances <n>` | `2` | Sample instances per repeating container. |
+| `--max-text <n>` | `120` | Maximum characters per text node. |
+| `--max-bytes <n>` | `16384` | Maximum output size in bytes. |
+| `--keep-hashed-classes` | `false` | Retain CSS-in-JS / utility hash classes instead of filtering them out. |
+| `-h`, `--help` | — | Show `distill`-specific help and exit with `0`. |
+
+#### Examples
+
+```bash
+eidos distill page.html
+eidos distill page.html --format json --top-k 5
+cat page.html | eidos distill - --max-bytes 8192
 ```
 
 ---
@@ -154,5 +210,6 @@ eidos export-xsel2 --model rules.json > scraper.xsel2
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Command succeeded (or `--help` / `--version` printed) |
+| `0` | Command succeeded (or `--help` / `--version` printed), and Exam Gates passed when `--diagnostics`/`--strict` is set |
 | `1` | Invalid/missing arguments, unknown command/option, unreadable file, invalid JSON, or induction/extraction failure |
+| `2` | Exam Gate failure on `extract --diagnostics` or `extract --strict` (drift, missing container, or required slot / type violation) |

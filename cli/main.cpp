@@ -148,14 +148,23 @@ void print_help_distill() {
         << "  eidos distill <html_file|-> [options]\n\n"
         << "Description:\n"
         << "  Produces a token-minimized structural HTML or JSON digest of an HTML document.\n\n"
+        << "Arguments:\n"
+        << "  <html_file|->              Input HTML file path, or '-' to read HTML from stdin\n\n"
         << "Options:\n"
         << "  --format <html|json>       Output format (default: html)\n"
         << "  --top-k <n>                Maximum candidate containers to keep (default: 3)\n"
         << "  --max-instances <n>        Sample instances per repeating container (default: 2)\n"
         << "  --max-text <n>             Max characters per text node (default: 120)\n"
         << "  --max-bytes <n>            Maximum output size in bytes (default: 16384)\n"
-        << "  --keep-hashed-classes      Retain CSS-in-JS / utility hash classes\n"
-        << "  -h, --help                 Show this help message and exit\n";
+        << "  --keep-hashed-classes      Retain CSS-in-JS / utility hash classes (default: filtered out)\n"
+        << "  -h, --help                 Show this help message and exit\n\n"
+        << "Exit Codes:\n"
+        << "  0  Distilled digest emitted to stdout\n"
+        << "  1  Invalid arguments, unreadable HTML, or distillation failure\n\n"
+        << "Examples:\n"
+        << "  eidos distill page.html\n"
+        << "  eidos distill page.html --format json --top-k 5\n"
+        << "  cat page.html | eidos distill - --max-bytes 8192\n";
 }
 
 void print_help_bind() {
@@ -168,7 +177,13 @@ void print_help_bind() {
         << "  -m, --model <rules.json>   Input rules JSON file (required)\n"
         << "  --map <file|json>          Mapping JSON string or path to JSON file (required)\n"
         << "  -o, --output <out.json>    Write updated rules JSON to file (default: stdout)\n"
-        << "  -h, --help                 Show this help message and exit\n";
+        << "  -h, --help                 Show this help message and exit\n\n"
+        << "Exit Codes:\n"
+        << "  0  Bound model serialized successfully\n"
+        << "  1  Invalid arguments, unreadable model/mapping, or invalid mapping JSON\n\n"
+        << "Examples:\n"
+        << "  eidos bind --model rules.json --map '{\"rename\":{\"col_0\":\"title\"},\"required\":[\"title\"]}' -o bound.json\n"
+        << "  eidos bind -m rules.json --map mapping.json -o bound.json\n";
 }
 
 void print_help_template() {
