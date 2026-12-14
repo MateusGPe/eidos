@@ -34,6 +34,8 @@ set(EIDOS_CORE_SOURCES
   src/api/eidos_doc_api.cpp
   src/api/eidos_model_api.cpp
   src/common/dom_text.cpp
+  src/common/filter_matcher.cpp
+  src/common/utf8_text.cpp
   src/context/runtime_context.cpp
   src/context/runtime_context_json.cpp
   src/css/class_classifier.cpp
@@ -42,6 +44,7 @@ set(EIDOS_CORE_SOURCES
   src/induction/aligner_stm.cpp
   src/induction/classifier.cpp
   src/induction/mdr_cluster.cpp
+  src/induction/pattern_detectors.cpp
   src/induction/schema_ops.cpp
   src/induction/slot_naming.cpp
   src/induction/slot_type_inference.cpp
@@ -74,6 +77,23 @@ endif()
 
 if(TARGET jsoncons)
   target_link_libraries(eidos PRIVATE jsoncons)
+endif()
+
+if(EIDOS_ENABLE_UTF8PROC AND TARGET utf8proc)
+  target_link_libraries(eidos PRIVATE utf8proc)
+  target_compile_definitions(eidos PUBLIC EIDOS_HAS_UTF8PROC=1)
+else()
+  target_compile_definitions(eidos PUBLIC EIDOS_HAS_UTF8PROC=0)
+endif()
+
+if(EIDOS_ENABLE_RE2 AND TARGET re2::re2)
+  target_link_libraries(eidos PRIVATE re2::re2)
+  target_compile_definitions(eidos PUBLIC EIDOS_HAS_RE2=1)
+elseif(EIDOS_ENABLE_RE2 AND TARGET re2)
+  target_link_libraries(eidos PRIVATE re2)
+  target_compile_definitions(eidos PUBLIC EIDOS_HAS_RE2=1)
+else()
+  target_compile_definitions(eidos PUBLIC EIDOS_HAS_RE2=0)
 endif()
 
 if(EIDOS_ENABLE_CSS_SIGNATURES)

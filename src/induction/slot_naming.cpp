@@ -1,4 +1,5 @@
 #include "induction/slot_naming.hpp"
+#include "common/utf8_text.hpp"
 
 #include <array>
 #include <cctype>
@@ -7,11 +8,10 @@ namespace eidos::induction {
 namespace {
 
 bool is_generic_or_utility_class(std::string_view raw_cls, const CompiledContext &ctx) {
-    std::string lower;
-    lower.reserve(raw_cls.size());
-    for (unsigned char c : raw_cls) {
-        lower.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : static_cast<char>(c));
+    if (ctx.non_semantic_class_matcher.matches(raw_cls)) {
+        return true;
     }
+    const std::string lower = common::fold_case_utf8(raw_cls);
     const std::string_view cls = lower;
 
     if (CompiledContext::has_exact(ctx.generic_classes, cls)) {
@@ -33,12 +33,6 @@ bool is_generic_or_utility_class(std::string_view raw_cls, const CompiledContext
         cls.starts_with("grid-") || cls.starts_with("col-") ||
         cls.starts_with("leading-") || cls.starts_with("rounded-") ||
         cls.starts_with("border-") || cls.starts_with("shadow-")) {
-        return true;
-    }
-    if (CompiledContext::has_prefix(ctx.non_semantic_class_prefixes, cls)) {
-        return true;
-    }
-    if (CompiledContext::has_exact(ctx.non_semantic_exact_classes, cls)) {
         return true;
     }
     return false;

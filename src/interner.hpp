@@ -1,5 +1,7 @@
 #pragma once
 
+#include "common/utf8_text.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -75,6 +77,18 @@ public:
             }
         }
         return intern(lower);
+    }
+
+    [[nodiscard]] uint32_t intern_lower_utf8(std::string_view s) {
+        if (s.empty()) {
+            return 0;
+        }
+        if (eidos::common::is_ascii_only(s)) {
+            return intern_lower(s);
+        }
+        std::string folded;
+        eidos::common::fold_case_utf8_into(s, folded);
+        return intern(folded);
     }
 
     [[nodiscard]] uint32_t find(std::string_view s) const noexcept {

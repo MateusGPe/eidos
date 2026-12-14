@@ -31,6 +31,30 @@ if(NOT TARGET jsoncons)
       "JSONCONS_BUILD_TESTS OFF")
 endif()
 
+if(EIDOS_ENABLE_UTF8PROC AND NOT TARGET utf8proc)
+  CPMAddPackage(
+    NAME utf8proc
+    GITHUB_REPOSITORY JuliaStrings/utf8proc
+    GIT_TAG v2.10.0
+    GIT_SHALLOW TRUE
+    SYSTEM ON
+    OPTIONS
+      "UTF8PROC_ENABLE_TESTING OFF"
+      "BUILD_SHARED_LIBS OFF")
+endif()
+
+if(EIDOS_ENABLE_RE2 AND NOT TARGET re2::re2 AND NOT TARGET re2)
+  CPMAddPackage(
+    NAME re2
+    GITHUB_REPOSITORY google/re2
+    GIT_TAG 2023-03-01
+    GIT_SHALLOW TRUE
+    SYSTEM ON
+    OPTIONS
+      "RE2_BUILD_TESTING OFF"
+      "BUILD_SHARED_LIBS OFF")
+endif()
+
 if(EIDOS_BUILD_TESTS AND NOT EMSCRIPTEN)
   if(NOT TARGET Catch2::Catch2WithMain)
     CPMAddPackage(

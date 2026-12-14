@@ -1,4 +1,6 @@
 #include "classifier.hpp"
+#include "common/utf8_text.hpp"
+#include "induction/pattern_detectors.hpp"
 #include "induction/slot_naming.hpp"
 
 #include <algorithm>
@@ -12,139 +14,7 @@
 namespace eidos {
 namespace {
 
-using induction::trim_ascii;
-
-bool is_digit(unsigned char c) noexcept {
-    return c >= '0' && c <= '9';
-}
-
-bool is_iso_date_val(std::string_view raw) noexcept {
-    const std::string_view s = trim_ascii(raw);
-    if (s.size() < 10) {
-        return false;
-    }
-    for (size_t i : {0, 1, 2, 3, 5, 6, 8, 9}) {
-        if (!is_digit(static_cast<unsigned char>(s[i]))) {
-            return false;
-        }
-    }
-    if (s[4] != '-' || s[7] != '-') {
-        return false;
-    }
-    const int year = (s[0] - '0') * 1000 + (s[1] - '0') * 100 + (s[2] - '0') * 10 + (s[3] - '0');
-    const int month = (s[5] - '0') * 10 + (s[6] - '0');
-    const int day = (s[8] - '0') * 10 + (s[9] - '0');
-    if (month < 1 || month > 12 || day < 1) {
-        return false;
-    }
-    static constexpr std::array<int, 12> kDaysInMonth{
-        31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
-    };
-    int max_day = kDaysInMonth[static_cast<size_t>(month - 1)];
-    if (month == 2 && ((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0))) {
-        max_day = 29;
-    }
-    if (day > max_day) {
-        return false;
-    }
-    if (s.size() == 10) {
-        return true;
-    }
-    return s[10] == 'T' || s[10] == 't' || s[10] == ' ';
-}
-
-bool is_url_val(std::string_view raw, std::string_view attr_name) noexcept {
-    const std::string_view s = trim_ascii(raw);
-    if (s.empty()) {
-        return false;
-    }
-    if (attr_name == "href" || attr_name == "src" || attr_name == "srcset" || attr_name == "action") {
-        return true;
-    }
-    return s.starts_with("http://") || s.starts_with("https://") ||
-           s.starts_with("//") || s.starts_with("/") ||
-           s.starts_with("./") || s.starts_with("../") ||
-           s.starts_with("mailto:") || s.starts_with("tel:");
-}
-
-bool is_currency_val(std::string_view raw, const CompiledContext &ctx) noexcept {
-    std::string_view s = trim_ascii(raw);
-    if (s.empty()) {
-        return false;
-    }
-    bool has_leading_sign = false;
-    if (s.front() == '-' || s.front() == '+') {
-        has_leading_sign = true;
-        s.remove_prefix(1);
-        s = trim_ascii(s);
-        if (s.empty()) {
-            return false;
-        }
-    }
-    bool has_currency_marker = false;
-    for (std::string_view p : ctx.currency_prefixes) {
-        if (s.starts_with(p)) {
-            s.remove_prefix(p.size());
-            has_currency_marker = true;
-            break;
-        }
-    }
-    s = trim_ascii(s);
-    if (!has_currency_marker) {
-        for (std::string_view p : ctx.currency_prefixes) {
-            if (s.ends_with(p)) {
-                s.remove_suffix(p.size());
-                has_currency_marker = true;
-                break;
-            }
-        }
-        s = trim_ascii(s);
-    }
-    if (!has_currency_marker || s.empty()) {
-        return false;
-    }
-    bool has_digit = false;
-    bool seen_inner_sign = false;
-    for (size_t i = 0; i < s.size(); ++i) {
-        unsigned char c = static_cast<unsigned char>(s[i]);
-        if (is_digit(c)) {
-            has_digit = true;
-        } else if (c == '-' || c == '+') {
-            if (has_leading_sign || seen_inner_sign || i != 0) {
-                return false;
-            }
-            seen_inner_sign = true;
-        } else if (c != '.' && c != ',' && c != ' ') {
-            return false;
-        }
-    }
-    return has_digit;
-}
-
-bool is_number_val(std::string_view raw) noexcept {
-    std::string_view s = trim_ascii(raw);
-    if (s.empty()) {
-        return false;
-    }
-    if (s.front() == '+' || s.front() == '-') {
-        s.remove_prefix(1);
-    }
-    if (!s.empty() && s.back() == '%') {
-        s.remove_suffix(1);
-    }
-    if (s.empty()) {
-        return false;
-    }
-    bool has_digit = false;
-    for (unsigned char c : s) {
-        if (is_digit(c)) {
-            has_digit = true;
-        } else if (c != '.' && c != ',') {
-            return false;
-        }
-    }
-    return has_digit;
-}
+using common::trim_ws;
 
 bool is_currency_prefix_token(std::string_view tok, const CompiledContext &ctx) noexcept {
     return CompiledContext::has_exact(ctx.currency_prefixes, tok);
@@ -212,19 +82,19 @@ SlotType infer_slot_type(
     size_t num_cnt = 0;
 
     for (const auto &v : values) {
-        const std::string_view t = trim_ascii(v);
+        const std::string_view t = trim_ws(v);
         if (t.empty()) {
             continue;
         }
         ++non_empty;
-        if (is_url_val(t, attr_name)) {
-            ++url_cnt;
-        } else if (is_iso_date_val(t)) {
-            ++date_cnt;
-        } else if (is_currency_val(t, ctx)) {
-            ++currency_cnt;
-        } else if (is_number_val(t)) {
-            ++num_cnt;
+        switch (induction::classify_value_type(t, attr_name, ctx)) {
+            case SlotType::URL: ++url_cnt; break;
+            case SlotType::ISO_DATE: ++date_cnt; break;
+            case SlotType::CURRENCY: ++currency_cnt; break;
+            case SlotType::NUMBER: ++num_cnt; break;
+            case SlotType::TEXT:
+            case SlotType::CLASS_LIST:
+                break;
         }
     }
 
@@ -247,24 +117,14 @@ bool value_matches_slot_type(
     SlotType expected_type,
     std::string_view attr_name,
     const CompiledContext &ctx) noexcept {
-    const std::string_view t = trim_ascii(value);
+    const std::string_view t = trim_ws(value);
     if (t.empty()) {
         return false;
     }
-    switch (expected_type) {
-        case SlotType::TEXT:
-        case SlotType::CLASS_LIST:
-            return true;
-        case SlotType::URL:
-            return is_url_val(t, attr_name);
-        case SlotType::ISO_DATE:
-            return is_iso_date_val(t);
-        case SlotType::CURRENCY:
-            return is_currency_val(t, ctx);
-        case SlotType::NUMBER:
-            return is_number_val(t);
+    if (expected_type == SlotType::TEXT || expected_type == SlotType::CLASS_LIST) {
+        return true;
     }
-    return true;
+    return induction::matches_type_pattern(t, expected_type, attr_name, ctx);
 }
 
 std::pair<std::string, std::string> compute_token_lcs_affixes(

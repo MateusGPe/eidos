@@ -1,5 +1,6 @@
 #pragma once
 
+#include "context/runtime_context.hpp"
 #include "flat_dom.hpp"
 #include "interner.hpp"
 #include "mdr_cluster.hpp"
@@ -27,7 +28,8 @@ struct DiagConfig {
     const std::vector<FlatDom> &doms,
     const StringInterner &interner,
     const ContainerCandidate &cand,
-    bool ignore_hashed_classes);
+    bool ignore_hashed_classes,
+    const CompiledContext &ctx = RuntimeContext::default_snapshot());
 
 /// Fast native extraction runtime over a single FlatDom arena, returning JSON `{"records":[...]}`.
 [[nodiscard]] std::string extract_to_json(

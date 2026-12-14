@@ -1,6 +1,7 @@
 #pragma once
 
 #include "aligner_stm.hpp"
+#include "common/filter_matcher.hpp"
 
 #include <array>
 #include <atomic>
@@ -26,13 +27,16 @@ struct RuntimeContextData {
 
     // Language / domain semantic cues
     std::vector<std::string> purchase_cues;
+    std::vector<std::string> purchase_cue_regexes;
     std::vector<std::string> non_price_number_exclusions;
+    std::vector<std::string> non_price_number_exclusion_regexes;
 
     // Slot naming & tag/type defaults
     std::vector<std::string> generic_classes;
     std::vector<std::string> utility_class_prefixes;
     std::vector<std::string> non_semantic_class_prefixes;
     std::vector<std::string> non_semantic_exact_classes;
+    std::vector<std::string> non_semantic_class_regexes;
     std::unordered_map<std::string, std::string> tag_slot_names;
     std::unordered_map<std::string, std::string> type_slot_names;
     std::string default_slot_name = "slot";
@@ -40,6 +44,17 @@ struct RuntimeContextData {
     // Analytics & plumbing attributes
     std::vector<std::string> plumbing_exact_attrs;
     std::vector<std::string> analytics_attr_prefixes;
+    std::vector<std::string> analytics_attr_regexes;
+
+    // Transient state & hashed class filters
+    std::vector<std::string> transient_state_classes;
+    std::vector<std::string> transient_state_class_prefixes;
+    std::vector<std::string> transient_state_class_substrings;
+    std::vector<std::string> transient_state_class_regexes;
+    std::vector<std::string> hashed_class_regexes;
+
+    // Extensible SlotType pattern regexes (keyed by SlotType name, e.g. "CURRENCY")
+    std::unordered_map<std::string, std::vector<std::string>> type_pattern_regexes;
 
     // CSS class classifier heuristics
     std::vector<std::string> css_short_semantic_tokens;
@@ -82,6 +97,15 @@ struct CompiledContext {
     float css_obfuscation_threshold = 0.70f;
     uint32_t css_min_hash_length = 5;
     uint32_t css_max_utility_length = 4;
+
+    // Compiled Aho-Corasick + RE2 filter matchers
+    common::FilterMatcher purchase_cue_matcher;
+    common::FilterMatcher non_price_exclusion_matcher;
+    common::FilterMatcher non_semantic_class_matcher;
+    common::FilterMatcher analytics_attr_matcher;
+    common::FilterMatcher transient_class_matcher;
+    common::FilterMatcher hashed_class_matcher;
+    std::array<common::FilterMatcher, 6> type_pattern_matchers;
 
     [[nodiscard]] static std::shared_ptr<const CompiledContext> compile(
         const RuntimeContextData &data);

@@ -1,4 +1,5 @@
 #include "context/runtime_context.hpp"
+#include "common/utf8_text.hpp"
 #include "eidos.h"
 
 #include <algorithm>
@@ -19,13 +20,22 @@ std::string to_ascii_lower(std::string_view s) {
 std::vector<std::string> *find_list_field(RuntimeContextData &d, std::string_view key) noexcept {
     if (key == "currency_prefixes") return &d.currency_prefixes;
     if (key == "purchase_cues") return &d.purchase_cues;
+    if (key == "purchase_cue_regexes") return &d.purchase_cue_regexes;
     if (key == "non_price_number_exclusions") return &d.non_price_number_exclusions;
+    if (key == "non_price_number_exclusion_regexes") return &d.non_price_number_exclusion_regexes;
     if (key == "generic_classes") return &d.generic_classes;
     if (key == "utility_class_prefixes") return &d.utility_class_prefixes;
     if (key == "non_semantic_class_prefixes") return &d.non_semantic_class_prefixes;
     if (key == "non_semantic_exact_classes") return &d.non_semantic_exact_classes;
+    if (key == "non_semantic_class_regexes") return &d.non_semantic_class_regexes;
     if (key == "plumbing_exact_attrs") return &d.plumbing_exact_attrs;
     if (key == "analytics_attr_prefixes") return &d.analytics_attr_prefixes;
+    if (key == "analytics_attr_regexes") return &d.analytics_attr_regexes;
+    if (key == "transient_state_classes") return &d.transient_state_classes;
+    if (key == "transient_state_class_prefixes") return &d.transient_state_class_prefixes;
+    if (key == "transient_state_class_substrings") return &d.transient_state_class_substrings;
+    if (key == "transient_state_class_regexes") return &d.transient_state_class_regexes;
+    if (key == "hashed_class_regexes") return &d.hashed_class_regexes;
     if (key == "css_short_semantic_tokens") return &d.css_short_semantic_tokens;
     if (key == "css_semantic_prefixes") return &d.css_semantic_prefixes;
     if (key == "css_hash_prefixes") return &d.css_hash_prefixes;
@@ -92,6 +102,16 @@ RuntimeContextData RuntimeContextData::defaults() {
         "data-log", "gtm_", "ga_"
     };
 
+    d.transient_state_classes = {
+        "logged-out", "logged-in", "active", "open", "loading", "clearfix", "notPremium"
+    };
+    d.transient_state_class_prefixes = {
+        "is-", "has-", "js-"
+    };
+    d.transient_state_class_substrings = {
+        "modal", "blurred"
+    };
+
     d.css_short_semantic_tokens = {
         "row", "col", "btn", "nav", "box", "img", "hdr", "ftr",
         "tag", "tab", "bar", "top", "sub", "cta", "ico", "svg",
@@ -126,25 +146,25 @@ RuntimeContextData RuntimeContextData::defaults() {
 std::shared_ptr<const CompiledContext> CompiledContext::compile(const RuntimeContextData &data) {
     auto out = std::make_shared<CompiledContext>();
 
-    // First pass: compute exact arena size so `arena` never reallocates.
+    // First pass: compute exact arena size (with margin for UTF-8 case folding) so `arena` never reallocates.
     size_t total_bytes = data.default_slot_name.size();
-    auto count_list = [&](const std::vector<std::string> &vec) {
-        for (const auto &s : vec) total_bytes += s.size();
+    auto count_list = [&](const std::vector<std::string> &vec, bool folded) {
+        for (const auto &s : vec) total_bytes += folded ? (s.size() * 2 + 4) : s.size();
     };
-    count_list(data.currency_prefixes);
-    count_list(data.purchase_cues);
-    count_list(data.non_price_number_exclusions);
-    count_list(data.generic_classes);
-    count_list(data.utility_class_prefixes);
-    count_list(data.non_semantic_class_prefixes);
-    count_list(data.non_semantic_exact_classes);
-    count_list(data.plumbing_exact_attrs);
-    count_list(data.analytics_attr_prefixes);
-    count_list(data.css_short_semantic_tokens);
-    count_list(data.css_semantic_prefixes);
-    count_list(data.css_hash_prefixes);
+    count_list(data.currency_prefixes, false);
+    count_list(data.purchase_cues, true);
+    count_list(data.non_price_number_exclusions, true);
+    count_list(data.generic_classes, true);
+    count_list(data.utility_class_prefixes, true);
+    count_list(data.non_semantic_class_prefixes, true);
+    count_list(data.non_semantic_exact_classes, true);
+    count_list(data.plumbing_exact_attrs, true);
+    count_list(data.analytics_attr_prefixes, true);
+    count_list(data.css_short_semantic_tokens, false);
+    count_list(data.css_semantic_prefixes, false);
+    count_list(data.css_hash_prefixes, false);
     for (const auto &[k, v] : data.tag_slot_names) {
-        total_bytes += k.size() + v.size();
+        total_bytes += k.size() * 2 + 4 + v.size();
     }
     for (const auto &[k, v] : data.type_slot_names) {
         total_bytes += v.size();
@@ -165,7 +185,7 @@ std::shared_ptr<const CompiledContext> CompiledContext::compile(const RuntimeCon
         for (const auto &s : src) {
             if (s.empty()) continue;
             if (lowercase) {
-                dst.push_back(push_sv(to_ascii_lower(s)));
+                dst.push_back(push_sv(common::fold_case_utf8(s)));
             } else {
                 dst.push_back(push_sv(s));
             }
@@ -233,6 +253,53 @@ std::shared_ptr<const CompiledContext> CompiledContext::compile(const RuntimeCon
     out->css_obfuscation_threshold = std::clamp(data.css_obfuscation_threshold, 0.0f, 1.0f);
     out->css_min_hash_length = data.css_min_hash_length;
     out->css_max_utility_length = data.css_max_utility_length;
+
+    // Compile unified Aho-Corasick + RE2 FilterMatchers
+    for (const auto &cue : data.purchase_cues) out->purchase_cue_matcher.add_word(cue);
+    for (const auto &re : data.purchase_cue_regexes) out->purchase_cue_matcher.add_regex(re);
+    out->purchase_cue_matcher.compile();
+
+    for (const auto &ex : data.non_price_number_exclusions) out->non_price_exclusion_matcher.add_substring(ex);
+    for (const auto &re : data.non_price_number_exclusion_regexes) out->non_price_exclusion_matcher.add_regex(re);
+    out->non_price_exclusion_matcher.compile();
+
+    for (const auto &cls : data.non_semantic_exact_classes) out->non_semantic_class_matcher.add_exact(cls);
+    for (const auto &p : data.non_semantic_class_prefixes) out->non_semantic_class_matcher.add_prefix(p);
+    for (const auto &re : data.non_semantic_class_regexes) out->non_semantic_class_matcher.add_regex(re);
+    out->non_semantic_class_matcher.compile();
+
+    for (const auto &a : data.plumbing_exact_attrs) out->analytics_attr_matcher.add_exact(a);
+    for (const auto &p : data.analytics_attr_prefixes) out->analytics_attr_matcher.add_prefix(p);
+    for (const auto &re : data.analytics_attr_regexes) out->analytics_attr_matcher.add_regex(re);
+    out->analytics_attr_matcher.compile();
+
+    for (const auto &cls : data.transient_state_classes) out->transient_class_matcher.add_exact(cls);
+    for (const auto &p : data.transient_state_class_prefixes) out->transient_class_matcher.add_prefix(p);
+    for (const auto &sub : data.transient_state_class_substrings) out->transient_class_matcher.add_substring(sub);
+    for (const auto &re : data.transient_state_class_regexes) out->transient_class_matcher.add_regex(re);
+    out->transient_class_matcher.compile();
+
+    for (const auto &re : data.hashed_class_regexes) out->hashed_class_matcher.add_regex(re);
+    out->hashed_class_matcher.compile();
+
+    for (const auto &[k, patterns] : data.type_pattern_regexes) {
+        const std::string ku = to_ascii_lower(k);
+        size_t idx = out->type_pattern_matchers.size();
+        if (ku == "currency") idx = static_cast<size_t>(SlotType::CURRENCY);
+        else if (ku == "url") idx = static_cast<size_t>(SlotType::URL);
+        else if (ku == "iso_date") idx = static_cast<size_t>(SlotType::ISO_DATE);
+        else if (ku == "number") idx = static_cast<size_t>(SlotType::NUMBER);
+        else if (ku == "text") idx = static_cast<size_t>(SlotType::TEXT);
+        else if (ku == "class_list") idx = static_cast<size_t>(SlotType::CLASS_LIST);
+        if (idx < out->type_pattern_matchers.size()) {
+            for (const auto &re : patterns) {
+                out->type_pattern_matchers[idx].add_regex(re);
+            }
+        }
+    }
+    for (auto &m : out->type_pattern_matchers) {
+        m.compile();
+    }
 
     return out;
 }

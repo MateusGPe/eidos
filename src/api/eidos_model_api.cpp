@@ -242,7 +242,7 @@ std::unique_ptr<eidos::CompiledModel> compile_candidate_model(
     compiled->stride = cand.stride;
     compiled->is_doc_root_fallback = cand.is_doc_root_fallback;
     compiled->region_name = std::move(region_name);
-    compiled->container = eidos::build_container_spec(doms, interner, cand, cfg.ignore_hashed_classes);
+    compiled->container = eidos::build_container_spec(doms, interner, cand, cfg.ignore_hashed_classes, *ctx_snap);
     compiled->record_schema = std::move(schema);
     compiled->slots = std::move(slots);
     compiled->baseline = compute_baseline(doms, cand);

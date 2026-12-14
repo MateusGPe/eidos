@@ -6,6 +6,8 @@ option(EIDOS_BUILD_WASM "Build eidos WebAssembly module (requires Emscripten)" O
 option(EIDOS_BUILD_PYTHON "Build eidos Python bindings via nanobind" OFF)
 option(EIDOS_SANITIZE "Enable Address and Undefined Behavior Sanitizers" OFF)
 option(EIDOS_SUPPRESS_THIRD_PARTY_WARNINGS "Suppress compiler warnings on third-party dependencies" ON)
+option(EIDOS_ENABLE_RE2 "Enable RE2 regex support in filters and pattern detectors" ON)
+option(EIDOS_ENABLE_UTF8PROC "Enable utf8proc UTF-8 normalization and case-folding" ON)
 
 set(LXML2_QUERY_BACKEND "LEXBOR" CACHE STRING "DOM parser backend for lxml2-query: LEXBOR or LIBXML2")
 set_property(CACHE LXML2_QUERY_BACKEND PROPERTY STRINGS LEXBOR LIBXML2)

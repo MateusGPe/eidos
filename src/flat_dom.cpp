@@ -1,4 +1,5 @@
 #include "flat_dom.hpp"
+#include "common/utf8_text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -68,6 +69,7 @@ bool is_event_handler_attr(std::string_view name_lower) noexcept {
 
 void append_normalized_text(std::string_view raw, std::string &arena,
                             uint32_t &out_off, uint32_t &out_len) {
+    raw = eidos::common::trim_ws(raw);
     out_off = static_cast<uint32_t>(arena.size());
     bool in_space = true; // Trim leading whitespace
     for (unsigned char c : raw) {

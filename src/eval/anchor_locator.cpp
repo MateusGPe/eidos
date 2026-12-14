@@ -373,7 +373,8 @@ ContainerSpec build_container_spec(
     const std::vector<FlatDom> &doms,
     const StringInterner &interner,
     const ContainerCandidate &cand,
-    bool ignore_hashed_classes) {
+    bool ignore_hashed_classes,
+    const CompiledContext &ctx) {
     ContainerSpec spec;
     if (doms.empty() || cand.container_node_per_doc.empty()) {
         return spec;
@@ -395,29 +396,6 @@ ContainerSpec build_container_spec(
     const FlatDom &rdom = doms[ref_doc];
     spec.tag_name = std::string(interner.resolve(rdom.nodes[ref_c].tag_id));
 
-    auto is_transient_state_class = [](std::string_view cls) noexcept {
-        if (cls == "logged-out" || cls == "logged-in" || cls == "active" ||
-            cls == "open" || cls == "loading" || cls == "clearfix" ||
-            cls == "notPremium" || cls.starts_with("is-") ||
-            cls.starts_with("has-") || cls.starts_with("js-")) {
-            return true;
-        }
-        auto icase_contains = [](std::string_view hay, std::string_view needle) noexcept {
-            if (hay.size() < needle.size()) return false;
-            for (size_t i = 0; i + needle.size() <= hay.size(); ++i) {
-                bool eq = true;
-                for (size_t j = 0; j < needle.size(); ++j) {
-                    const char a = static_cast<char>(std::tolower(static_cast<unsigned char>(hay[i + j])));
-                    const char b = static_cast<char>(std::tolower(static_cast<unsigned char>(needle[j])));
-                    if (a != b) { eq = false; break; }
-                }
-                if (eq) return true;
-            }
-            return false;
-        };
-        return icase_contains(cls, "modal") || icase_contains(cls, "blurred");
-    };
-
     auto intersect_classes_across = [&](const std::vector<uint32_t> &nodes_per_doc,
                                         uint32_t ref_node,
                                         std::string_view expected_tag,
@@ -426,8 +404,11 @@ ContainerSpec build_container_spec(
         const FlatNode &rfn = rdom.nodes[ref_node];
         for (uint16_t i = 0; i < rfn.class_span_len; ++i) {
             const std::string_view tok = interner.resolve(rdom.class_token_ids[rfn.class_span_offset + i]);
-            if (ignore_hashed_classes && is_hashed_class(tok)) continue;
-            if (filter_transient && is_transient_state_class(tok)) continue;
+            if (ignore_hashed_classes &&
+                (is_hashed_class(tok) || ctx.hashed_class_matcher.matches(tok))) {
+                continue;
+            }
+            if (filter_transient && ctx.transient_class_matcher.matches(tok)) continue;
             classes.emplace_back(tok);
         }
         for (size_t d = 0; d < nodes_per_doc.size() && d < doms.size(); ++d) {

@@ -223,53 +223,6 @@ void classify_node_recursive(
     }
 }
 
-bool contains_icase(std::string_view hay, std::string_view needle) noexcept {
-    if (needle.empty() || hay.size() < needle.size()) {
-        return false;
-    }
-    for (size_t i = 0; i + needle.size() <= hay.size(); ++i) {
-        bool eq = true;
-        for (size_t j = 0; j < needle.size(); ++j) {
-            if (std::tolower(static_cast<unsigned char>(hay[i + j])) !=
-                std::tolower(static_cast<unsigned char>(needle[j]))) {
-                eq = false;
-                break;
-            }
-        }
-        if (eq) return true;
-    }
-    return false;
-}
-
-bool is_word_boundary_char(unsigned char c) noexcept {
-    return !std::isalnum(c);
-}
-
-bool contains_word_icase(std::string_view hay, std::string_view needle) noexcept {
-    if (needle.empty() || hay.size() < needle.size()) {
-        return false;
-    }
-    for (size_t i = 0; i + needle.size() <= hay.size(); ++i) {
-        if (i > 0 && !is_word_boundary_char(static_cast<unsigned char>(hay[i - 1]))) {
-            continue;
-        }
-        if (i + needle.size() < hay.size() &&
-            !is_word_boundary_char(static_cast<unsigned char>(hay[i + needle.size()]))) {
-            continue;
-        }
-        bool eq = true;
-        for (size_t j = 0; j < needle.size(); ++j) {
-            if (std::tolower(static_cast<unsigned char>(hay[i + j])) !=
-                std::tolower(static_cast<unsigned char>(needle[j]))) {
-                eq = false;
-                break;
-            }
-        }
-        if (eq) return true;
-    }
-    return false;
-}
-
 bool has_purchase_cue(
     const SchemaNode &ch,
     const std::vector<SlotMetrics> &slots,
@@ -279,13 +232,17 @@ bool has_purchase_cue(
         slots[static_cast<size_t>(ch.text_slot_id)].inferred_type == SlotType::CURRENCY) {
         return true;
     }
-    for (std::string_view cue : ctx.purchase_cues) {
-        if (contains_word_icase(ch.static_text, cue)) return true;
-        for (const auto &cls : ch.static_classes) {
-            if (contains_word_icase(cls, cue)) return true;
+    if (ctx.purchase_cue_matcher.matches(ch.static_text)) {
+        return true;
+    }
+    for (const auto &cls : ch.static_classes) {
+        if (ctx.purchase_cue_matcher.matches(cls)) {
+            return true;
         }
-        for (const auto &txt : ch.obs.observed_texts) {
-            if (contains_word_icase(txt, cue)) return true;
+    }
+    for (const auto &txt : ch.obs.observed_texts) {
+        if (ctx.purchase_cue_matcher.matches(txt)) {
+            return true;
         }
     }
     return false;
@@ -293,8 +250,8 @@ bool has_purchase_cue(
 
 bool has_non_price_number_class(const SchemaNode &ch, const CompiledContext &ctx) noexcept {
     for (const auto &cls : ch.static_classes) {
-        for (std::string_view ex : ctx.non_price_number_exclusions) {
-            if (contains_icase(cls, ex)) return true;
+        if (ctx.non_price_exclusion_matcher.matches(cls)) {
+            return true;
         }
     }
     return false;
