@@ -115,6 +115,10 @@ void print_help_fit() {
         << "                             in [0.0, 1.0]; drops static boilerplate (default: 0.05)\n"
         << "  --keep-hashed-classes      Retain CSS-in-JS / utility hash classes during fingerprinting\n"
         << "                             and rule compilation (default: filtered out)\n"
+        << "  --mode <mode>              Induction mode: auto|list|page|hybrid (default: auto)\n"
+        << "  --top-k <n>                Emit up to N repeating regions in the model (default: 1)\n"
+        << "  --all-regions              Emit all high-confidence repeating regions (top-k = 16)\n"
+        << "  --keep-all-attrs           Retain analytics/plumbing attributes as slots\n"
         << "  -h, --help                 Show this help message and exit\n\n"
         << "Exit Codes:\n"
         << "  0  Schema induced and serialized successfully\n"
@@ -359,6 +363,31 @@ int cmd_fit(int argc, char **argv) {
             cfg.min_slot_entropy = std::strtof(argv[++i], nullptr);
         } else if (arg == "--keep-hashed-classes") {
             cfg.ignore_hashed_classes = false;
+        } else if (arg == "--mode") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: missing argument for --mode\n";
+                return 1;
+            }
+            const std::string_view m = argv[++i];
+            if (m == "auto") cfg.fit_mode = EIDOS_FIT_MODE_AUTO;
+            else if (m == "list") cfg.fit_mode = EIDOS_FIT_MODE_LIST;
+            else if (m == "page") cfg.fit_mode = EIDOS_FIT_MODE_PAGE;
+            else if (m == "hybrid") cfg.fit_mode = EIDOS_FIT_MODE_HYBRID;
+            else {
+                std::cerr << "Error: invalid --mode '" << m << "' (expected auto|list|page|hybrid)\n";
+                return 1;
+            }
+        } else if (arg == "--top-k") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: missing argument for --top-k\n";
+                return 1;
+            }
+            cfg.top_k_regions = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+            if (cfg.top_k_regions == 0) cfg.top_k_regions = 1;
+        } else if (arg == "--all-regions") {
+            cfg.top_k_regions = 16;
+        } else if (arg == "--keep-all-attrs") {
+            cfg.keep_all_attrs = true;
         } else if (arg == "-h" || arg == "--help") {
             print_help_fit();
             return 0;

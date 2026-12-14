@@ -389,30 +389,60 @@ ContainerSpec build_container_spec(
     const FlatDom &rdom = doms[ref_doc];
     spec.tag_name = std::string(interner.resolve(rdom.nodes[ref_c].tag_id));
 
-    std::vector<std::string> candidate_classes;
-    {
-        const FlatNode &fn = rdom.nodes[ref_c];
-        for (uint16_t i = 0; i < fn.class_span_len; ++i) {
-            const std::string_view tok = interner.resolve(rdom.class_token_ids[fn.class_span_offset + i]);
-            if (!ignore_hashed_classes || !is_hashed_class(tok)) {
-                candidate_classes.emplace_back(tok);
-            }
-        }
-    }
-    for (size_t d = 0; d < cand.container_node_per_doc.size(); ++d) {
-        const uint32_t c_idx = cand.container_node_per_doc[d];
-        if (c_idx == EIDOS_NO_NODE) continue;
-        std::erase_if(candidate_classes, [&](const std::string &cls) {
-            const FlatNode &fn = doms[d].nodes[c_idx];
-            for (uint16_t i = 0; i < fn.class_span_len; ++i) {
-                if (interner.resolve(doms[d].class_token_ids[fn.class_span_offset + i]) == cls) {
-                    return false;
-                }
-            }
+    auto is_transient_state_class = [](std::string_view cls) noexcept {
+        if (cls == "logged-out" || cls == "logged-in" || cls == "active" ||
+            cls == "open" || cls == "loading" || cls == "clearfix" ||
+            cls == "notPremium" || cls.starts_with("is-") ||
+            cls.starts_with("has-") || cls.starts_with("js-")) {
             return true;
-        });
-    }
-    spec.static_classes = std::move(candidate_classes);
+        }
+        auto icase_contains = [](std::string_view hay, std::string_view needle) noexcept {
+            if (hay.size() < needle.size()) return false;
+            for (size_t i = 0; i + needle.size() <= hay.size(); ++i) {
+                bool eq = true;
+                for (size_t j = 0; j < needle.size(); ++j) {
+                    const char a = static_cast<char>(std::tolower(static_cast<unsigned char>(hay[i + j])));
+                    const char b = static_cast<char>(std::tolower(static_cast<unsigned char>(needle[j])));
+                    if (a != b) { eq = false; break; }
+                }
+                if (eq) return true;
+            }
+            return false;
+        };
+        return icase_contains(cls, "modal") || icase_contains(cls, "blurred");
+    };
+
+    auto intersect_classes_across = [&](const std::vector<uint32_t> &nodes_per_doc,
+                                        uint32_t ref_node,
+                                        std::string_view expected_tag,
+                                        bool filter_transient) {
+        std::vector<std::string> classes;
+        const FlatNode &rfn = rdom.nodes[ref_node];
+        for (uint16_t i = 0; i < rfn.class_span_len; ++i) {
+            const std::string_view tok = interner.resolve(rdom.class_token_ids[rfn.class_span_offset + i]);
+            if (ignore_hashed_classes && is_hashed_class(tok)) continue;
+            if (filter_transient && is_transient_state_class(tok)) continue;
+            classes.emplace_back(tok);
+        }
+        for (size_t d = 0; d < nodes_per_doc.size() && d < doms.size(); ++d) {
+            const uint32_t n_idx = nodes_per_doc[d];
+            if (n_idx == EIDOS_NO_NODE || n_idx >= doms[d].nodes.size()) continue;
+            if (interner.resolve(doms[d].nodes[n_idx].tag_id) != expected_tag) continue;
+            std::erase_if(classes, [&](const std::string &cls) {
+                const FlatNode &fn = doms[d].nodes[n_idx];
+                for (uint16_t i = 0; i < fn.class_span_len; ++i) {
+                    if (interner.resolve(doms[d].class_token_ids[fn.class_span_offset + i]) == cls) {
+                        return false;
+                    }
+                }
+                return true;
+            });
+        }
+        return classes;
+    };
+
+    spec.static_classes = intersect_classes_across(
+        cand.container_node_per_doc, ref_c, spec.tag_name, false);
 
     {
         const FlatNode &fn = rdom.nodes[ref_c];
@@ -438,28 +468,32 @@ ContainerSpec build_container_spec(
 
     const uint32_t body_idx = eval::find_body_or_root(rdom, interner);
     std::vector<AnchorStep> reversed_path;
+    std::vector<uint32_t> cur_per_doc = cand.container_node_per_doc;
+    bool has_closer_id = false;
     for (uint32_t cur = ref_c; cur != EIDOS_NO_NODE; cur = rdom.nodes[cur].parent_idx) {
         AnchorStep step;
         step.tag_name = std::string(interner.resolve(rdom.nodes[cur].tag_id));
         step.sibling_index_fallback = eval::compute_element_sibling_index(rdom, cur);
         if (cur == ref_c) {
             step.required_classes = spec.static_classes;
-        } else {
-            const FlatNode &fn = rdom.nodes[cur];
-            for (uint16_t i = 0; i < fn.class_span_len; ++i) {
-                const std::string_view tok = interner.resolve(rdom.class_token_ids[fn.class_span_offset + i]);
-                if (!ignore_hashed_classes || !is_hashed_class(tok)) {
-                    step.required_classes.emplace_back(tok);
-                }
-            }
+        } else if (!((step.tag_name == "body" || step.tag_name == "html") && has_closer_id)) {
+            step.required_classes = intersect_classes_across(
+                cur_per_doc, cur, step.tag_name, true);
         }
         const std::string_view id_val = eval::find_attr_value(rdom, cur, interner, "id");
         if (!id_val.empty()) {
             step.required_id = std::string(id_val);
+            has_closer_id = true;
         }
         reversed_path.push_back(std::move(step));
         if (cur == body_idx) {
             break;
+        }
+        for (size_t d = 0; d < cur_per_doc.size() && d < doms.size(); ++d) {
+            const uint32_t n = cur_per_doc[d];
+            if (n != EIDOS_NO_NODE && n < doms[d].nodes.size()) {
+                cur_per_doc[d] = doms[d].nodes[n].parent_idx;
+            }
         }
     }
     std::reverse(reversed_path.begin(), reversed_path.end());

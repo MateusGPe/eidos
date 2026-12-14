@@ -11,6 +11,13 @@
 
 namespace eidos {
 
+enum class FitMode {
+    AUTO = 0,
+    LIST = 1,
+    PAGE = 2,
+    HYBRID = 3
+};
+
 struct MdrConfig {
     float similarity_threshold = 0.65f;
     uint8_t simhash_max_hamming = 12;
@@ -18,6 +25,7 @@ struct MdrConfig {
     std::vector<std::string> wanted_seeds;
     bool enable_dbscan_clustering = true;
     bool enable_minhash_lsh = true;
+    FitMode fit_mode = FitMode::AUTO;
 };
 
 struct RecordInstance {

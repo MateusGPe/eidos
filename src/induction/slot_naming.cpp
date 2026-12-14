@@ -42,6 +42,18 @@ bool is_generic_or_utility_class(std::string_view cls) noexcept {
         cls.starts_with("border-") || cls.starts_with("shadow-")) {
         return true;
     }
+    constexpr std::array<std::string_view, 11> kNonSemanticPrefixes{
+        "gtm", "ga-", "ga_", "track", "js-", "tooltiptrig", "trigger", "dropdown",
+        "is-", "has-", "clearfix"
+    };
+    for (std::string_view p : kNonSemanticPrefixes) {
+        if (cls.starts_with(p)) {
+            return true;
+        }
+    }
+    if (cls == "logged-out" || cls == "logged-in" || cls == "notPremium") {
+        return true;
+    }
     return false;
 }
 
@@ -91,6 +103,9 @@ std::string semantic_base_name(
     const SchemaNode *parent,
     SlotType inferred_type) {
     for (auto it = node.static_classes.rbegin(); it != node.static_classes.rend(); ++it) {
+        if (node.tag_name == "a" && *it == "img") {
+            continue;
+        }
         if (!is_generic_or_utility_class(*it)) {
             return sanitize_identifier(*it);
         }

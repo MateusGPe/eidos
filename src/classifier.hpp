@@ -24,6 +24,7 @@ struct ClassifierConfig {
     std::vector<LabeledSeed> labeled_seeds;
     bool enable_token_lcs = true;
     bool enable_context_propagation = true;
+    bool keep_all_attrs = false;
 };
 
 /// Computes normalized Shannon entropy in [0.0, 1.0] over observed string values.

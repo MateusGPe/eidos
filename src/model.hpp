@@ -62,11 +62,13 @@ struct CompiledModel {
 
     uint32_t stride = 1;
     bool is_doc_root_fallback = false;
+    std::string region_name;
     ContainerSpec container;
     SchemaNode record_schema;
     std::vector<SlotMetrics> slots;
     ModelBaseline baseline;
     ModelMetadata metadata;
+    std::vector<CompiledModel> regions;
 };
 
 } // namespace eidos

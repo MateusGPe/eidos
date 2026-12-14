@@ -159,6 +159,9 @@ jsoncons::json build_canonical_rules_json(const CompiledModel &model) {
     root["enable_landmark_anchoring"] = model.enable_landmark_anchoring;
     root["stride"] = model.stride;
     root["is_doc_root_fallback"] = model.is_doc_root_fallback;
+    if (!model.region_name.empty()) {
+        root["region_name"] = model.region_name;
+    }
 
     jsoncons::json cont(jsoncons::json_object_arg);
     cont["tag_name"] = model.container.tag_name;
@@ -211,19 +214,17 @@ jsoncons::json build_canonical_rules_json(const CompiledModel &model) {
         slots_arr.push_back(std::move(s_obj));
     }
     root["slots"] = std::move(slots_arr);
+    if (!model.regions.empty()) {
+        jsoncons::json regs(jsoncons::json_array_arg);
+        for (const auto &reg : model.regions) {
+            regs.push_back(build_canonical_rules_json(reg));
+        }
+        root["regions"] = std::move(regs);
+    }
     return root;
 }
 
-} // namespace
-
-std::string compute_model_version_hash(const CompiledModel &model) {
-    const jsoncons::json canonical = build_canonical_rules_json(model);
-    std::string serialized;
-    canonical.dump(serialized);
-    return common::u64_to_hex(fnv1a_64(serialized));
-}
-
-std::string save_rules_json(const CompiledModel &model) {
+jsoncons::json build_full_rules_json(const CompiledModel &model) {
     jsoncons::json root = build_canonical_rules_json(model);
 
     if (model.baseline.has_baseline) {
@@ -236,9 +237,17 @@ std::string save_rules_json(const CompiledModel &model) {
         root["baseline"] = std::move(base);
     }
 
+    if (!model.regions.empty()) {
+        jsoncons::json regs(jsoncons::json_array_arg);
+        for (const auto &reg : model.regions) {
+            regs.push_back(build_full_rules_json(reg));
+        }
+        root["regions"] = std::move(regs);
+    }
+
     jsoncons::json meta(jsoncons::json_object_arg);
     meta["version_hash"] = model.metadata.version_hash.empty()
-        ? compute_model_version_hash(model)
+        ? common::u64_to_hex(0)
         : model.metadata.version_hash;
     if (!model.metadata.parent_version.empty()) {
         meta["parent_version"] = model.metadata.parent_version;
@@ -251,18 +260,34 @@ std::string save_rules_json(const CompiledModel &model) {
         meta["slot_aliases"] = std::move(aliases);
     }
     root["metadata"] = std::move(meta);
+    return root;
+}
 
+std::unique_ptr<CompiledModel> parse_rules_json_object(const jsoncons::json &root);
+
+} // namespace
+
+std::string compute_model_version_hash(const CompiledModel &model) {
+    const jsoncons::json canonical = build_canonical_rules_json(model);
+    std::string serialized;
+    canonical.dump(serialized);
+    return common::u64_to_hex(fnv1a_64(serialized));
+}
+
+std::string save_rules_json(const CompiledModel &model) {
+    jsoncons::json root = build_full_rules_json(model);
+    if (model.metadata.version_hash.empty()) {
+        root["metadata"]["version_hash"] = compute_model_version_hash(model);
+    }
     std::string out;
     root.dump(out);
     return out;
 }
 
-std::unique_ptr<CompiledModel> load_rules_json(std::string_view rules_json) {
-    if (rules_json.empty()) {
-        return nullptr;
-    }
+namespace {
+
+std::unique_ptr<CompiledModel> parse_rules_json_object(const jsoncons::json &root) {
     try {
-        const jsoncons::json root = jsoncons::json::parse(rules_json);
         if (!root.is_object()) {
             return nullptr;
         }
@@ -300,6 +325,7 @@ std::unique_ptr<CompiledModel> load_rules_json(std::string_view rules_json) {
             return nullptr;
         }
         model->is_doc_root_fallback = root.get_value_or<bool>("is_doc_root_fallback", false);
+        model->region_name = root.get_value_or<std::string>("region_name", "");
 
         const auto &slots_j = root["slots"];
         for (const auto &el : slots_j.array_range()) {
@@ -436,10 +462,32 @@ std::unique_ptr<CompiledModel> load_rules_json(std::string_view rules_json) {
                 }
             }
         }
+        if (root.contains("regions")) {
+            if (!root["regions"].is_array()) return nullptr;
+            for (const auto &reg_j : root["regions"].array_range()) {
+                auto reg = parse_rules_json_object(reg_j);
+                if (!reg) return nullptr;
+                model->regions.push_back(std::move(*reg));
+            }
+        }
         if (model->metadata.version_hash.empty()) {
             model->metadata.version_hash = compute_model_version_hash(*model);
         }
         return model;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+} // namespace
+
+std::unique_ptr<CompiledModel> load_rules_json(std::string_view rules_json) {
+    if (rules_json.empty()) {
+        return nullptr;
+    }
+    try {
+        const jsoncons::json root = jsoncons::json::parse(rules_json);
+        return parse_rules_json_object(root);
     } catch (...) {
         return nullptr;
     }

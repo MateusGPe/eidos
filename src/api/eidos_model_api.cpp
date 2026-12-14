@@ -80,6 +80,108 @@ eidos::ModelBaseline compute_baseline(
     return base;
 }
 
+std::string derive_region_name(
+    const std::vector<eidos::FlatDom> &doms,
+    const eidos::StringInterner &interner,
+    const eidos::ContainerCandidate &cand,
+    size_t rank_idx) {
+    if (cand.is_doc_root_fallback) {
+        return "page";
+    }
+    for (size_t d = 0; d < cand.container_node_per_doc.size() && d < doms.size(); ++d) {
+        const uint32_t c_idx = cand.container_node_per_doc[d];
+        if (c_idx == eidos::EIDOS_NO_NODE || c_idx >= doms[d].nodes.size()) {
+            continue;
+        }
+        const auto &dom = doms[d];
+        const auto &fn = dom.nodes[c_idx];
+        std::string name(interner.resolve(fn.tag_id));
+        for (uint16_t i = 0; i < fn.attr_span_len; ++i) {
+            const auto &fa = dom.attrs[fn.attr_span_offset + i];
+            if (interner.resolve(fa.name_id) == "id") {
+                const auto val = dom.attr_value_view(fa);
+                if (!val.empty()) {
+                    name.push_back('#');
+                    name.append(val);
+                    return name;
+                }
+            }
+        }
+        if (fn.class_span_len > 0) {
+            name.push_back('.');
+            name.append(interner.resolve(dom.class_token_ids[fn.class_span_offset]));
+        }
+        return name;
+    }
+    return "region_" + std::to_string(rank_idx);
+}
+
+std::vector<eidos::FlatDom> make_masked_doms(
+    const std::vector<eidos::FlatDom> &doms,
+    const std::vector<eidos::ContainerCandidate> &mask_cands) {
+    std::vector<eidos::FlatDom> masked = doms;
+    for (const auto &mc : mask_cands) {
+        if (mc.is_doc_root_fallback) {
+            continue;
+        }
+        for (size_t d = 0; d < mc.container_node_per_doc.size() && d < masked.size(); ++d) {
+            const uint32_t c_idx = mc.container_node_per_doc[d];
+            if (c_idx != eidos::EIDOS_NO_NODE && c_idx < masked[d].nodes.size()) {
+                masked[d].nodes[c_idx].first_child_idx = eidos::EIDOS_NO_NODE;
+            }
+        }
+    }
+    return masked;
+}
+
+std::unique_ptr<eidos::CompiledModel> compile_candidate_model(
+    const std::vector<eidos::FlatDom> &doms,
+    const eidos::StringInterner &interner,
+    const eidos_config_t &cfg,
+    const eidos::ContainerCandidate &cand,
+    const std::vector<std::string> &seeds,
+    const std::vector<eidos::LabeledSeed> &labeled,
+    std::string region_name) {
+    eidos::AlignerConfig align_cfg;
+    align_cfg.ignore_hashed_classes = cfg.ignore_hashed_classes;
+    align_cfg.enable_wrapper_contraction = cfg.enable_wrapper_contraction;
+    align_cfg.enable_partial_tree_alignment = cfg.enable_partial_tree_alignment;
+    align_cfg.enable_weighted_stm = cfg.enable_weighted_stm;
+    eidos::SchemaNode schema = eidos::align_records(doms, interner, cand, align_cfg);
+
+    eidos::ClassifierConfig cls_cfg;
+    cls_cfg.ignore_hashed_classes = cfg.ignore_hashed_classes;
+    cls_cfg.min_slot_entropy = cfg.min_slot_entropy;
+    cls_cfg.wanted_seeds = seeds;
+    cls_cfg.labeled_seeds = labeled;
+    cls_cfg.enable_token_lcs = cfg.enable_token_lcs;
+    cls_cfg.enable_context_propagation = cfg.enable_context_propagation;
+    cls_cfg.keep_all_attrs = cfg.keep_all_attrs;
+
+    std::vector<std::pair<std::string, std::string>> aliases;
+    auto slots = eidos::classify_schema(
+        schema, interner, cls_cfg, static_cast<uint32_t>(cand.instances.size()), &aliases);
+
+    auto compiled = std::make_unique<eidos::CompiledModel>();
+    compiled->similarity_threshold = cfg.similarity_threshold;
+    compiled->simhash_max_hamming = cfg.simhash_max_hamming;
+    compiled->ignore_hashed_classes = cfg.ignore_hashed_classes;
+    compiled->min_slot_entropy = cfg.min_slot_entropy;
+    compiled->enable_wrapper_contraction = cfg.enable_wrapper_contraction;
+    compiled->enable_weighted_stm = cfg.enable_weighted_stm;
+    compiled->enable_landmark_anchoring = cfg.enable_landmark_anchoring;
+    compiled->stride = cand.stride;
+    compiled->is_doc_root_fallback = cand.is_doc_root_fallback;
+    compiled->region_name = std::move(region_name);
+    compiled->container = eidos::build_container_spec(doms, interner, cand, cfg.ignore_hashed_classes);
+    compiled->record_schema = std::move(schema);
+    compiled->slots = std::move(slots);
+    compiled->baseline = compute_baseline(doms, cand);
+    compiled->metadata.slot_aliases = std::move(aliases);
+    compiled->metadata.version_hash = eidos::compute_model_version_hash(*compiled);
+    return compiled;
+}
+
 eidos_model_t *fit_from_flat_doms(
     std::vector<eidos::FlatDom> &doms,
     eidos::StringInterner &interner,
@@ -133,47 +235,112 @@ eidos_model_t *fit_from_flat_doms(
     mdr_cfg.wanted_seeds = seeds;
     mdr_cfg.enable_dbscan_clustering = cfg.enable_dbscan_clustering;
     mdr_cfg.enable_minhash_lsh = cfg.enable_minhash_lsh;
+    mdr_cfg.fit_mode = static_cast<eidos::FitMode>(cfg.fit_mode);
+
+    if (cfg.fit_mode == EIDOS_FIT_MODE_HYBRID || cfg.fit_mode == EIDOS_FIT_MODE_PAGE) {
+        const uint32_t list_k = (cfg.fit_mode == EIDOS_FIT_MODE_HYBRID)
+            ? std::max<uint32_t>(cfg.top_k_regions, 1U)
+            : 8U;
+        eidos::MdrConfig list_cfg = mdr_cfg;
+        list_cfg.fit_mode = eidos::FitMode::LIST;
+        auto list_cands = eidos::discover_top_candidates(doms, interner, list_cfg, list_k);
+
+        eidos::MdrConfig page_cfg = mdr_cfg;
+        page_cfg.fit_mode = eidos::FitMode::PAGE;
+        const std::vector<eidos::FlatDom> masked_doms = make_masked_doms(doms, list_cands);
+        const auto page_cand = eidos::discover_records(masked_doms, interner, page_cfg);
+        if (!page_cand.has_value() || page_cand->instances.empty()) {
+            return nullptr;
+        }
+        auto compiled = compile_candidate_model(
+            masked_doms, interner, cfg, *page_cand, seeds, labeled, "page");
+        if (cfg.fit_mode == EIDOS_FIT_MODE_HYBRID) {
+            for (size_t i = 0; i < list_cands.size(); ++i) {
+                if (list_cands[i].instances.empty()) continue;
+                auto reg = compile_candidate_model(
+                    doms, interner, cfg, list_cands[i], seeds, labeled,
+                    derive_region_name(doms, interner, list_cands[i], i));
+                compiled->regions.push_back(std::move(*reg));
+            }
+            compiled->metadata.version_hash = eidos::compute_model_version_hash(*compiled);
+        }
+        return new eidos_model{std::move(compiled)};
+    }
 
     const auto cand = eidos::discover_records(doms, interner, mdr_cfg);
     if (!cand.has_value() || cand->instances.empty()) {
         return nullptr;
     }
 
-    eidos::AlignerConfig align_cfg;
-    align_cfg.ignore_hashed_classes = cfg.ignore_hashed_classes;
-    align_cfg.enable_wrapper_contraction = cfg.enable_wrapper_contraction;
-    align_cfg.enable_partial_tree_alignment = cfg.enable_partial_tree_alignment;
-    align_cfg.enable_weighted_stm = cfg.enable_weighted_stm;
-    eidos::SchemaNode schema = eidos::align_records(doms, interner, *cand, align_cfg);
+    if (cand->is_doc_root_fallback) {
+        eidos::MdrConfig list_cfg = mdr_cfg;
+        list_cfg.fit_mode = eidos::FitMode::LIST;
+        auto list_cands = eidos::discover_top_candidates(doms, interner, list_cfg, 8);
+        if (!list_cands.empty()) {
+            const std::vector<eidos::FlatDom> masked_doms = make_masked_doms(doms, list_cands);
+            auto compiled = compile_candidate_model(
+                masked_doms, interner, cfg, *cand, seeds, labeled, "page");
+            return new eidos_model{std::move(compiled)};
+        }
+    }
 
-    eidos::ClassifierConfig cls_cfg;
-    cls_cfg.ignore_hashed_classes = cfg.ignore_hashed_classes;
-    cls_cfg.min_slot_entropy = cfg.min_slot_entropy;
-    cls_cfg.wanted_seeds = std::move(seeds);
-    cls_cfg.labeled_seeds = std::move(labeled);
-    cls_cfg.enable_token_lcs = cfg.enable_token_lcs;
-    cls_cfg.enable_context_propagation = cfg.enable_context_propagation;
+    auto compiled = compile_candidate_model(
+        doms, interner, cfg, *cand, seeds, labeled,
+        derive_region_name(doms, interner, *cand, 0));
 
-    std::vector<std::pair<std::string, std::string>> aliases;
-    auto slots = eidos::classify_schema(
-        schema, interner, cls_cfg, static_cast<uint32_t>(cand->instances.size()), &aliases);
+    if (cfg.top_k_regions > 1 && !cand->is_doc_root_fallback) {
+        auto top_cands = eidos::discover_top_candidates(doms, interner, mdr_cfg, cfg.top_k_regions);
+        for (size_t i = 1; i < top_cands.size(); ++i) {
+            if (top_cands[i].instances.empty()) continue;
+            auto reg = compile_candidate_model(
+                doms, interner, cfg, top_cands[i], seeds, labeled,
+                derive_region_name(doms, interner, top_cands[i], i));
+            compiled->regions.push_back(std::move(*reg));
+        }
+    }
 
-    auto compiled = std::make_unique<eidos::CompiledModel>();
-    compiled->similarity_threshold = cfg.similarity_threshold;
-    compiled->simhash_max_hamming = cfg.simhash_max_hamming;
-    compiled->ignore_hashed_classes = cfg.ignore_hashed_classes;
-    compiled->min_slot_entropy = cfg.min_slot_entropy;
-    compiled->enable_wrapper_contraction = cfg.enable_wrapper_contraction;
-    compiled->enable_weighted_stm = cfg.enable_weighted_stm;
-    compiled->enable_landmark_anchoring = cfg.enable_landmark_anchoring;
-    compiled->stride = cand->stride;
-    compiled->is_doc_root_fallback = cand->is_doc_root_fallback;
-    compiled->container = eidos::build_container_spec(doms, interner, *cand, cfg.ignore_hashed_classes);
-    compiled->record_schema = std::move(schema);
-    compiled->slots = std::move(slots);
-    compiled->baseline = compute_baseline(doms, *cand);
-    compiled->metadata.slot_aliases = std::move(aliases);
-    compiled->metadata.version_hash = eidos::compute_model_version_hash(*compiled);
+    // Multi-template clustering: if primary candidate didn't cover all docs, induce cluster models for uncovered layouts
+    if (doms.size() >= 2 && !cand->is_doc_root_fallback) {
+        std::vector<size_t> uncovered;
+        for (size_t d = 0; d < doms.size(); ++d) {
+            if (d >= cand->container_node_per_doc.size() ||
+                cand->container_node_per_doc[d] == eidos::EIDOS_NO_NODE) {
+                uncovered.push_back(d);
+            }
+        }
+        size_t cluster_id = 1;
+        while (!uncovered.empty() && cluster_id <= 4) {
+            std::vector<eidos::FlatDom> sub_doms;
+            sub_doms.reserve(uncovered.size());
+            for (size_t d : uncovered) {
+                sub_doms.push_back(doms[d]);
+            }
+            const auto sub_cand = eidos::discover_records(sub_doms, interner, mdr_cfg);
+            if (!sub_cand.has_value() || sub_cand->instances.empty()) {
+                break;
+            }
+            auto reg = compile_candidate_model(
+                sub_doms, interner, cfg, *sub_cand, seeds, labeled,
+                "cluster_" + std::to_string(cluster_id++));
+            compiled->regions.push_back(std::move(*reg));
+
+            std::vector<size_t> next_uncovered;
+            for (size_t i = 0; i < uncovered.size(); ++i) {
+                if (i >= sub_cand->container_node_per_doc.size() ||
+                    sub_cand->container_node_per_doc[i] == eidos::EIDOS_NO_NODE) {
+                    next_uncovered.push_back(uncovered[i]);
+                }
+            }
+            if (next_uncovered.size() == uncovered.size()) {
+                break;
+            }
+            uncovered = std::move(next_uncovered);
+        }
+    }
+
+    if (!compiled->regions.empty()) {
+        compiled->metadata.version_hash = eidos::compute_model_version_hash(*compiled);
+    }
 
     return new eidos_model{std::move(compiled)};
 }
@@ -211,6 +378,9 @@ eidos_config_t eidos_default_config(void) {
     cfg.enable_weighted_stm = true;
     cfg.enable_landmark_anchoring = true;
     cfg.enable_context_propagation = true;
+    cfg.fit_mode = EIDOS_FIT_MODE_AUTO;
+    cfg.top_k_regions = 1;
+    cfg.keep_all_attrs = false;
     return cfg;
 }
 

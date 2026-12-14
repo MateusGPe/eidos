@@ -124,6 +124,11 @@ void append_diagnostics_object(
         failed_gates.emplace_back("structural_simhash_drift");
     }
 
+    if (model.baseline.has_baseline && diag.simhash_count > 0 &&
+        static_cast<uint32_t>(diag.max_simhash_hamming) > 2U * static_cast<uint32_t>(eff_max_hamming)) {
+        failed_gates.emplace_back("outlier_simhash_drift");
+    }
+
     if (cfg.max_cardinality_drop_ratio > 0.0f &&
         model.baseline.has_baseline &&
         model.baseline.train_record_count_min > 0 &&

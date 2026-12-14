@@ -187,9 +187,32 @@ void classify_node_recursive(
         const float attr_entropy = compute_normalized_entropy(vals);
         const bool seed_hit = matches_any_seed(vals, all_seeds);
 
+        auto is_plumbing_or_analytics_attr = [](std::string_view a) noexcept {
+            if (a == "id" || a == "class" || a == "style" ||
+                a == "tabindex" || a == "role" || a == "aria-hidden" ||
+                a == "data-poster") {
+                return true;
+            }
+            constexpr std::array<std::string_view, 15> kAnalyticsPrefixes{
+                "data-gtm", "data-ga", "data-analytics", "data-track",
+                "data-token", "data-entity", "data-label", "data-related",
+                "data-action", "data-event", "data-click", "data-impression",
+                "data-log", "gtm_", "ga_"
+            };
+            for (std::string_view p : kAnalyticsPrefixes) {
+                if (a.starts_with(p)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
         if (presence == hits && !node.is_optional &&
             attr_entropy < cfg.min_slot_entropy && !seed_hit) {
             node.static_attrs.emplace_back(attr_name, vals.front());
+        } else if (!cfg.keep_all_attrs && !seed_hit &&
+                   is_plumbing_or_analytics_attr(attr_name)) {
+            continue;
         } else {
             const SlotType st = infer_slot_type(vals, attr_name);
             const uint32_t sid = static_cast<uint32_t>(slots.size());

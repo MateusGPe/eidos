@@ -333,3 +333,4 @@ Icon?
 .env.*
 !.env.example
 !.env.template
+test_samples/

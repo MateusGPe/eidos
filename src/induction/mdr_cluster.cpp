@@ -141,6 +141,17 @@ std::string build_container_group_key(const FlatDom &dom, uint32_t container_idx
     std::string key;
     key.append(interner.resolve(dom.nodes[container_idx].tag_id));
     const FlatNode &c = dom.nodes[container_idx];
+    for (uint16_t i = 0; i < c.attr_span_len; ++i) {
+        const FlatAttr &fa = dom.attrs[c.attr_span_offset + i];
+        if (interner.resolve(fa.name_id) == "id") {
+            const std::string_view id_v = dom.attr_value_view(fa);
+            if (!id_v.empty() && (!ignore_hashed || !is_hashed_class(id_v))) {
+                key.push_back('#');
+                key.append(id_v);
+            }
+            break;
+        }
+    }
     std::vector<std::string_view> cls;
     for (uint16_t i = 0; i < c.class_span_len; ++i) {
         const std::string_view tok = interner.resolve(dom.class_token_ids[c.class_span_offset + i]);
@@ -574,10 +585,13 @@ std::vector<ContainerCandidate> discover_top_candidates(
         size_t doc_hits = 0;
         for (uint8_t d : grp.docs_covered) doc_hits += d;
         const double doc_coverage = static_cast<double>(doc_hits) / static_cast<double>(doms.size());
+        const double coverage_factor = (doms.size() >= 2)
+            ? ((doc_hits == doms.size()) ? 2.0 : (0.25 * doc_coverage * doc_coverage))
+            : (0.5 + doc_coverage);
         const double count_factor = std::log2(1.0 + static_cast<double>(grp.instances.size()));
         const double stride_bonus = (grp.stride > 1) ? 1.15 : 1.0;
 
-        double score = (0.5 + mean_richness) * count_factor * (0.5 + doc_coverage) * stride_bonus;
+        double score = (0.5 + mean_richness) * count_factor * coverage_factor * stride_bonus;
         const size_t seed_hits = count_seed_matches(doms, grp.instances, cfg.wanted_seeds);
         if (seed_hits > 0) {
             score += static_cast<double>(seed_hits) * 1000.0;
@@ -603,6 +617,32 @@ std::vector<ContainerCandidate> discover_top_candidates(
     return ranked;
 }
 
+std::optional<ContainerCandidate> build_doc_root_candidate(
+    const std::vector<FlatDom> &doms,
+    const StringInterner &interner) {
+    if (doms.empty()) {
+        return std::nullopt;
+    }
+    ContainerCandidate fallback;
+    fallback.stride = 1;
+    fallback.is_doc_root_fallback = true;
+    fallback.score = 1.0;
+    fallback.container_node_per_doc.assign(doms.size(), EIDOS_NO_NODE);
+    for (size_t doc_idx = 0; doc_idx < doms.size(); ++doc_idx) {
+        const uint32_t root_idx = find_body_or_root(doms[doc_idx], interner);
+        if (root_idx == EIDOS_NO_NODE) {
+            return std::nullopt;
+        }
+        fallback.container_node_per_doc[doc_idx] = root_idx;
+        RecordInstance inst;
+        inst.doc_idx = doc_idx;
+        inst.container_idx = root_idx;
+        inst.root_node_indices = {root_idx};
+        fallback.instances.push_back(std::move(inst));
+    }
+    return fallback;
+}
+
 std::optional<ContainerCandidate> discover_records(
     const std::vector<FlatDom> &doms,
     const StringInterner &interner,
@@ -611,31 +651,41 @@ std::optional<ContainerCandidate> discover_records(
         return std::nullopt;
     }
 
+    if (cfg.fit_mode == FitMode::PAGE) {
+        return build_doc_root_candidate(doms, interner);
+    }
+
     auto top = discover_top_candidates(doms, interner, cfg, 1);
+
+    if (cfg.fit_mode == FitMode::LIST) {
+        if (!top.empty()) {
+            return std::move(top.front());
+        }
+        return std::nullopt;
+    }
+
+    // In AUTO mode, if wanted_seeds are provided across 2+ docs and no repeating
+    // candidate matched any seed, check if the seeds exist at page level.
+    if (cfg.fit_mode == FitMode::AUTO && doms.size() >= 2 && !cfg.wanted_seeds.empty()) {
+        const size_t top_seed_hits = top.empty()
+            ? 0
+            : count_seed_matches(doms, top.front().instances, cfg.wanted_seeds);
+        if (top_seed_hits == 0) {
+            auto root_cand = build_doc_root_candidate(doms, interner);
+            if (root_cand.has_value() &&
+                count_seed_matches(doms, root_cand->instances, cfg.wanted_seeds) > 0) {
+                return root_cand;
+            }
+        }
+    }
+
     if (!top.empty()) {
         return std::move(top.front());
     }
 
     // Multi-document root alignment fallback for detail pages (2+ docs, no repeating list)
     if (doms.size() >= 2) {
-        ContainerCandidate fallback;
-        fallback.stride = 1;
-        fallback.is_doc_root_fallback = true;
-        fallback.score = 1.0;
-        fallback.container_node_per_doc.assign(doms.size(), EIDOS_NO_NODE);
-        for (size_t doc_idx = 0; doc_idx < doms.size(); ++doc_idx) {
-            const uint32_t root_idx = find_body_or_root(doms[doc_idx], interner);
-            if (root_idx == EIDOS_NO_NODE) {
-                return std::nullopt;
-            }
-            fallback.container_node_per_doc[doc_idx] = root_idx;
-            RecordInstance inst;
-            inst.doc_idx = doc_idx;
-            inst.container_idx = root_idx;
-            inst.root_node_indices = {root_idx};
-            fallback.instances.push_back(std::move(inst));
-        }
-        return fallback;
+        return build_doc_root_candidate(doms, interner);
     }
 
     return std::nullopt;

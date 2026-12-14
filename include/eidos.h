@@ -17,6 +17,13 @@ typedef enum {
     EIDOS_TEMPLATE_MUSTACHE = 1
 } eidos_template_dialect_t;
 
+typedef enum {
+    EIDOS_FIT_MODE_AUTO   = 0,
+    EIDOS_FIT_MODE_LIST   = 1,
+    EIDOS_FIT_MODE_PAGE   = 2,
+    EIDOS_FIT_MODE_HYBRID = 3
+} eidos_fit_mode_t;
+
 typedef struct {
     const char *slot_name;      /* Target semantic slot name (e.g. "price") */
     const char **values;        /* Example values observed in target slot */
@@ -40,6 +47,9 @@ typedef struct {
     bool enable_weighted_stm;          /* Default: true (tag/attr-weighted DP costs) */
     bool enable_landmark_anchoring;    /* Default: true (bottom-up landmark + Aho-Corasick) */
     bool enable_context_propagation;   /* Default: true (sibling semantic context boost) */
+    eidos_fit_mode_t fit_mode;         /* Default: EIDOS_FIT_MODE_AUTO */
+    uint32_t top_k_regions;            /* Default: 1 (max repeating regions to emit) */
+    bool keep_all_attrs;               /* Default: false (filter analytics/plumbing attrs) */
 } eidos_config_t;
 
 eidos_config_t eidos_default_config(void);
