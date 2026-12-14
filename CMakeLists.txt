@@ -34,6 +34,8 @@ set(EIDOS_CORE_SOURCES
   src/api/eidos_doc_api.cpp
   src/api/eidos_model_api.cpp
   src/common/dom_text.cpp
+  src/context/runtime_context.cpp
+  src/context/runtime_context_json.cpp
   src/css/class_classifier.cpp
   src/flat_dom.cpp
   src/fingerprint.cpp

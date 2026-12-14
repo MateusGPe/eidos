@@ -13,7 +13,38 @@ namespace {
 struct ModelDeleter {
     void operator()(eidos_model_t *m) const noexcept { eidos_free_model(m); }
 };
+struct ContextDeleter {
+    void operator()(eidos_context_t *c) const noexcept { eidos_context_free(c); }
+};
 using UniqueModel = std::unique_ptr<eidos_model_t, ModelDeleter>;
+using UniqueContext = std::unique_ptr<eidos_context_t, ContextDeleter>;
+
+class WasmContext {
+public:
+    WasmContext() : ctx_(eidos_context_create()) {}
+
+    bool loadJson(const std::string &json, bool merge) {
+        return ctx_ && eidos_context_load_json(ctx_.get(), json.data(), json.size(), merge);
+    }
+
+    std::string saveJson() const {
+        if (!ctx_) return {};
+        char *raw = eidos_context_save_json(ctx_.get());
+        if (!raw) return {};
+        std::string out(raw);
+        eidos_free_string(raw);
+        return out;
+    }
+
+    void reset() {
+        if (ctx_) eidos_context_reset(ctx_.get());
+    }
+
+    eidos_context_t *raw() const noexcept { return ctx_.get(); }
+
+private:
+    UniqueContext ctx_;
+};
 
 class WasmModel {
 public:
@@ -68,7 +99,7 @@ private:
     UniqueModel model_;
 };
 
-WasmModel fitHtmlBatch(const std::vector<std::string> &html_docs) {
+WasmModel fitHtmlBatchWithContext(const std::vector<std::string> &html_docs, const WasmContext *ctx) {
     std::vector<const char *> ptrs;
     std::vector<size_t> lens;
     ptrs.reserve(html_docs.size());
@@ -77,13 +108,19 @@ WasmModel fitHtmlBatch(const std::vector<std::string> &html_docs) {
         ptrs.push_back(s.data());
         lens.push_back(s.size());
     }
-    const eidos_config_t cfg = eidos_default_config();
+    eidos_config_t cfg = eidos_default_config();
+    cfg.context = ctx ? ctx->raw() : nullptr;
     return WasmModel(UniqueModel(eidos_fit_html(ptrs.data(), lens.data(), ptrs.size(), &cfg)));
 }
 
-std::string distillHtml(const std::string &html, const std::string &format) {
+WasmModel fitHtmlBatch(const std::vector<std::string> &html_docs) {
+    return fitHtmlBatchWithContext(html_docs, nullptr);
+}
+
+std::string distillHtmlWithContext(const std::string &html, const std::string &format, const WasmContext *ctx) {
     eidos_distill_config_t cfg = eidos_default_distill_config();
     cfg.format = (format == "json") ? EIDOS_DISTILL_JSON : EIDOS_DISTILL_HTML;
+    cfg.context = ctx ? ctx->raw() : nullptr;
     char *raw = eidos_distill_html(html.data(), html.size(), &cfg);
     if (!raw) return {};
     std::string out(raw);
@@ -91,10 +128,19 @@ std::string distillHtml(const std::string &html, const std::string &format) {
     return out;
 }
 
+std::string distillHtml(const std::string &html, const std::string &format) {
+    return distillHtmlWithContext(html, format, nullptr);
+}
+
 } // namespace
 
 EMSCRIPTEN_BINDINGS(eidos_wasm) {
     emscripten::register_vector<std::string>("StringList");
+    emscripten::class_<WasmContext>("EidosContext")
+        .constructor<>()
+        .function("loadJson", &WasmContext::loadJson)
+        .function("saveJson", &WasmContext::saveJson)
+        .function("reset", &WasmContext::reset);
     emscripten::class_<WasmModel>("EidosModel")
         .function("extractHtmlJson", &WasmModel::extractHtmlJson)
         .function("extractHtmlWithDiagnostics", &WasmModel::extractHtmlWithDiagnostics)
@@ -103,5 +149,7 @@ EMSCRIPTEN_BINDINGS(eidos_wasm) {
         .function("saveRulesJson", &WasmModel::saveRulesJson)
         .function("exportXsel2Spec", &WasmModel::exportXsel2Spec);
     emscripten::function("fitHtmlBatch", &fitHtmlBatch);
+    emscripten::function("fitHtmlBatchWithContext", &fitHtmlBatchWithContext, emscripten::allow_raw_pointers());
     emscripten::function("distillHtml", &distillHtml);
+    emscripten::function("distillHtmlWithContext", &distillHtmlWithContext, emscripten::allow_raw_pointers());
 }

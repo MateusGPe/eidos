@@ -248,6 +248,20 @@ if(NOT rc EQUAL 0 OR NOT out MATCHES "\"mode\":\"candidates\"")
   message(FATAL_ERROR "eidos distill --format json failed (${rc}): ${out} ${err}")
 endif()
 
+set(CTX_JSON "${WORK_DIR}/cli_custom_ctx.json")
+set(CTX_HTML "${WORK_DIR}/cli_custom_ctx.html")
+file(WRITE "${CTX_JSON}" "{\"currency_prefixes\":[\"CHF\"],\"tag_slot_names\":{\"h1\":\"titel\"}}")
+file(WRITE "${CTX_HTML}" "<ul><li><h1>Item A</h1><span class='p'>CHF 10.00</span></li><li><h1>Item B</h1><span class='p'>CHF 20.00</span></li></ul>")
+execute_process(
+  COMMAND "${EIDOS_BIN}" fit --context "${CTX_JSON}" "${CTX_HTML}"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"titel\"" OR NOT out MATCHES "\"inferred_type\":2")
+  message(FATAL_ERROR "eidos fit --context failed (${rc}): ${out} ${err}")
+endif()
+
 execute_process(
   COMMAND "${EIDOS_BIN}" distill "${FIXTURES_DIR}/01_ecommerce_cards_train.html"
           --format html --top-k 2 --max-instances 1 --max-text 60 --max-bytes 4096 --keep-hashed-classes

@@ -34,6 +34,7 @@ eidos_distill_config_t eidos_default_distill_config(void) {
     cfg.max_output_bytes = 16384;
     cfg.ignore_hashed_classes = true;
     cfg.format = EIDOS_DISTILL_HTML;
+    cfg.context = nullptr;
     return cfg;
 }
 

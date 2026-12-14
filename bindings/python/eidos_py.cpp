@@ -18,7 +18,68 @@ namespace {
 struct ModelDeleter {
     void operator()(eidos_model_t *m) const noexcept { eidos_free_model(m); }
 };
+struct ContextDeleter {
+    void operator()(eidos_context_t *c) const noexcept { eidos_context_free(c); }
+};
 using UniqueModel = std::unique_ptr<eidos_model_t, ModelDeleter>;
+using UniqueContext = std::unique_ptr<eidos_context_t, ContextDeleter>;
+
+class PyContext {
+public:
+    PyContext() : ctx_(eidos_context_create()) {
+        if (!ctx_) throw std::runtime_error("Failed to create eidos context");
+    }
+    explicit PyContext(eidos_context_t *non_owning) : raw_non_owning_(non_owning) {
+        if (!raw_non_owning_) throw std::runtime_error("Invalid eidos context");
+    }
+
+    static PyContext global() { return PyContext(eidos_global_context()); }
+
+    bool load_json(const std::string &json, bool merge = true) {
+        return eidos_context_load_json(raw(), json.data(), json.size(), merge);
+    }
+
+    std::string save_json() const {
+        char *raw_s = eidos_context_save_json(raw());
+        if (!raw_s) throw std::runtime_error("Context serialization failed");
+        std::string out(raw_s);
+        eidos_free_string(raw_s);
+        return out;
+    }
+
+    void reset() { eidos_context_reset(raw()); }
+
+    bool set_list(const std::string &key, const std::vector<std::string> &items) {
+        std::vector<const char *> ptrs;
+        ptrs.reserve(items.size());
+        for (const auto &s : items) ptrs.push_back(s.c_str());
+        return eidos_context_set_list(raw(), key.c_str(), ptrs.empty() ? nullptr : ptrs.data(), ptrs.size());
+    }
+
+    bool add_list_item(const std::string &key, const std::string &item) {
+        return eidos_context_add_list_item(raw(), key.c_str(), item.c_str());
+    }
+
+    bool set_map_entry(const std::string &map_key, const std::string &key, const std::string &val) {
+        return eidos_context_set_map_entry(raw(), map_key.c_str(), key.c_str(), val.c_str());
+    }
+
+    bool set_float(const std::string &key, float val) {
+        return eidos_context_set_float(raw(), key.c_str(), val);
+    }
+
+    bool set_uint(const std::string &key, uint32_t val) {
+        return eidos_context_set_uint(raw(), key.c_str(), val);
+    }
+
+    eidos_context_t *raw() const noexcept {
+        return ctx_ ? ctx_.get() : raw_non_owning_;
+    }
+
+private:
+    UniqueContext ctx_;
+    eidos_context_t *raw_non_owning_ = nullptr;
+};
 
 class PyModel {
 public:
@@ -95,12 +156,14 @@ PyModel fit_html(const std::vector<std::string> &html_docs,
                  bool ignore_hashed_classes,
                  float min_slot_entropy,
                  const std::vector<std::string> &wanted_seeds,
-                 const std::unordered_map<std::string, std::vector<std::string>> &labeled_seeds) {
+                 const std::unordered_map<std::string, std::vector<std::string>> &labeled_seeds,
+                 PyContext *context) {
     eidos_config_t cfg = eidos_default_config();
     cfg.similarity_threshold = similarity_threshold;
     cfg.simhash_max_hamming = simhash_max_hamming;
     cfg.ignore_hashed_classes = ignore_hashed_classes;
     cfg.min_slot_entropy = min_slot_entropy;
+    cfg.context = context ? context->raw() : nullptr;
 
     std::vector<const char *> seed_ptrs;
     seed_ptrs.reserve(wanted_seeds.size());
@@ -143,7 +206,8 @@ std::string distill_html(const std::string &html,
                          uint32_t max_text_chars,
                          size_t max_output_bytes,
                          bool ignore_hashed_classes,
-                         const std::string &format) {
+                         const std::string &format,
+                         PyContext *context) {
     eidos_distill_config_t cfg = eidos_default_distill_config();
     cfg.top_k_containers = top_k_containers;
     cfg.max_instances_per_container = max_instances_per_container;
@@ -151,6 +215,7 @@ std::string distill_html(const std::string &html,
     cfg.max_output_bytes = max_output_bytes;
     cfg.ignore_hashed_classes = ignore_hashed_classes;
     cfg.format = (format == "json") ? EIDOS_DISTILL_JSON : EIDOS_DISTILL_HTML;
+    cfg.context = context ? context->raw() : nullptr;
     char *raw = eidos_distill_html(html.data(), html.size(), &cfg);
     if (!raw) throw std::runtime_error("Distillation failed");
     std::string out(raw);
@@ -166,6 +231,18 @@ PyModel load_rules_json(const std::string &rules_json) {
 
 NB_MODULE(eidos_py, m) {
     m.doc() = "Deterministic HTML Template Induction & Structured Extraction Engine";
+
+    nb::class_<PyContext>(m, "Context")
+        .def(nb::init<>())
+        .def_static("global_context", &PyContext::global)
+        .def("load_json", &PyContext::load_json, nb::arg("json"), nb::arg("merge") = true)
+        .def("save_json", &PyContext::save_json)
+        .def("reset", &PyContext::reset)
+        .def("set_list", &PyContext::set_list, nb::arg("key"), nb::arg("items"))
+        .def("add_list_item", &PyContext::add_list_item, nb::arg("key"), nb::arg("item"))
+        .def("set_map_entry", &PyContext::set_map_entry, nb::arg("map_key"), nb::arg("key"), nb::arg("value"))
+        .def("set_float", &PyContext::set_float, nb::arg("key"), nb::arg("value"))
+        .def("set_uint", &PyContext::set_uint, nb::arg("key"), nb::arg("value"));
 
     nb::class_<PyModel>(m, "Model")
         .def("extract_html_json", &PyModel::extract_html_json, nb::arg("html"))
@@ -188,7 +265,8 @@ NB_MODULE(eidos_py, m) {
           nb::arg("ignore_hashed_classes") = true,
           nb::arg("min_slot_entropy") = 0.05f,
           nb::arg("wanted_seeds") = std::vector<std::string>{},
-          nb::arg("labeled_seeds") = std::unordered_map<std::string, std::vector<std::string>>{});
+          nb::arg("labeled_seeds") = std::unordered_map<std::string, std::vector<std::string>>{},
+          nb::arg("context") = nb::none());
     m.def("distill_html", &distill_html,
           nb::arg("html"),
           nb::arg("top_k_containers") = 3,
@@ -196,6 +274,7 @@ NB_MODULE(eidos_py, m) {
           nb::arg("max_text_chars") = 120,
           nb::arg("max_output_bytes") = 16384,
           nb::arg("ignore_hashed_classes") = true,
-          nb::arg("format") = "html");
+          nb::arg("format") = "html",
+          nb::arg("context") = nb::none());
     m.def("load_rules_json", &load_rules_json, nb::arg("rules_json"));
 }

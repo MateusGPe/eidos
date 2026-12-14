@@ -6,7 +6,7 @@
 namespace eidos::induction {
 namespace {
 
-bool is_generic_or_utility_class(std::string_view raw_cls) {
+bool is_generic_or_utility_class(std::string_view raw_cls, const CompiledContext &ctx) {
     std::string lower;
     lower.reserve(raw_cls.size());
     for (unsigned char c : raw_cls) {
@@ -14,25 +14,11 @@ bool is_generic_or_utility_class(std::string_view raw_cls) {
     }
     const std::string_view cls = lower;
 
-    constexpr std::array<std::string_view, 22> kGeneric{
-        "card", "item", "row", "col", "wrapper", "container", "box", "inner",
-        "flex", "grid", "block", "inline", "list", "entry", "post", "product",
-        "rounded", "shadow", "border", "relative", "absolute", "hidden"
-    };
-    for (std::string_view g : kGeneric) {
-        if (cls == g) {
-            return true;
-        }
+    if (CompiledContext::has_exact(ctx.generic_classes, cls)) {
+        return true;
     }
-    constexpr std::array<std::string_view, 18> kUtilityPrefixes{
-        "p-", "px-", "py-", "pt-", "pb-", "pl-", "pr-",
-        "m-", "mx-", "my-", "mt-", "mb-", "ml-", "mr-",
-        "w-", "h-", "gap-", "bg-"
-    };
-    for (std::string_view p : kUtilityPrefixes) {
-        if (cls.starts_with(p)) {
-            return true;
-        }
+    if (CompiledContext::has_prefix(ctx.utility_class_prefixes, cls)) {
+        return true;
     }
     if (cls.starts_with("text-")) {
         const std::string_view rest = cls.substr(5);
@@ -49,16 +35,10 @@ bool is_generic_or_utility_class(std::string_view raw_cls) {
         cls.starts_with("border-") || cls.starts_with("shadow-")) {
         return true;
     }
-    constexpr std::array<std::string_view, 11> kNonSemanticPrefixes{
-        "gtm", "ga-", "ga_", "track", "js-", "tooltiptrig", "trigger", "dropdown",
-        "is-", "has-", "clearfix"
-    };
-    for (std::string_view p : kNonSemanticPrefixes) {
-        if (cls.starts_with(p)) {
-            return true;
-        }
+    if (CompiledContext::has_prefix(ctx.non_semantic_class_prefixes, cls)) {
+        return true;
     }
-    if (cls == "logged-out" || cls == "logged-in" || cls == "notpremium" || cls == "displaynone") {
+    if (CompiledContext::has_exact(ctx.non_semantic_exact_classes, cls)) {
         return true;
     }
     return false;
@@ -108,43 +88,35 @@ std::string sanitize_identifier(std::string_view raw) {
 std::string semantic_base_name(
     const SchemaNode &node,
     const SchemaNode *parent,
-    SlotType inferred_type) {
+    SlotType inferred_type,
+    const CompiledContext &ctx) {
     for (auto it = node.static_classes.rbegin(); it != node.static_classes.rend(); ++it) {
         if (node.tag_name == "a" && *it == "img") {
             continue;
         }
-        if (!is_generic_or_utility_class(*it)) {
+        if (!is_generic_or_utility_class(*it, ctx)) {
             return sanitize_identifier(*it);
         }
     }
 
     if (node.is_repeating && parent != nullptr) {
         for (auto it = parent->static_classes.rbegin(); it != parent->static_classes.rend(); ++it) {
-            if (!is_generic_or_utility_class(*it)) {
+            if (!is_generic_or_utility_class(*it, ctx)) {
                 return sanitize_identifier(*it);
             }
         }
     }
 
-    const std::string_view tag = node.tag_name;
-    if (tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6") {
-        return "heading";
+    if (!node.tag_name.empty()) {
+        const std::string_view mapped_tag = ctx.lookup_tag_slot(node.tag_name);
+        if (!mapped_tag.empty()) {
+            return std::string(mapped_tag);
+        }
     }
-    if (tag == "a") return "link";
-    if (tag == "img") return "image";
-    if (tag == "time") return "date";
-    if (tag == "dt") return "term";
-    if (tag == "dd") return "detail";
-    if (tag == "th" || tag == "td") return "cell";
-    if (tag == "li") return "item";
-    if (tag == "p") return "description";
 
-    switch (inferred_type) {
-        case SlotType::CURRENCY: return "price";
-        case SlotType::URL: return "url";
-        case SlotType::ISO_DATE: return "date";
-        case SlotType::NUMBER: return "number";
-        default: break;
+    const std::string_view mapped_type = ctx.lookup_type_slot(inferred_type);
+    if (!mapped_type.empty()) {
+        return std::string(mapped_type);
     }
 
     if (!node.static_classes.empty()) {
@@ -153,7 +125,7 @@ std::string semantic_base_name(
     if (!node.tag_name.empty() && node.tag_name != "span" && node.tag_name != "div") {
         return sanitize_identifier(node.tag_name);
     }
-    return "slot";
+    return std::string(ctx.default_slot_name);
 }
 
 std::string allocate_unique_name(std::string base, std::unordered_set<std::string> &used) {

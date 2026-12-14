@@ -4,6 +4,7 @@
 #include "api/api_helpers.hpp"
 #include "classifier.hpp"
 #include "common/c_str_utils.hpp"
+#include "context/runtime_context.hpp"
 #include "evaluator.hpp"
 #include "fingerprint.hpp"
 #include "flat_dom.hpp"
@@ -225,9 +226,10 @@ std::unique_ptr<eidos::CompiledModel> compile_candidate_model(
     cls_cfg.enable_context_propagation = cfg.enable_context_propagation;
     cls_cfg.keep_all_attrs = cfg.keep_all_attrs;
 
+    const auto ctx_snap = eidos::RuntimeContext::resolve(cfg.context);
     std::vector<std::pair<std::string, std::string>> aliases;
     auto slots = eidos::classify_schema(
-        schema, interner, cls_cfg, static_cast<uint32_t>(cand.instances.size()), &aliases);
+        schema, interner, cls_cfg, static_cast<uint32_t>(cand.instances.size()), &aliases, *ctx_snap);
 
     auto compiled = std::make_unique<eidos::CompiledModel>();
     compiled->similarity_threshold = cfg.similarity_threshold;
@@ -516,6 +518,7 @@ eidos_config_t eidos_default_config(void) {
     cfg.fit_mode = EIDOS_FIT_MODE_AUTO;
     cfg.top_k_regions = 1;
     cfg.keep_all_attrs = false;
+    cfg.context = nullptr;
     return cfg;
 }
 

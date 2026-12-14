@@ -67,12 +67,7 @@ bool is_url_val(std::string_view raw, std::string_view attr_name) noexcept {
            s.starts_with("mailto:") || s.starts_with("tel:");
 }
 
-constexpr std::array<std::string_view, 12> kCurrencyPrefixes{
-    "R$", "$", "\xE2\x82\xAC", "\xC2\xA3", "\xC2\xA5", "\xE2\x82\xB9",
-    "USD", "EUR", "GBP", "BRL", "JPY", "CAD"
-};
-
-bool is_currency_val(std::string_view raw) noexcept {
+bool is_currency_val(std::string_view raw, const CompiledContext &ctx) noexcept {
     std::string_view s = trim_ascii(raw);
     if (s.empty()) {
         return false;
@@ -87,7 +82,7 @@ bool is_currency_val(std::string_view raw) noexcept {
         }
     }
     bool has_currency_marker = false;
-    for (std::string_view p : kCurrencyPrefixes) {
+    for (std::string_view p : ctx.currency_prefixes) {
         if (s.starts_with(p)) {
             s.remove_prefix(p.size());
             has_currency_marker = true;
@@ -96,7 +91,7 @@ bool is_currency_val(std::string_view raw) noexcept {
     }
     s = trim_ascii(s);
     if (!has_currency_marker) {
-        for (std::string_view p : kCurrencyPrefixes) {
+        for (std::string_view p : ctx.currency_prefixes) {
             if (s.ends_with(p)) {
                 s.remove_suffix(p.size());
                 has_currency_marker = true;
@@ -151,11 +146,8 @@ bool is_number_val(std::string_view raw) noexcept {
     return has_digit;
 }
 
-bool is_currency_prefix_token(std::string_view tok) noexcept {
-    for (std::string_view p : kCurrencyPrefixes) {
-        if (tok == p) return true;
-    }
-    return false;
+bool is_currency_prefix_token(std::string_view tok, const CompiledContext &ctx) noexcept {
+    return CompiledContext::has_exact(ctx.currency_prefixes, tok);
 }
 
 struct TokenSpan {
@@ -209,7 +201,10 @@ float compute_normalized_entropy(std::span<const std::string> values) {
     return static_cast<float>(std::clamp(h / max_h, 0.0, 1.0));
 }
 
-SlotType infer_slot_type(std::span<const std::string> values, std::string_view attr_name) {
+SlotType infer_slot_type(
+    std::span<const std::string> values,
+    std::string_view attr_name,
+    const CompiledContext &ctx) {
     size_t non_empty = 0;
     size_t currency_cnt = 0;
     size_t date_cnt = 0;
@@ -226,7 +221,7 @@ SlotType infer_slot_type(std::span<const std::string> values, std::string_view a
             ++url_cnt;
         } else if (is_iso_date_val(t)) {
             ++date_cnt;
-        } else if (is_currency_val(t)) {
+        } else if (is_currency_val(t, ctx)) {
             ++currency_cnt;
         } else if (is_number_val(t)) {
             ++num_cnt;
@@ -237,7 +232,8 @@ SlotType infer_slot_type(std::span<const std::string> values, std::string_view a
         return SlotType::TEXT;
     }
     auto meets = [&](size_t cnt) noexcept {
-        return (cnt * 10) >= (non_empty * 7);
+        return static_cast<double>(cnt) >=
+               static_cast<double>(non_empty) * static_cast<double>(ctx.type_inference_min_ratio) - 1e-9;
     };
     if (meets(url_cnt)) return SlotType::URL;
     if (meets(date_cnt)) return SlotType::ISO_DATE;
@@ -249,7 +245,8 @@ SlotType infer_slot_type(std::span<const std::string> values, std::string_view a
 bool value_matches_slot_type(
     std::string_view value,
     SlotType expected_type,
-    std::string_view attr_name) noexcept {
+    std::string_view attr_name,
+    const CompiledContext &ctx) noexcept {
     const std::string_view t = trim_ascii(value);
     if (t.empty()) {
         return false;
@@ -263,7 +260,7 @@ bool value_matches_slot_type(
         case SlotType::ISO_DATE:
             return is_iso_date_val(t);
         case SlotType::CURRENCY:
-            return is_currency_val(t);
+            return is_currency_val(t, ctx);
         case SlotType::NUMBER:
             return is_number_val(t);
     }
@@ -271,7 +268,8 @@ bool value_matches_slot_type(
 }
 
 std::pair<std::string, std::string> compute_token_lcs_affixes(
-    std::span<const std::string> values) {
+    std::span<const std::string> values,
+    const CompiledContext &ctx) {
     if (values.size() < 2) {
         return {};
     }
@@ -298,7 +296,7 @@ std::pair<std::string, std::string> compute_token_lcs_affixes(
             }
         }
         if (!all_eq) break;
-        if (is_currency_prefix_token(ref)) break;
+        if (is_currency_prefix_token(ref, ctx)) break;
         ++prefix_toks;
     }
 

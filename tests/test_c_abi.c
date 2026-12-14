@@ -82,5 +82,23 @@ int main(void) {
     eidos_free_model(NULL);
     eidos_free_string(NULL);
 
+    /* Context lifecycle & NULL safety */
+    EIDOS_CHECK(eidos_global_context() != NULL);
+    eidos_context_t *ctx = eidos_context_create();
+    EIDOS_CHECK(ctx != NULL);
+    char *ctx_json = eidos_context_save_json(ctx);
+    EIDOS_CHECK(ctx_json != NULL);
+    EIDOS_CHECK(eidos_context_load_json(ctx, ctx_json, strlen(ctx_json), false));
+    eidos_free_string(ctx_json);
+    const char *cur[] = {"CHF"};
+    EIDOS_CHECK(eidos_context_set_list(ctx, "currency_prefixes", cur, 1));
+    EIDOS_CHECK(eidos_context_add_list_item(ctx, "currency_prefixes", "USD"));
+    EIDOS_CHECK(eidos_context_set_float(ctx, "type_inference_min_ratio", 0.75f));
+    eidos_context_reset(ctx);
+    eidos_context_free(ctx);
+    eidos_context_free(NULL);
+    EIDOS_CHECK(eidos_context_save_json(NULL) == NULL);
+    EIDOS_CHECK(!eidos_context_load_json(NULL, "{}", 2, false));
+
     return 0;
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "context/runtime_context.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -20,11 +22,14 @@ struct ClassifierConfig {
     bool stylesheet_looks_minified = false;
 };
 
-[[nodiscard]] bool is_common_short_semantic(std::string_view token) noexcept;
+[[nodiscard]] bool is_common_short_semantic(
+    std::string_view token,
+    const CompiledContext &ctx = RuntimeContext::default_snapshot()) noexcept;
 
 [[nodiscard]] ClassificationResult classify_class_name(
     std::string_view cls,
     const ClassifierConfig &cfg = {},
-    uint32_t dom_occurrence_count = 0) noexcept;
+    uint32_t dom_occurrence_count = 0,
+    const CompiledContext &ctx = RuntimeContext::default_snapshot()) noexcept;
 
 } // namespace eidos::css_heuristics

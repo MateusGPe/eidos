@@ -1,6 +1,7 @@
 #pragma once
 
 #include "aligner_stm.hpp"
+#include "context/runtime_context.hpp"
 
 #include <string>
 #include <string_view>
@@ -15,7 +16,8 @@ namespace eidos::induction {
 [[nodiscard]] std::string semantic_base_name(
     const SchemaNode &node,
     const SchemaNode *parent,
-    SlotType inferred_type);
+    SlotType inferred_type,
+    const CompiledContext &ctx = RuntimeContext::default_snapshot());
 
 [[nodiscard]] std::string allocate_unique_name(
     std::string base,

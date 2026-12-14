@@ -27,8 +27,12 @@ struct ModelDeleter {
 struct StringDeleter {
     void operator()(char *s) const noexcept { eidos_free_string(s); }
 };
+struct ContextDeleter {
+    void operator()(eidos_context_t *c) const noexcept { eidos_context_free(c); }
+};
 using UniqueModel = std::unique_ptr<eidos_model_t, ModelDeleter>;
 using UniqueCString = std::unique_ptr<char, StringDeleter>;
+using UniqueContext = std::unique_ptr<eidos_context_t, ContextDeleter>;
 
 bool read_file_bytes(const std::string &path, std::string &out) {
     if (path == "-") {
@@ -310,9 +314,25 @@ UniqueModel load_model_from_file(const std::string &model_path) {
     return model;
 }
 
+UniqueContext load_context_file(const std::string &ctx_path) {
+    std::string json_buf;
+    if (!read_file_bytes(ctx_path, json_buf)) {
+        std::cerr << "Error: cannot read context file '" << ctx_path << "'\n";
+        return nullptr;
+    }
+    UniqueContext ctx(eidos_context_create());
+    if (!ctx || !eidos_context_load_json(ctx.get(), json_buf.data(), json_buf.size(), true)) {
+        std::cerr << "Error: invalid context JSON in '" << ctx_path << "'\n";
+        return nullptr;
+    }
+    return ctx;
+}
+
 int cmd_fit(int argc, char **argv) {
     eidos_config_t cfg = eidos_default_config();
     std::string out_path;
+    std::string context_path;
+    UniqueContext ctx;
     std::vector<std::string> html_files;
     std::vector<std::string> seed_storage;
     std::map<std::string, std::vector<std::string>> labeled_seed_map;
@@ -388,6 +408,12 @@ int cmd_fit(int argc, char **argv) {
             cfg.top_k_regions = 16;
         } else if (arg == "--keep-all-attrs") {
             cfg.keep_all_attrs = true;
+        } else if (arg == "--context") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: missing argument for --context\n";
+                return 1;
+            }
+            context_path = argv[++i];
         } else if (arg == "-h" || arg == "--help") {
             print_help_fit();
             return 0;
@@ -451,6 +477,12 @@ int cmd_fit(int argc, char **argv) {
     }
     cfg.labeled_seeds = labeled_structs.empty() ? nullptr : labeled_structs.data();
     cfg.labeled_seeds_count = labeled_structs.size();
+
+    if (!context_path.empty()) {
+        ctx = load_context_file(context_path);
+        if (!ctx) return 1;
+        cfg.context = ctx.get();
+    }
 
     UniqueModel model(eidos_fit_html(ptrs.data(), lens.data(), ptrs.size(), &cfg));
     if (!model) {
@@ -551,6 +583,8 @@ int cmd_extract(int argc, char **argv) {
 int cmd_distill(int argc, char **argv) {
     eidos_distill_config_t cfg = eidos_default_distill_config();
     std::string html_path;
+    std::string context_path;
+    UniqueContext ctx;
 
     for (int i = 2; i < argc; ++i) {
         const std::string_view arg = argv[i];
@@ -594,6 +628,12 @@ int cmd_distill(int argc, char **argv) {
             cfg.max_output_bytes = static_cast<size_t>(std::strtoull(argv[++i], nullptr, 10));
         } else if (arg == "--keep-hashed-classes") {
             cfg.ignore_hashed_classes = false;
+        } else if (arg == "--context") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: missing argument for --context\n";
+                return 1;
+            }
+            context_path = argv[++i];
         } else if (arg == "-h" || arg == "--help") {
             print_help_distill();
             return 0;
@@ -614,6 +654,12 @@ int cmd_distill(int argc, char **argv) {
     if (!read_file_bytes(html_path, html)) {
         std::cerr << "Error: cannot read HTML file '" << html_path << "'\n";
         return 1;
+    }
+
+    if (!context_path.empty()) {
+        ctx = load_context_file(context_path);
+        if (!ctx) return 1;
+        cfg.context = ctx.get();
     }
 
     UniqueCString out(eidos_distill_html(html.data(), html.size(), &cfg));

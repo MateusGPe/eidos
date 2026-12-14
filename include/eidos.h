@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 typedef struct eidos_model eidos_model_t;
+typedef struct eidos_context eidos_context_t;
 typedef struct lq_document lq_document_t; /* Opaque handle from lxml2-query */
 
 typedef enum {
@@ -50,9 +51,25 @@ typedef struct {
     eidos_fit_mode_t fit_mode;         /* Default: EIDOS_FIT_MODE_AUTO */
     uint32_t top_k_regions;            /* Default: 1 (max repeating regions to emit) */
     bool keep_all_attrs;               /* Default: false (filter analytics/plumbing attrs) */
+    eidos_context_t *context;          /* Default: NULL (use eidos_global_context()) */
 } eidos_config_t;
 
 eidos_config_t eidos_default_config(void);
+
+/* Centralized loadable & runtime RW context */
+eidos_context_t *eidos_global_context(void);
+eidos_context_t *eidos_context_create(void);
+void eidos_context_free(eidos_context_t *ctx);
+void eidos_context_reset(eidos_context_t *ctx);
+bool eidos_context_load_json(eidos_context_t *ctx, const char *json, size_t len, bool merge);
+char *eidos_context_save_json(const eidos_context_t *ctx);
+bool eidos_context_set_list(
+    eidos_context_t *ctx, const char *key, const char *const *items, size_t count);
+bool eidos_context_add_list_item(eidos_context_t *ctx, const char *key, const char *item);
+bool eidos_context_set_map_entry(
+    eidos_context_t *ctx, const char *map_key, const char *entry_key, const char *entry_val);
+bool eidos_context_set_float(eidos_context_t *ctx, const char *key, float val);
+bool eidos_context_set_uint(eidos_context_t *ctx, const char *key, uint32_t val);
 
 /* C lifecycle helpers for pre-parsed lxml2-query documents */
 lq_document_t *eidos_doc_parse_html(const char *html, size_t len);
@@ -128,6 +145,7 @@ typedef struct {
     size_t max_output_bytes;
     bool ignore_hashed_classes;
     eidos_distill_format_t format;
+    eidos_context_t *context;          /* Default: NULL (use eidos_global_context()) */
 } eidos_distill_config_t;
 
 eidos_distill_config_t eidos_default_distill_config(void);

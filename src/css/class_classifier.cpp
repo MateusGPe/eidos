@@ -102,73 +102,7 @@ bool is_lowercase_word_with_trailing_digits(std::string_view s) noexcept {
     return i == s.size();
 }
 
-constexpr std::array<std::string_view, 30> kCommonShortSemanticTokens = {
-    "row", "col", "btn", "nav", "box", "img", "hdr", "ftr",
-    "tag", "tab", "bar", "top", "sub", "cta", "ico", "svg",
-    "msg", "err", "ok", "id", "ui", "hd", "bd", "ft",
-    "h1", "h2", "h3", "h4", "h5", "h6"
-};
-
-constexpr std::array<std::string_view, 31> kSemanticPrefixes = {
-    "btn", "nav", "col-", "row", "grid", "flex", "text-", "bg-",
-    "border-", "p-", "px-", "py-", "pt-", "pb-", "pl-", "pr-",
-    "m-", "mx-", "my-", "mt-", "mb-", "ml-", "mr-", "w-", "h-",
-    "icon", "card", "modal", "header", "footer", "sidebar"
-};
-
-bool is_semantic_prefix(std::string_view token) noexcept {
-    for (std::string_view prefix : kSemanticPrefixes) {
-        if (prefix.back() == '-') {
-            if (token.starts_with(prefix)) {
-                return true;
-            }
-        } else {
-            if (token == prefix ||
-                (token.starts_with(prefix) && token.size() > prefix.size() &&
-                 token[prefix.size()] == '-')) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-constexpr std::array<std::string_view, 10> kHashPrefixes = {
-    "css-", "sc-", "jsx-", "emotion-", "styled-",
-    "svelte-", "astro-", "jss", "makeStyles-", "data-v-"
-};
-
-// O(1) 26x26 bitmask of common English & CSS/UI semantic bigrams.
-constexpr std::array<uint32_t, 26> build_bigram_mask() noexcept {
-    std::array<uint32_t, 26> mask{};
-    constexpr std::array<const char *, 56> kBigrams = {
-        "th", "he", "in", "er", "an", "re", "on", "at",
-        "en", "nd", "ti", "es", "or", "te", "of", "ed",
-        "is", "it", "al", "ar", "st", "to", "nt", "ng",
-        "se", "ha", "as", "ou", "io", "le", "co", "de",
-        "bo", "rd", "fl", "ex", "gr", "id", "bt", "tn",
-        "na", "av", "ca", "ad", "fo", "ot", "pr", "ro",
-        "od", "uc", "ct", "em", "wr", "ra", "ap", "li"
-    };
-    for (const char *bg : kBigrams) {
-        const size_t i = static_cast<size_t>(bg[0] - 'a');
-        const size_t j = static_cast<size_t>(bg[1] - 'a');
-        mask[i] |= (1u << j);
-    }
-    return mask;
-}
-
-constexpr std::array<uint32_t, 26> kBigramMask = build_bigram_mask();
-
-constexpr bool is_common_bigram(char a, char b) noexcept {
-    if (!is_ascii_lower(a) || !is_ascii_lower(b)) {
-        return false;
-    }
-    return (kBigramMask[static_cast<size_t>(a - 'a')] &
-            (1u << static_cast<size_t>(b - 'a'))) != 0;
-}
-
-bool has_known_hash_structure(std::string_view cls) noexcept {
+bool has_known_hash_structure(std::string_view cls, const CompiledContext &ctx) noexcept {
     // Tailwind arbitrary value syntax e.g. w-[120px], bg-[#1a2b3c]
     const size_t lbr = cls.find('[');
     const size_t rbr = cls.rfind(']');
@@ -177,7 +111,7 @@ bool has_known_hash_structure(std::string_view cls) noexcept {
     }
 
     // Known CSS-in-JS / Bundler prefixes validated with hash suffix
-    for (std::string_view prefix : kHashPrefixes) {
+    for (std::string_view prefix : ctx.css_hash_prefixes) {
         if (cls.starts_with(prefix) &&
             looks_like_hash_suffix(cls.substr(prefix.size()), 4)) {
             return true;
@@ -248,7 +182,8 @@ std::string_view strip_tailwind_variants(std::string_view cls) noexcept {
 
 ClassificationResult classify_short_token(
     std::string_view cls,
-    const ClassifierConfig &cfg) noexcept {
+    const ClassifierConfig &cfg,
+    const CompiledContext &ctx) noexcept {
     if (!cfg.detect_minified) {
         return {0.0f, false, "short_utility"};
     }
@@ -259,7 +194,7 @@ ClassificationResult classify_short_token(
         return {0.0f, false, "short_utility"};
     }
     if (cls.size() <= 3) {
-        if (is_common_short_semantic(cls) || cls.find('-') != std::string_view::npos) {
+        if (is_common_short_semantic(cls, ctx) || cls.find('-') != std::string_view::npos) {
             return {0.0f, false, "short_utility"};
         }
         bool has_digit = false;
@@ -280,19 +215,15 @@ ClassificationResult classify_short_token(
 
 } // namespace
 
-bool is_common_short_semantic(std::string_view token) noexcept {
-    for (std::string_view s : kCommonShortSemanticTokens) {
-        if (token == s) {
-            return true;
-        }
-    }
-    return false;
+bool is_common_short_semantic(std::string_view token, const CompiledContext &ctx) noexcept {
+    return CompiledContext::has_exact(ctx.css_short_semantic_tokens, token);
 }
 
 ClassificationResult classify_class_name(
     std::string_view cls,
     const ClassifierConfig &cfg,
-    uint32_t dom_occurrence_count) noexcept {
+    uint32_t dom_occurrence_count,
+    const CompiledContext &ctx) noexcept {
     if (cls.empty()) {
         return {0.0f, false, "empty"};
     }
@@ -306,22 +237,22 @@ ClassificationResult classify_class_name(
 
     // 1. Short utility / minified token handling
     if (cls.size() <= cfg.max_utility_length) {
-        return classify_short_token(cls, cfg);
+        return classify_short_token(cls, cfg, ctx);
     }
 
     // 2. Deterministic CSS-in-JS / Bundler / Structural signatures
-    if (has_known_hash_structure(cls)) {
+    if (has_known_hash_structure(cls, ctx)) {
         return {0.95f, true, "known_bundler_signature"};
     }
 
     // Strip Tailwind modifier prefixes (e.g., "hover:", "sm:") for semantic & lexical analysis
     const std::string_view core = strip_tailwind_variants(cls);
     if (core.size() <= cfg.max_utility_length) {
-        return classify_short_token(core, cfg);
+        return classify_short_token(core, cfg, ctx);
     }
 
     // 3. Semantic prefix allow-list
-    if (is_semantic_prefix(core)) {
+    if (CompiledContext::has_semantic_prefix(ctx.css_semantic_prefixes, core)) {
         return {0.05f, false, "semantic_prefix"};
     }
 
@@ -371,7 +302,7 @@ ClassificationResult classify_class_name(
                 max_consonant_run = std::max(max_consonant_run, current_consonant_run);
             }
 
-            if (prev_lower != 0 && is_common_bigram(prev_lower, lower_c)) {
+            if (prev_lower != 0 && ctx.is_common_bigram(prev_lower, lower_c)) {
                 bigram_hits++;
             }
             prev_lower = lower_c;

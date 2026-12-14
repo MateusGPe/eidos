@@ -40,11 +40,12 @@ void classify_node_recursive(
     uint32_t total_records,
     std::vector<SlotMetrics> &slots,
     std::vector<std::vector<std::string>> &slot_values,
-    std::unordered_set<std::string> &used_names) {
+    std::unordered_set<std::string> &used_names,
+    const CompiledContext &ctx) {
     if (node.is_virtual_record) {
         for (auto &ch : node.children) {
             classify_node_recursive(
-                ch, &node, interner, cfg, all_seeds, total_records, slots, slot_values, used_names);
+                ch, &node, interner, cfg, all_seeds, total_records, slots, slot_values, used_names, ctx);
         }
         return;
     }
@@ -105,8 +106,8 @@ void classify_node_recursive(
             const float cls_entropy = compute_normalized_entropy(dyn_diffs);
             if (cls_entropy >= cfg.min_slot_entropy || dyn_diffs.size() > 1) {
                 const uint32_t sid = static_cast<uint32_t>(slots.size());
-                std::string base = semantic_base_name(node, parent, SlotType::CLASS_LIST);
-                if (base == "slot" && !node.tag_name.empty()) {
+                std::string base = semantic_base_name(node, parent, SlotType::CLASS_LIST, ctx);
+                if (base == ctx.default_slot_name && !node.tag_name.empty()) {
                     base = node.tag_name;
                 }
                 SlotMetrics sm;
@@ -140,14 +141,14 @@ void classify_node_recursive(
             node.text_prefix_strip.clear();
             node.text_suffix_strip.clear();
             if (cfg.enable_token_lcs && eff_texts.size() >= 2) {
-                auto [pfx, sfx] = compute_token_lcs_affixes(eff_texts);
+                auto [pfx, sfx] = compute_token_lcs_affixes(eff_texts, ctx);
                 if (!pfx.empty() || !sfx.empty()) {
                     std::vector<std::string> stripped = eff_texts;
                     for (auto &t : stripped) {
                         strip_text_affixes(t, pfx, sfx);
                     }
-                    const SlotType raw_st = infer_slot_type(eff_texts, "");
-                    const SlotType new_st = infer_slot_type(stripped, "");
+                    const SlotType raw_st = infer_slot_type(eff_texts, "", ctx);
+                    const SlotType new_st = infer_slot_type(stripped, "", ctx);
                     if (new_st != SlotType::TEXT && raw_st == SlotType::TEXT) {
                         node.text_prefix_strip = std::move(pfx);
                         node.text_suffix_strip = std::move(sfx);
@@ -155,11 +156,11 @@ void classify_node_recursive(
                     }
                 }
             }
-            const SlotType st = infer_slot_type(eff_texts, "");
+            const SlotType st = infer_slot_type(eff_texts, "", ctx);
             const uint32_t sid = static_cast<uint32_t>(slots.size());
             SlotMetrics sm;
             sm.slot_id = sid;
-            sm.name = allocate_unique_name(semantic_base_name(node, parent, st), used_names);
+            sm.name = allocate_unique_name(semantic_base_name(node, parent, st, ctx), used_names);
             sm.coverage = coverage;
             sm.shannon_entropy = txt_entropy;
             sm.inferred_type = st;
@@ -187,24 +188,9 @@ void classify_node_recursive(
         const float attr_entropy = compute_normalized_entropy(vals);
         const bool seed_hit = matches_any_seed(vals, all_seeds);
 
-        auto is_plumbing_or_analytics_attr = [](std::string_view a) noexcept {
-            if (a == "id" || a == "class" || a == "style" ||
-                a == "tabindex" || a == "role" || a == "aria-hidden" ||
-                a == "data-poster") {
-                return true;
-            }
-            constexpr std::array<std::string_view, 15> kAnalyticsPrefixes{
-                "data-gtm", "data-ga", "data-analytics", "data-track",
-                "data-token", "data-entity", "data-label", "data-related",
-                "data-action", "data-event", "data-click", "data-impression",
-                "data-log", "gtm_", "ga_"
-            };
-            for (std::string_view p : kAnalyticsPrefixes) {
-                if (a.starts_with(p)) {
-                    return true;
-                }
-            }
-            return false;
+        auto is_plumbing_or_analytics_attr = [&ctx](std::string_view a) noexcept {
+            return CompiledContext::has_exact(ctx.plumbing_exact_attrs, a) ||
+                   CompiledContext::has_prefix(ctx.analytics_attr_prefixes, a);
         };
 
         if (presence == hits && !node.is_optional &&
@@ -214,9 +200,9 @@ void classify_node_recursive(
                    is_plumbing_or_analytics_attr(attr_name)) {
             continue;
         } else {
-            const SlotType st = infer_slot_type(vals, attr_name);
+            const SlotType st = infer_slot_type(vals, attr_name, ctx);
             const uint32_t sid = static_cast<uint32_t>(slots.size());
-            const std::string base = semantic_base_name(node, parent, st) + "_" + attr_name;
+            const std::string base = semantic_base_name(node, parent, st, ctx) + "_" + attr_name;
             SlotMetrics sm;
             sm.slot_id = sid;
             sm.name = allocate_unique_name(base, used_names);
@@ -233,7 +219,7 @@ void classify_node_recursive(
 
     for (auto &ch : node.children) {
         classify_node_recursive(
-            ch, &node, interner, cfg, all_seeds, total_records, slots, slot_values, used_names);
+            ch, &node, interner, cfg, all_seeds, total_records, slots, slot_values, used_names, ctx);
     }
 }
 
@@ -284,16 +270,16 @@ bool contains_word_icase(std::string_view hay, std::string_view needle) noexcept
     return false;
 }
 
-bool has_purchase_cue(const SchemaNode &ch, const std::vector<SlotMetrics> &slots) noexcept {
+bool has_purchase_cue(
+    const SchemaNode &ch,
+    const std::vector<SlotMetrics> &slots,
+    const CompiledContext &ctx) noexcept {
     if (ch.text_slot_id >= 0 &&
         static_cast<size_t>(ch.text_slot_id) < slots.size() &&
         slots[static_cast<size_t>(ch.text_slot_id)].inferred_type == SlotType::CURRENCY) {
         return true;
     }
-    constexpr std::array<std::string_view, 7> kCues{
-        "buy", "cart", "comprar", "checkout", "add to bag", "price", "shop"
-    };
-    for (std::string_view cue : kCues) {
+    for (std::string_view cue : ctx.purchase_cues) {
         if (contains_word_icase(ch.static_text, cue)) return true;
         for (const auto &cls : ch.static_classes) {
             if (contains_word_icase(cls, cue)) return true;
@@ -305,22 +291,22 @@ bool has_purchase_cue(const SchemaNode &ch, const std::vector<SlotMetrics> &slot
     return false;
 }
 
-bool has_non_price_number_class(const SchemaNode &ch) noexcept {
-    constexpr std::array<std::string_view, 5> kExclude{
-        "rating", "stars", "review", "count", "qty"
-    };
+bool has_non_price_number_class(const SchemaNode &ch, const CompiledContext &ctx) noexcept {
     for (const auto &cls : ch.static_classes) {
-        for (std::string_view ex : kExclude) {
+        for (std::string_view ex : ctx.non_price_number_exclusions) {
             if (contains_icase(cls, ex)) return true;
         }
     }
     return false;
 }
 
-void propagate_semantic_context(const SchemaNode &node, std::vector<SlotMetrics> &slots) noexcept {
+void propagate_semantic_context(
+    const SchemaNode &node,
+    std::vector<SlotMetrics> &slots,
+    const CompiledContext &ctx) noexcept {
     bool sibling_has_cue = false;
     for (const auto &ch : node.children) {
-        if (has_purchase_cue(ch, slots)) {
+        if (has_purchase_cue(ch, slots, ctx)) {
             sibling_has_cue = true;
             break;
         }
@@ -330,13 +316,13 @@ void propagate_semantic_context(const SchemaNode &node, std::vector<SlotMetrics>
             if (ch.text_slot_id >= 0 &&
                 static_cast<size_t>(ch.text_slot_id) < slots.size() &&
                 slots[static_cast<size_t>(ch.text_slot_id)].inferred_type == SlotType::NUMBER &&
-                !has_non_price_number_class(ch)) {
+                !has_non_price_number_class(ch, ctx)) {
                 slots[static_cast<size_t>(ch.text_slot_id)].inferred_type = SlotType::CURRENCY;
             }
         }
     }
     for (const auto &ch : node.children) {
-        propagate_semantic_context(ch, slots);
+        propagate_semantic_context(ch, slots, ctx);
     }
 }
 
@@ -347,7 +333,8 @@ std::vector<SlotMetrics> classify_schema(
     const StringInterner &interner,
     const ClassifierConfig &cfg,
     uint32_t total_records,
-    std::vector<std::pair<std::string, std::string>> *out_aliases) {
+    std::vector<std::pair<std::string, std::string>> *out_aliases,
+    const CompiledContext &ctx) {
     std::vector<std::string> all_seeds = cfg.wanted_seeds;
     for (const auto &ls : cfg.labeled_seeds) {
         for (const auto &v : ls.values) {
@@ -361,10 +348,10 @@ std::vector<SlotMetrics> classify_schema(
     std::vector<std::vector<std::string>> slot_values;
     std::unordered_set<std::string> used_names;
     classify_node_recursive(
-        root, nullptr, interner, cfg, all_seeds, total_records, slots, slot_values, used_names);
+        root, nullptr, interner, cfg, all_seeds, total_records, slots, slot_values, used_names, ctx);
 
     if (cfg.enable_context_propagation && !slots.empty()) {
-        propagate_semantic_context(root, slots);
+        propagate_semantic_context(root, slots, ctx);
     }
 
     if (!cfg.labeled_seeds.empty() && !slots.empty()) {
