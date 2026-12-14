@@ -73,6 +73,18 @@ bool matches_anchor_step(
     return node_has_all_classes(dom, node_idx, interner, step.required_classes);
 }
 
+uint32_t find_html_or_root(const FlatDom &dom, const StringInterner &interner) noexcept {
+    const uint32_t html_id = interner.find("html");
+    if (html_id != 0) {
+        for (uint32_t i = 0; i < dom.nodes.size(); ++i) {
+            if (dom.nodes[i].kind == FlatNodeKind::ELEMENT && dom.nodes[i].tag_id == html_id) {
+                return i;
+            }
+        }
+    }
+    return dom.nodes.empty() ? EIDOS_NO_NODE : 0;
+}
+
 uint32_t find_body_or_root(const FlatDom &dom, const StringInterner &interner) noexcept {
     const uint32_t body_id = interner.find("body");
     if (body_id != 0) {
@@ -189,7 +201,9 @@ ContainerLocateResult locate_container_detailed(
         return res;
     }
     if (model.is_doc_root_fallback && model.container.anchor_path.size() <= 1) {
-        res.container_idx = find_body_or_root(dom, interner);
+        res.container_idx = (model.enable_iterative_full_page || model.container.tag_name == "html")
+            ? find_html_or_root(dom, interner)
+            : find_body_or_root(dom, interner);
         res.matched_via_anchor = (res.container_idx != EIDOS_NO_NODE);
         return res;
     }

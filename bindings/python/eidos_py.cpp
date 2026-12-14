@@ -219,12 +219,14 @@ PyModel fit_html(const std::vector<std::string> &html_docs,
                  PyContext *context,
                  bool enable_css_canonicalization,
                  const std::vector<std::string> &css_buffers,
-                 const std::string &css_store_json) {
+                 const std::string &css_store_json,
+                 bool enable_iterative_full_page) {
     eidos_config_t cfg = eidos_default_config();
     cfg.similarity_threshold = similarity_threshold;
     cfg.simhash_max_hamming = simhash_max_hamming;
     cfg.ignore_hashed_classes = ignore_hashed_classes;
     cfg.min_slot_entropy = min_slot_entropy;
+    cfg.enable_iterative_full_page = enable_iterative_full_page;
     cfg.context = context ? context->raw() : nullptr;
 
     PyCssInputs css;
@@ -355,7 +357,8 @@ NB_MODULE(eidos_py, m) {
           nb::arg("context") = nb::none(),
           nb::arg("enable_css_canonicalization") = false,
           nb::arg("css_buffers") = std::vector<std::string>{},
-          nb::arg("css_store_json") = "");
+          nb::arg("css_store_json") = "",
+          nb::arg("enable_iterative_full_page") = false);
     m.def("distill_html", &distill_html,
           nb::arg("html"),
           nb::arg("top_k_containers") = 3,
@@ -367,6 +370,7 @@ NB_MODULE(eidos_py, m) {
           nb::arg("context") = nb::none(),
           nb::arg("enable_css_canonicalization") = false,
           nb::arg("css_buffers") = std::vector<std::string>{},
-          nb::arg("css_store_json") = "");
+          nb::arg("css_store_json") = "",
+          nb::arg("enable_iterative_full_page") = false);
     m.def("load_rules_json", &load_rules_json, nb::arg("rules_json"));
 }

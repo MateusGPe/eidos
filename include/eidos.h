@@ -64,6 +64,7 @@ typedef struct {
     size_t css_buffers_count;          /* Number of external CSS buffers */
     const eidos_css_store_t *css_store;/* Optional pre-analyzed reference store */
     const eidos_css_config_t *css_config; /* Optional CSS config (NULL => defaults) */
+    bool enable_iterative_full_page;   /* Default: false (iterative region + head/meta full-page mode) */
 } eidos_config_t;
 
 eidos_config_t eidos_default_config(void);

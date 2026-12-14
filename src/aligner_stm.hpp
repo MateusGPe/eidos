@@ -54,6 +54,7 @@ struct SchemaNode {
     std::vector<std::pair<std::string, std::string>> static_attrs;
     std::vector<std::pair<std::string, int32_t>> dynamic_attrs;
     std::vector<SchemaNode> children;
+    std::string region_ref;
     NodeObservations obs;
 };
 

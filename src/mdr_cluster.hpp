@@ -26,6 +26,7 @@ struct MdrConfig {
     bool enable_dbscan_clustering = true;
     bool enable_minhash_lsh = true;
     FitMode fit_mode = FitMode::AUTO;
+    bool allow_nav_chrome_containers = false;
 };
 
 struct RecordInstance {

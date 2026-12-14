@@ -225,6 +225,7 @@ void print_help_fit() {
         << "  --mode <mode>              Induction mode: auto|list|page|hybrid (default: auto)\n"
         << "  --top-k <n>                Emit up to N repeating regions in the model (default: 1)\n"
         << "  --all-regions              Emit all high-confidence repeating regions (top-k = 16)\n"
+        << "  --iterative-full-page      Gated iterative region + <head>/<meta> full-page induction\n"
         << "  --keep-all-attrs           Retain analytics/plumbing attributes as slots\n"
         << "  -h, --help                 Show this help message and exit\n\n"
         << "Exit Codes:\n"
@@ -510,6 +511,8 @@ int cmd_fit(int argc, char **argv) {
             if (cfg.top_k_regions == 0) cfg.top_k_regions = 1;
         } else if (arg == "--all-regions") {
             cfg.top_k_regions = 16;
+        } else if (arg == "--iterative-full-page" || arg == "--full-page-refine") {
+            cfg.enable_iterative_full_page = true;
         } else if (arg == "--keep-all-attrs") {
             cfg.keep_all_attrs = true;
         } else if (arg == "--context") {

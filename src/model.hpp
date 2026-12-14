@@ -73,6 +73,7 @@ struct CompiledModel {
     ModelMetadata metadata;
     std::vector<CompiledModel> regions;
     bool enable_css_canonicalization = false;
+    bool enable_iterative_full_page = false;
 #ifdef EIDOS_HAS_CSS_SIGNATURES
     css::CssAnalyzeConfig css_config;
     css::CssSignatureStore css_store;

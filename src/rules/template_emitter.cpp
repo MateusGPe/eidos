@@ -161,8 +161,34 @@ void emit_open_tag(
     out << ">";
 }
 
+std::string sanitize_region_ident(std::string_view name) {
+    std::string out;
+    out.reserve(name.size());
+    for (unsigned char c : name) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '_') {
+            out.push_back(static_cast<char>(c));
+        } else {
+            out.push_back('_');
+        }
+    }
+    return out.empty() ? std::string("region") : out;
+}
+
+const CompiledModel *find_region_by_name(
+    const CompiledModel &root_model,
+    std::string_view name) noexcept {
+    for (const auto &reg : root_model.regions) {
+        if (reg.region_name == name) {
+            return &reg;
+        }
+    }
+    return nullptr;
+}
+
 void emit_schema_node(
     std::ostringstream &out,
+    const CompiledModel &root_model,
     const CompiledModel &model,
     const SchemaNode &node,
     const SchemaNode *parent,
@@ -229,24 +255,74 @@ void emit_node_element(
     }
 
     for (const auto &ch : node.children) {
-        emit_schema_node(out, model, ch, &node, var_prefix, is_jinja2, indent + 1);
+        emit_schema_node(out, model, model, ch, &node, var_prefix, is_jinja2, indent + 1);
     }
 
     write_indent(out, indent);
     out << "</" << node.tag_name << ">\n";
 }
 
+void emit_region_container(
+    std::ostringstream &out,
+    const CompiledModel &root_model,
+    const CompiledModel &reg,
+    bool is_jinja2,
+    int indent) {
+    const std::string reg_key = "regions." + sanitize_region_ident(reg.region_name);
+    write_indent(out, indent);
+    out << "<" << reg.container.tag_name;
+    if (!reg.container.static_classes.empty()) {
+        out << " class=\"";
+        for (size_t i = 0; i < reg.container.static_classes.size(); ++i) {
+            if (i > 0) out << " ";
+            out << escape_html(reg.container.static_classes[i]);
+        }
+        out << "\"";
+    }
+    for (const auto &[k, v] : reg.container.static_attrs) {
+        out << " " << k << "=\"" << escape_html(v) << "\"";
+    }
+    out << ">\n";
+
+    write_indent(out, indent + 1);
+    if (is_jinja2) {
+        out << "{% for item in " << reg_key << " %}\n";
+    } else {
+        out << "{{" << "#" << reg_key << "}}\n";
+    }
+
+    emit_schema_node(out, root_model, reg, reg.record_schema, nullptr, "item", is_jinja2, indent + 2);
+
+    write_indent(out, indent + 1);
+    if (is_jinja2) {
+        out << "{% endfor %}\n";
+    } else {
+        out << "{{/" << reg_key << "}}\n";
+    }
+
+    write_indent(out, indent);
+    out << "</" << reg.container.tag_name << ">\n";
+}
+
 void emit_schema_node(
     std::ostringstream &out,
+    const CompiledModel &root_model,
     const CompiledModel &model,
     const SchemaNode &node,
     const SchemaNode *parent,
     std::string_view var_prefix,
     bool is_jinja2,
     int indent) {
+    if (root_model.enable_iterative_full_page && !node.region_ref.empty()) {
+        if (const CompiledModel *reg = find_region_by_name(root_model, node.region_ref)) {
+            emit_region_container(out, root_model, *reg, is_jinja2, indent);
+            return;
+        }
+    }
+
     if (node.is_virtual_record) {
         for (const auto &ch : node.children) {
-            emit_schema_node(out, model, ch, &node, var_prefix, is_jinja2, indent);
+            emit_schema_node(out, root_model, model, ch, &node, var_prefix, is_jinja2, indent);
         }
         return;
     }
@@ -318,7 +394,7 @@ std::string emit_template(
         } else {
             out << "{{#records}}\n";
         }
-        emit_schema_node(out, model, model.record_schema, nullptr, "item", is_jinja2, 1);
+        emit_schema_node(out, model, model, model.record_schema, nullptr, "item", is_jinja2, 1);
         if (is_jinja2) {
             out << "{% endfor %}\n";
         } else {
@@ -360,7 +436,7 @@ std::string emit_template(
         out << "{{#records}}\n";
     }
 
-    emit_schema_node(out, model, model.record_schema, nullptr, "item", is_jinja2, base_indent + 2);
+    emit_schema_node(out, model, model, model.record_schema, nullptr, "item", is_jinja2, base_indent + 2);
 
     write_indent(out, base_indent + 1);
     if (is_jinja2) {

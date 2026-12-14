@@ -30,6 +30,9 @@ jsoncons::json serialize_schema_node(const SchemaNode &n) {
     if (!n.text_suffix_strip.empty()) {
         obj["text_suffix_strip"] = n.text_suffix_strip;
     }
+    if (!n.region_ref.empty()) {
+        obj["region_ref"] = n.region_ref;
+    }
 
     jsoncons::json s_attrs(jsoncons::json_array_arg);
     for (const auto &[k, v] : n.static_attrs) {
@@ -90,6 +93,7 @@ bool deserialize_schema_node(
     out.static_text = obj.get_value_or<std::string>("static_text", "");
     out.text_prefix_strip = obj.get_value_or<std::string>("text_prefix_strip", "");
     out.text_suffix_strip = obj.get_value_or<std::string>("text_suffix_strip", "");
+    out.region_ref = obj.get_value_or<std::string>("region_ref", "");
 
     if (!valid_slot_id(out.text_slot_id) || !valid_slot_id(out.class_slot_id)) {
         return false;
@@ -263,6 +267,9 @@ jsoncons::json build_full_rules_json(const CompiledModel &model) {
         meta["slot_aliases"] = std::move(aliases);
     }
     root["metadata"] = std::move(meta);
+    if (model.enable_iterative_full_page) {
+        root["enable_iterative_full_page"] = true;
+    }
 #ifdef EIDOS_HAS_CSS_SIGNATURES
     if (model.enable_css_canonicalization) {
         jsoncons::json css_j(jsoncons::json_object_arg);
@@ -491,6 +498,7 @@ std::unique_ptr<CompiledModel> parse_rules_json_object(const jsoncons::json &roo
                 model->regions.push_back(std::move(*reg));
             }
         }
+        model->enable_iterative_full_page = root.get_value_or<bool>("enable_iterative_full_page", false);
 #ifdef EIDOS_HAS_CSS_SIGNATURES
         if (root.contains("css_canonicalization") && root["css_canonicalization"].is_object()) {
             const auto &css_j = root["css_canonicalization"];

@@ -169,6 +169,24 @@ WasmModel fitHtmlBatchWithCss(
     return WasmModel(UniqueModel(eidos_fit_html(ptrs.data(), lens.data(), ptrs.size(), &cfg)));
 }
 
+WasmModel fitHtmlBatchFullPage(
+    const std::vector<std::string> &html_docs,
+    bool enable_iterative_full_page,
+    const WasmContext *ctx) {
+    std::vector<const char *> ptrs;
+    std::vector<size_t> lens;
+    ptrs.reserve(html_docs.size());
+    lens.reserve(html_docs.size());
+    for (const auto &s : html_docs) {
+        ptrs.push_back(s.data());
+        lens.push_back(s.size());
+    }
+    eidos_config_t cfg = eidos_default_config();
+    cfg.context = ctx ? ctx->raw() : nullptr;
+    cfg.enable_iterative_full_page = enable_iterative_full_page;
+    return WasmModel(UniqueModel(eidos_fit_html(ptrs.data(), lens.data(), ptrs.size(), &cfg)));
+}
+
 std::string distillHtmlWithContext(const std::string &html, const std::string &format, const WasmContext *ctx) {
     eidos_distill_config_t cfg = eidos_default_distill_config();
     cfg.format = (format == "json") ? EIDOS_DISTILL_JSON : EIDOS_DISTILL_HTML;
@@ -232,6 +250,7 @@ EMSCRIPTEN_BINDINGS(eidos_wasm) {
     emscripten::function("fitHtmlBatch", &fitHtmlBatch);
     emscripten::function("fitHtmlBatchWithContext", &fitHtmlBatchWithContext, emscripten::allow_raw_pointers());
     emscripten::function("fitHtmlBatchWithCss", &fitHtmlBatchWithCss, emscripten::allow_raw_pointers());
+    emscripten::function("fitHtmlBatchFullPage", &fitHtmlBatchFullPage, emscripten::allow_raw_pointers());
     emscripten::function("distillHtml", &distillHtml);
     emscripten::function("distillHtmlWithContext", &distillHtmlWithContext, emscripten::allow_raw_pointers());
     emscripten::function("distillHtmlWithCss", &distillHtmlWithCss, emscripten::allow_raw_pointers());

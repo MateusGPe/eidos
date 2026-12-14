@@ -481,7 +481,8 @@ std::optional<ParentMatch> analyze_parent_node(
         sum_richness += compute_record_richness(dom, inst, interner);
     }
     pm.richness = sum_richness / static_cast<double>(pm.instances.size());
-    pm.inside_nav_chrome = has_nav_chrome_ancestor(dom, parent_idx, interner);
+    pm.inside_nav_chrome = !cfg.allow_nav_chrome_containers &&
+                           has_nav_chrome_ancestor(dom, parent_idx, interner);
     pm.group_key = build_container_group_key(
         dom, parent_idx, pm.instances.front().root_node_indices, interner, cfg.ignore_hashed_classes);
     return pm;
@@ -733,10 +734,23 @@ uint32_t find_seed_subtree_root(
     return best_u;
 }
 
+uint32_t find_html_or_root(const FlatDom &dom, const StringInterner &interner) noexcept {
+    const uint32_t html_id = interner.find("html");
+    if (html_id != 0) {
+        for (uint32_t i = 0; i < dom.nodes.size(); ++i) {
+            if (dom.nodes[i].kind == FlatNodeKind::ELEMENT && dom.nodes[i].tag_id == html_id) {
+                return i;
+            }
+        }
+    }
+    return dom.nodes.empty() ? EIDOS_NO_NODE : 0;
+}
+
 std::optional<ContainerCandidate> build_doc_root_candidate(
     const std::vector<FlatDom> &doms,
     const StringInterner &interner,
-    std::span<const std::string> wanted_seeds = {}) {
+    std::span<const std::string> wanted_seeds = {},
+    bool include_html_root = false) {
     if (doms.empty()) {
         return std::nullopt;
     }
@@ -789,7 +803,9 @@ std::optional<ContainerCandidate> build_doc_root_candidate(
             }
         }
         if (root_idx == EIDOS_NO_NODE) {
-            root_idx = find_body_or_root(doms[doc_idx], interner);
+            root_idx = include_html_root
+                ? find_html_or_root(doms[doc_idx], interner)
+                : find_body_or_root(doms[doc_idx], interner);
         }
         if (root_idx == EIDOS_NO_NODE) {
             return std::nullopt;
@@ -813,7 +829,8 @@ std::optional<ContainerCandidate> discover_records(
     }
 
     if (cfg.fit_mode == FitMode::PAGE) {
-        return build_doc_root_candidate(doms, interner, cfg.wanted_seeds);
+        return build_doc_root_candidate(
+            doms, interner, cfg.wanted_seeds, cfg.allow_nav_chrome_containers);
     }
 
     auto top = discover_top_candidates(doms, interner, cfg, 1);
