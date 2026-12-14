@@ -59,6 +59,7 @@ eidos fit <html1> [html2 ...] [options]
 | `--mode <mode>` | `auto` | Induction mode: `auto`, `list`, `page`, or `hybrid`. |
 | `--top-k <n>` | `1` | Emit up to `N` repeating regions in the model. |
 | `--all-regions` | `false` | Emit all high-confidence repeating regions (`top-k = 16`). |
+| `--iterative-full-page`, `--full-page-refine` | `false` | Iteratively discover repeating regions while preserving `<head>` (`<title>`, `<meta>`) and page chrome, emitting a composed full-page template. |
 | `--keep-all-attrs` | `false` | Retain analytics/plumbing attributes as candidate slots. |
 | `--context <file>` | *(none)* | Load a `RuntimeContext` JSON override file for heuristics, cues, and filters. |
 | `--css-canonicalize` | `false` | Enable CSS property-signature canonicalization (Lexbor builds only). |
@@ -67,21 +68,6 @@ eidos fit <html1> [html2 ...] [options]
 | `--css-base-dir <dir>` | *(none)* | Base directory for local `<link rel="stylesheet">` resolution (implies `--css-canonicalize`). |
 | `--css-resolve-links` | `false` | Resolve local relative `<link rel="stylesheet">` under `--css-base-dir` (implies `--css-canonicalize`). |
 | `-h`, `--help` | — | Show `fit`-specific help and exit with `0`. |
-
-#### Mapping JSON Schema (`--map`)
-
-The mapping JSON accepts any combination of `rename`, `required`, and `optional`:
-
-```json
-{
-  "rename": {"col_0": "title", "col_1": "price"},
-  "required": ["title", "price"],
-  "optional": ["badge"]
-}
-```
-
-- `rename`: Object mapping existing slot names (or prior `slot_aliases`) to unique non-empty target names.
-- `required` / `optional`: Arrays of slot names (referencing either original or newly renamed names) whose `required` flag is set to `true` or `false`.
 
 #### Examples
 
@@ -92,6 +78,9 @@ eidos fit listing.html -o rules.json
 # Fit across multiple detail pages with seed guidance and zero-entropy retention
 eidos fit detail1.html detail2.html --seed "In Stock" --min-entropy 0.0 -o detail_rules.json
 
+# Fit in iterative full-page mode (preserves <head>/<meta> + repeating regions)
+eidos fit page1.html page2.html --iterative-full-page -o full_page_rules.json
+
 # Fit from stdin
 cat listing.html | eidos fit - -o rules.json
 ```
@@ -100,7 +89,7 @@ cat listing.html | eidos fit - -o rules.json
 
 ### `extract`
 
-Apply a saved `rules.json` model to an HTML document and output extracted records as JSON (`{"records": [...]}`).
+Apply a saved `rules.json` model to an HTML document and output extracted records as JSON (`{"records": [...]}` — plus `"regions": [...]` for multi-region or `--iterative-full-page` models).
 
 ```text
 eidos extract --model <rules.json> <html_file|->
@@ -157,21 +146,6 @@ When `--diagnostics` is passed, `extract` emits `{"records":[...],"diagnostics":
 ```
 
 Possible `failed_gates` entries include `container_not_found`, `min_record_count`, `required_slot_fill_rate:<slot>`, `slot_type_drift:<slot>`, `structural_simhash_drift`, `outlier_simhash_drift`, and `cardinality_drop`.
-
-#### Mapping JSON Schema (`--map`)
-
-The mapping JSON accepts any combination of `rename`, `required`, and `optional`:
-
-```json
-{
-  "rename": {"col_0": "title", "col_1": "price"},
-  "required": ["title", "price"],
-  "optional": ["badge"]
-}
-```
-
-- `rename`: Object mapping existing slot names (or prior `slot_aliases`) to unique non-empty target names.
-- `required` / `optional`: Arrays of slot names (referencing either original or newly renamed names) whose `required` flag is set to `true` or `false`.
 
 #### Examples
 
@@ -251,21 +225,6 @@ eidos distill <html_file|-> [options]
 | `--css-resolve-links` | `false` | Resolve local relative `<link rel="stylesheet">` under `--css-base-dir` (implies `--css-canonicalize`). |
 | `-h`, `--help` | — | Show `distill`-specific help and exit with `0`. |
 
-#### Mapping JSON Schema (`--map`)
-
-The mapping JSON accepts any combination of `rename`, `required`, and `optional`:
-
-```json
-{
-  "rename": {"col_0": "title", "col_1": "price"},
-  "required": ["title", "price"],
-  "optional": ["badge"]
-}
-```
-
-- `rename`: Object mapping existing slot names (or prior `slot_aliases`) to unique non-empty target names.
-- `required` / `optional`: Arrays of slot names (referencing either original or newly renamed names) whose `required` flag is set to `true` or `false`.
-
 #### Examples
 
 ```bash
@@ -291,21 +250,6 @@ eidos template --model <rules.json> [--dialect jinja2|mustache]
 | `-m`, `--model <rules.json>` | *(required)* | Path to the induced rules JSON file. |
 | `--dialect <name>` | `jinja2` | Template syntax: `jinja2` or `mustache`. |
 | `-h`, `--help` | — | Show `template`-specific help and exit with `0`. |
-
-#### Mapping JSON Schema (`--map`)
-
-The mapping JSON accepts any combination of `rename`, `required`, and `optional`:
-
-```json
-{
-  "rename": {"col_0": "title", "col_1": "price"},
-  "required": ["title", "price"],
-  "optional": ["badge"]
-}
-```
-
-- `rename`: Object mapping existing slot names (or prior `slot_aliases`) to unique non-empty target names.
-- `required` / `optional`: Arrays of slot names (referencing either original or newly renamed names) whose `required` flag is set to `true` or `false`.
 
 #### Examples
 

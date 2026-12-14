@@ -28,7 +28,7 @@ Module `eidos_py` exposes:
   - `set_map_entry(map_key: str, key: str, value: str) -> bool`
   - `set_float(key: str, value: float) -> bool`
   - `set_uint(key: str, value: int) -> bool`
-- **`fit_html(html_docs, similarity_threshold=0.65, simhash_max_hamming=12, ignore_hashed_classes=True, min_slot_entropy=0.05, wanted_seeds=[], labeled_seeds={}, context=None, enable_css_canonicalization=False, css_buffers=[], css_store_json="") -> Model`**
+- **`fit_html(html_docs, similarity_threshold=0.65, simhash_max_hamming=12, ignore_hashed_classes=True, min_slot_entropy=0.05, wanted_seeds=[], labeled_seeds={}, context=None, enable_css_canonicalization=False, css_buffers=[], css_store_json="", enable_iterative_full_page=False) -> Model`**
   Induces a `Model` from a list of HTML strings. Raises `RuntimeError` if induction fails.
 - **`distill_html(html, top_k_containers=3, max_instances_per_container=2, max_text_chars=120, max_output_bytes=16384, ignore_hashed_classes=True, format="html", context=None, enable_css_canonicalization=False, css_buffers=[], css_store_json="") -> str`**
   Distills `html` into a compact structural HTML or JSON digest.
@@ -105,6 +105,7 @@ Embind exports:
   Fits a model using `eidos_default_config()`.
 - **`fitHtmlBatchWithContext(html_docs: StringList, ctx: EidosContext | null) -> EidosModel`**
 - **`fitHtmlBatchWithCss(html_docs: StringList, css_buffers: StringList, enable_css_canonicalization: boolean, ctx: EidosContext | null) -> EidosModel`**
+- **`fitHtmlBatchFullPage(html_docs: StringList, enable_iterative_full_page: boolean, ctx: EidosContext | null) -> EidosModel`**
 - **`distillHtml(html: string, format: string) -> string`**
   Distills `html` (`"html"` or `"json"`).
 - **`distillHtmlWithContext(html: string, format: string, ctx: EidosContext | null) -> string`**

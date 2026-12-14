@@ -65,6 +65,7 @@ typedef struct {
     size_t css_buffers_count;          /* Number of external CSS buffers */
     const eidos_css_store_t *css_store;/* Optional pre-analyzed reference store */
     const eidos_css_config_t *css_config; /* Optional CSS config (NULL => defaults) */
+    bool enable_iterative_full_page;   /* Default: false (iterative region + head/meta full-page mode) */
 } eidos_config_t;
 
 eidos_config_t eidos_default_config(void);
@@ -163,7 +164,7 @@ char *eidos_extract_tree_with_diag_options(
     const eidos_model_t *model, const lq_document_t *doc, const eidos_extract_options_t *opts);
 ```
 
-- `eidos_extract_*_json`: Returns `{"records":[...]}`.
+- `eidos_extract_*_json`: Returns `{"records":[...]}` (plus `"regions":[...]` when the model has multiple regions or `enable_iterative_full_page` is enabled).
 - `eidos_extract_*_with_diag`: Returns `{"records":[...],"diagnostics":{...}}` with container anchor health, SimHash drift, per-slot fill rate & type conformance, cardinality delta, and deterministic Exam Gate verdicts (`healthy`, `failed_gates`). Free with `eidos_free_string()`.
 - `eidos_extract_*_with_options` / `eidos_extract_*_with_diag_options`: Same extraction behavior with optional CSS canonicalization overrides (`css_buffers`, `css_store`, `css_config`) and `diag_cfg`.
 
@@ -212,7 +213,7 @@ typedef enum {
 char *eidos_emit_template(const eidos_model_t *model, eidos_template_dialect_t dialect);
 ```
 
-Returns a newly allocated reduced HTML template in the requested dialect. Free with `eidos_free_string()`.
+Returns a newly allocated reduced HTML template in the requested dialect. When `enable_iterative_full_page` was enabled during `fit`, the template preserves `<head>` (`<title>`, `<meta>`) and page chrome with repeating regions spliced in-place as `{% for item in regions.<name> %}` (Jinja2) or `{{#regions.<name>}}` (Mustache) loops. Free with `eidos_free_string()`.
 
 ### Persistence & `xsel2` Export
 

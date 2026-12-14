@@ -63,6 +63,7 @@ flowchart TD
 ### 3. MDR Container Discovery (`src/mdr_cluster.hpp`, `src/induction/mdr_cluster.cpp`, `src/induction/suffix_array.cpp`)
 `discover_records` builds a Suffix Array ($O(M \log M)$) and Kasai's LCP array ($O(M)$) over node sequences to locate contiguous repeating patterns (with support for multi-node strides), with optional wrapper contraction (`enable_wrapper_contraction`), MinHash/LSH subtree shingling (`enable_minhash_lsh`), and SimHash Hamming DBSCAN clustering (`enable_dbscan_clustering`).
 - `fit_mode` controls discovery strategy: `AUTO` (detects repeating lists, falling back to document-root alignment when multiple detail pages are given), `LIST` (strictly repeating containers), `PAGE` (document-root alignment), or `HYBRID` (emits repeating regions up to `top_k_regions`).
+- When `enable_iterative_full_page` is `true`, Eidos runs a mask-and-rehash iterative loop to discover repeating regions (allowing nav/chrome containers), preserves `<head>` (`<title>`, `<meta>`) and page chrome, performs `<html>`-rooted `PAGE` alignment, and binds `SchemaNode::region_ref` placeholders for full-page template composition.
 - If `wanted_seeds` or `labeled_seeds` are provided, candidate containers containing seed strings are prioritized.
 
 ### 4. Simple Tree Matching Alignment (`src/aligner_stm.hpp`, `src/induction/aligner_stm.cpp`)
@@ -78,7 +79,7 @@ flowchart TD
 ### 6. Native Evaluation, Persistence, Export & Distillation
 - **Native Evaluator (`src/eval/anchor_locator.cpp`, `src/eval/record_extractor.cpp`, `src/eval/diagnostics.cpp`, `src/ahocorasick.hpp`)**: Locates the container via `ContainerSpec` (tag, static classes/attrs, `AnchorStep` chain, and optional bottom-up landmark anchoring with Aho-Corasick) and walks the `SchemaNode` tree to emit `{"records": [...]}`. `eidos_extract_*_with_diag` also computes container health, SimHash drift, per-slot fill rate/type conformance, cardinality delta, and deterministic Exam Gate verdicts (`healthy`, `failed_gates`).
 - **Rule Compiler (`src/rules/rule_json.cpp`, `src/rules/slot_binder.cpp`, `src/rules/xsel2_exporter.cpp`)**: Serializes/deserializes `CompiledModel` to versioned `rules.json` (`version_hash`, `parent_version`), supports immutable slot rebinding (`eidos_bind_slots`), and exports runnable `xsel2` DSL pipelines.
-- **Template Emitter (`src/rules/template_emitter.cpp`)**: Renders the `SchemaNode` AST as a reduced Jinja2 or Mustache HTML template.
+- **Template Emitter (`src/rules/template_emitter.cpp`)**: Renders the `SchemaNode` AST as a reduced Jinja2 or Mustache HTML template (splicing `regions.<name>` loops in-place for `region_ref` nodes when `enable_iterative_full_page` is enabled).
 - **DOM Distiller (`src/distiller.hpp`, `src/distiller.cpp`)**: Strips `<script>`, `<style>`, `<svg>`, comments, and hashed classes, collapsing repeating containers into a compact HTML or JSON candidate digest (`eidos_distill_html` / `eidos_distill_tree`).
 - **CSS Canonicalization (`src/css/`)**: Optional Lexbor-backed pipeline that groups obfuscated/minified classes by CSS property signature + HTML usage and maps them to stable `eidos-css:<group_id>` tokens prior to fingerprinting (see [CSS Signatures & Canonicalization](css.md)).
 
@@ -97,4 +98,5 @@ flowchart TD
 | `fit_mode` | `AUTO` | Set `--mode page` for multi-page detail templates, `--mode list` for strict repeating lists, or `--mode hybrid` with `top_k_regions` (`--top-k` / `--all-regions`) for multi-region pages. |
 | `context` | `NULL` | Pass a custom `eidos_context_t` (`--context <file>`) to override currency prefixes, purchase cues, slot naming maps, or attribute/class filters at runtime. |
 | `enable_css_canonicalization` | `false` | Enable CSS property-signature canonicalization (`--css-canonicalize` / `--css` / `--css-store`) to stabilize extraction when CSS-in-JS or minified class names rotate. |
+| `enable_iterative_full_page` | `false` | Enable `--iterative-full-page` mode to preserve `<head>`/`<meta>` and page chrome while splicing discovered repeating regions into a full-page template. |
 | `enable_*` flags | `true` | Feature gates on `eidos_config_t` (`enable_wrapper_contraction`, `enable_dbscan_clustering`, `enable_token_lcs`, `enable_partial_tree_alignment`, `enable_minhash_lsh`, `enable_weighted_stm`, `enable_landmark_anchoring`, `enable_context_propagation`) can be set to `false` to disable individual pipeline stages. |

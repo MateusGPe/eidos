@@ -18,6 +18,7 @@ Eidos is a C++20 library (with a C ABI, standalone CLI, Python bindings, and Web
 - **Entropy-based boilerplate pruning** (`min_slot_entropy`) and semantic slot type inference (`TEXT`, `NUMBER`, `CURRENCY`, `URL`, `ISO_DATE`, `CLASS_LIST`).
 - **Runtime-configurable heuristics** via `eidos_context_t` (`--context <file>`, `Context` / `EidosContext`) for domain-specific currency prefixes, purchase cues, non-semantic/transient class filters, and custom `SlotType` regexes without recompiling.
 - **Multi-region & page-mode induction** (`--mode auto|list|page|hybrid`, `--top-k`, `--all-regions`) supporting repeating lists, multi-page detail templates, and hybrid pages.
+- **Iterative full-page template & metadata mode** (`--iterative-full-page`, `enable_iterative_full_page`) that iteratively discovers repeating regions, preserves `<head>` (`<title>`, `<meta>`) and page chrome, and emits composed full-page Jinja2/Mustache templates with spliced `regions.*` loops.
 - **Optional seed guidance & slot binding** (`--seed` / `wanted_seeds`, `--labeled-seed` / `labeled_seeds`, and `eidos bind`) to steer container discovery and bind semantic slot names and `required` flags.
 - **Deterministic drift diagnostics & Exam Gates** (`--diagnostics` / `--strict`, `eidos_extract_*_with_diag`) to detect missing containers, SimHash drift, and slot fill/type violations.
 - **Token-minimized DOM distillation** (`eidos distill`, `eidos_distill_*`) to collapse repeating structures into compact HTML or JSON digests.
