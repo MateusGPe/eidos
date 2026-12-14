@@ -69,6 +69,22 @@ struct FlatDom {
     }
 };
 
+struct IngestScratch {
+    struct Frame {
+        lxq::NativeNodePtr node = nullptr;
+        uint32_t parent_idx = EIDOS_NO_NODE;
+        uint16_t depth = 0;
+    };
+    std::vector<Frame> stack;
+    std::vector<uint32_t> last_child_per_node;
+    std::string attr_scratch;
+};
+
+/// Single-pass iterative pre-order ingestion from an lxml2-query Document into FlatDom,
+/// reusing caller-provided scratch buffers to avoid per-call heap allocations.
+[[nodiscard]] bool ingest_document(const Document &doc, StringInterner &interner,
+                                   FlatDom &out, IngestScratch &scratch);
+
 /// Single-pass iterative pre-order ingestion from an lxml2-query Document into FlatDom.
 [[nodiscard]] bool ingest_document(const Document &doc, StringInterner &interner, FlatDom &out);
 

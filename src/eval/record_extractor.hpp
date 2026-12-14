@@ -24,8 +24,21 @@ struct EvalObserver {
     virtual void record_simhash(uint64_t sig) noexcept = 0;
 };
 
+struct ResolvedSchemaNode {
+    uint32_t tag_id = 0;
+    bool all_classes_present = true;
+    uint32_t class_id_offset = 0;
+    uint16_t class_id_len = 0;
+    uint32_t attr_id_offset = 0;
+    uint16_t attr_id_len = 0;
+    uint32_t child_resolved_base = 0;
+};
+
 struct EvalWorkspace {
     std::vector<uint32_t> child_buf;
+    std::vector<ResolvedSchemaNode> resolved_nodes;
+    std::vector<uint32_t> resolved_class_ids;
+    std::vector<uint32_t> resolved_attr_ids;
     std::string text_scratch;
     std::string json_out;
     EvalObserver *diag = nullptr;

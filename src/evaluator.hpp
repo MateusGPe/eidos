@@ -8,6 +8,10 @@
 #include <string>
 #include <vector>
 
+namespace eidos::eval {
+struct EvalWorkspace;
+}
+
 namespace eidos {
 
 struct DiagConfig {
@@ -30,6 +34,13 @@ struct DiagConfig {
     const CompiledModel &model,
     const FlatDom &dom,
     const StringInterner &interner);
+
+/// Scratch-reusing extraction returning a view into `ws.json_out`.
+[[nodiscard]] std::string_view extract_to_json_into(
+    const CompiledModel &model,
+    const FlatDom &dom,
+    const StringInterner &interner,
+    eval::EvalWorkspace &ws);
 
 /// Diagnostic extraction returning `{"records":[...],"diagnostics":{...}}` with Exam Gate verdicts.
 [[nodiscard]] std::string extract_with_diagnostics_json(

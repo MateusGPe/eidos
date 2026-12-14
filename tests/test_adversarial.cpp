@@ -2,6 +2,7 @@
 // deliberately do NOT accommodate known production quirks.
 #include <catch2/catch_test_macros.hpp>
 
+#include "eidos.h"
 #include "ahocorasick.hpp"
 #include "fingerprint.hpp"
 #include "flat_dom.hpp"
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -647,4 +649,60 @@ TEST_CASE("Fingerprint: deep tree (>16 levels) computes valid non-zero Merkle an
     REQUIRE(outer != eidos::EIDOS_NO_NODE);
     REQUIRE(inner != eidos::EIDOS_NO_NODE);
     REQUIRE(r.dom.nodes[outer].merkle_hash != r.dom.nodes[inner].merkle_hash);
+}
+
+TEST_CASE("Scratch reuse: alternating valid, empty, malformed, and large HTML calls stay isolated", "[adv][scratch][hardening]") {
+    const std::string train_html =
+        "<html><body><ul class=\"items\">"
+        "<li class=\"row\"><span class=\"name\">Alpha</span><span class=\"val\">10</span></li>"
+        "<li class=\"row\"><span class=\"name\">Beta</span><span class=\"val\">20</span></li>"
+        "<li class=\"row\"><span class=\"name\">Gamma</span><span class=\"val\">30</span></li>"
+        "</ul></body></html>";
+
+    const char *docs[] = {train_html.data()};
+    const size_t lens[] = {train_html.size()};
+    const eidos_config_t cfg = eidos_default_config();
+    eidos_model_t *model = eidos_fit_html(docs, lens, 1, &cfg);
+    REQUIRE(model != nullptr);
+
+    // 1. Valid extraction
+    char *r1 = eidos_extract_html_json(model, train_html.data(), train_html.size());
+    REQUIRE(r1 != nullptr);
+    const std::string s1(r1);
+    eidos_free_string(r1);
+    REQUIRE(s1.find("Alpha") != std::string::npos);
+
+    // 2. Blank / malformed HTML
+    const char *blank = "   \n\t  ";
+    char *r_blank = eidos_extract_html_json(model, blank, std::strlen(blank));
+    REQUIRE(r_blank != nullptr);
+    REQUIRE(std::string(r_blank) == "{\"records\":[]}");
+    eidos_free_string(r_blank);
+
+    // 3. Different smaller HTML (must not leak Alpha/Beta/Gamma)
+    const std::string small_html =
+        "<html><body><ul class=\"items\">"
+        "<li class=\"row\"><span class=\"name\">Zeta</span><span class=\"val\">99</span></li>"
+        "</ul></body></html>";
+    char *r2 = eidos_extract_html_json(model, small_html.data(), small_html.size());
+    REQUIRE(r2 != nullptr);
+    const std::string s2(r2);
+    eidos_free_string(r2);
+    REQUIRE(s2.find("Zeta") != std::string::npos);
+    REQUIRE(s2.find("Alpha") == std::string::npos);
+
+    // 4. Diagnostics + Distill on same thread
+    const eidos_diag_config_t dcfg = eidos_default_diag_config();
+    char *r_diag = eidos_extract_html_with_diag(model, small_html.data(), small_html.size(), &dcfg);
+    REQUIRE(r_diag != nullptr);
+    REQUIRE(std::string(r_diag).find("Zeta") != std::string::npos);
+    eidos_free_string(r_diag);
+
+    const eidos_distill_config_t dist_cfg = eidos_default_distill_config();
+    char *r_dist = eidos_distill_html(train_html.data(), train_html.size(), &dist_cfg);
+    REQUIRE(r_dist != nullptr);
+    REQUIRE(std::string(r_dist).find("Alpha") != std::string::npos);
+    eidos_free_string(r_dist);
+
+    eidos_free_model(model);
 }

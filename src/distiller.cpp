@@ -80,13 +80,20 @@ void append_open_tag(
     out.push_back('<');
     out.append(tag);
 
-    const auto classes = collect_clean_classes(dom, node_idx, interner, cfg.ignore_hashed_classes);
-    if (!classes.empty()) {
-        out.append(" class=\"");
-        for (size_t i = 0; i < classes.size(); ++i) {
-            if (i > 0) out.push_back(' ');
-            append_html_escaped(out, classes[i]);
+    bool wrote_class = false;
+    for (uint16_t i = 0; i < fn.class_span_len; ++i) {
+        const std::string_view tok = interner.resolve(dom.class_token_ids[fn.class_span_offset + i]);
+        if (tok.empty()) continue;
+        if (cfg.ignore_hashed_classes && is_hashed_class(tok)) continue;
+        if (!wrote_class) {
+            out.append(" class=\"");
+            wrote_class = true;
+        } else {
+            out.push_back(' ');
         }
+        append_html_escaped(out, tok);
+    }
+    if (wrote_class) {
         out.push_back('"');
     }
 
@@ -230,12 +237,11 @@ std::string distill_dom(
     mdr_cfg.ignore_hashed_classes = cfg.ignore_hashed_classes;
 
     const size_t max_k = std::max<uint32_t>(1, cfg.top_k_containers);
-    const std::vector<FlatDom> single_dom_view_dummy; // Unused; we pass a span-like vector below
-    (void)single_dom_view_dummy;
 
     std::vector<FlatDom> doms;
-    doms.push_back(dom);
+    doms.push_back(std::move(dom));
     const auto cands = discover_top_candidates(doms, interner, mdr_cfg, max_k);
+    dom = std::move(doms[0]);
 
     const size_t cap = (cfg.max_output_bytes > 0) ? cfg.max_output_bytes : 16384;
 

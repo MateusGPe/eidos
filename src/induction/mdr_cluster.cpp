@@ -11,12 +11,16 @@
 namespace eidos {
 namespace {
 
+bool is_tok_hashed(uint32_t cid, std::span<const uint8_t> token_is_hashed) noexcept {
+    return cid < token_is_hashed.size() && token_is_hashed[cid] != 0;
+}
+
 bool has_non_hashed_classes(const FlatDom &dom, uint32_t node_idx,
-                            const StringInterner &interner, bool ignore_hashed) {
+                            std::span<const uint8_t> token_is_hashed, bool ignore_hashed) noexcept {
     const FlatNode &n = dom.nodes[node_idx];
     for (uint16_t i = 0; i < n.class_span_len; ++i) {
         const uint32_t cid = dom.class_token_ids[n.class_span_offset + i];
-        if (!ignore_hashed || !is_hashed_class(interner.resolve(cid))) {
+        if (!ignore_hashed || !is_tok_hashed(cid, token_is_hashed)) {
             return true;
         }
     }
@@ -24,12 +28,12 @@ bool has_non_hashed_classes(const FlatDom &dom, uint32_t node_idx,
 }
 
 bool share_any_non_hashed_class(const FlatDom &dom, uint32_t a_idx, uint32_t b_idx,
-                                const StringInterner &interner, bool ignore_hashed) {
+                                std::span<const uint8_t> token_is_hashed, bool ignore_hashed) noexcept {
     const FlatNode &a = dom.nodes[a_idx];
     const FlatNode &b = dom.nodes[b_idx];
     for (uint16_t i = 0; i < a.class_span_len; ++i) {
         const uint32_t ca = dom.class_token_ids[a.class_span_offset + i];
-        if (ignore_hashed && is_hashed_class(interner.resolve(ca))) {
+        if (ignore_hashed && is_tok_hashed(ca, token_is_hashed)) {
             continue;
         }
         for (uint16_t j = 0; j < b.class_span_len; ++j) {
@@ -42,22 +46,20 @@ bool share_any_non_hashed_class(const FlatDom &dom, uint32_t a_idx, uint32_t b_i
 }
 
 bool are_siblings_compatible(const FlatDom &dom, uint32_t a_idx, uint32_t b_idx,
-                             const StringInterner &interner, const MdrConfig &cfg) {
+                             std::span<const uint8_t> token_is_hashed, const MdrConfig &cfg) noexcept {
     const FlatNode &a = dom.nodes[a_idx];
     const FlatNode &b = dom.nodes[b_idx];
     if (a.tag_id != b.tag_id) {
         return false;
     }
-    if (a.merkle_hash == b.merkle_hash &&
-        (!has_non_hashed_classes(dom, a_idx, interner, cfg.ignore_hashed_classes) &&
-         !has_non_hashed_classes(dom, b_idx, interner, cfg.ignore_hashed_classes))) {
+    const bool a_has_cls = has_non_hashed_classes(dom, a_idx, token_is_hashed, cfg.ignore_hashed_classes);
+    const bool b_has_cls = has_non_hashed_classes(dom, b_idx, token_is_hashed, cfg.ignore_hashed_classes);
+    if (a.merkle_hash == b.merkle_hash && !a_has_cls && !b_has_cls) {
         return true;
     }
 
-    const bool a_has_cls = has_non_hashed_classes(dom, a_idx, interner, cfg.ignore_hashed_classes);
-    const bool b_has_cls = has_non_hashed_classes(dom, b_idx, interner, cfg.ignore_hashed_classes);
     if (a_has_cls && b_has_cls &&
-        !share_any_non_hashed_class(dom, a_idx, b_idx, interner, cfg.ignore_hashed_classes)) {
+        !share_any_non_hashed_class(dom, a_idx, b_idx, token_is_hashed, cfg.ignore_hashed_classes)) {
         return false;
     }
 
@@ -238,7 +240,8 @@ size_t count_seed_matches(const std::vector<FlatDom> &doms,
 
 std::optional<ParentMatch> analyze_parent_node(
     size_t doc_idx, const FlatDom &dom, uint32_t parent_idx,
-    const StringInterner &interner, const MdrConfig &cfg) {
+    const StringInterner &interner, std::span<const uint8_t> token_is_hashed,
+    const MdrConfig &cfg) {
     std::vector<uint32_t> children;
     for (uint32_t c = dom.nodes[parent_idx].first_child_idx;
          c != EIDOS_NO_NODE;
@@ -255,7 +258,9 @@ std::optional<ParentMatch> analyze_parent_node(
     // 1. Cluster element children by exact Merkle hash first, then merge fuzzy siblings
     std::vector<uint32_t> cluster_ids(m, 0);
     std::vector<uint32_t> cluster_reps;
+    cluster_reps.reserve(std::min<size_t>(m, 64));
     std::unordered_map<uint64_t, uint32_t> exact_map;
+    exact_map.reserve(std::min<size_t>(m, 64));
     for (size_t i = 0; i < m; ++i) {
         const uint32_t node_idx = children[i];
         const uint64_t mh = dom.nodes[node_idx].merkle_hash;
@@ -265,7 +270,7 @@ std::optional<ParentMatch> analyze_parent_node(
             cluster_ids[i] = it->second;
         } else {
             // Confirm class compatibility before sharing exact Merkle cluster
-            if (are_siblings_compatible(dom, node_idx, cluster_reps[it->second], interner, cfg)) {
+            if (are_siblings_compatible(dom, node_idx, cluster_reps[it->second], token_is_hashed, cfg)) {
                 cluster_ids[i] = it->second;
             } else {
                 const uint32_t cid = static_cast<uint32_t>(cluster_reps.size());
@@ -291,7 +296,7 @@ std::optional<ParentMatch> analyze_parent_node(
         for (uint32_t b = a + 1; b < end_b; ++b) {
             const uint32_t ra = find_root(a);
             const uint32_t rb = find_root(b);
-            if (ra != rb && are_siblings_compatible(dom, cluster_reps[a], cluster_reps[b], interner, cfg)) {
+            if (ra != rb && are_siblings_compatible(dom, cluster_reps[a], cluster_reps[b], token_is_hashed, cfg)) {
                 parent[rb] = ra;
             }
         }
@@ -317,8 +322,17 @@ std::optional<ParentMatch> analyze_parent_node(
         }
         std::vector<int32_t> labels = dbscan_simhash_clusters(child_hashes, cfg.simhash_max_hamming, 2);
 
-        std::vector<MinHashSig> minhashes;
+        bool has_noise_candidate = false;
         if (cfg.enable_minhash_lsh) {
+            for (size_t i = 0; i < m; ++i) {
+                if (labels[i] < 0 && dom.nodes[children[i]].subtree_size >= 3) {
+                    has_noise_candidate = true;
+                    break;
+                }
+            }
+        }
+        std::vector<MinHashSig> minhashes;
+        if (cfg.enable_minhash_lsh && has_noise_candidate) {
             minhashes.resize(m);
             for (size_t i = 0; i < m; ++i) {
                 minhashes[i] = compute_subtree_minhash(dom, children[i], interner, cfg.ignore_hashed_classes);
@@ -381,12 +395,12 @@ std::optional<ParentMatch> analyze_parent_node(
             uint64_t coverage = 0;
             for (size_t i : idxs) {
                 const uint32_t r_idx = children[i];
-                const bool lsh_match = cfg.enable_minhash_lsh &&
+                const bool lsh_match = !minhashes.empty() &&
                                        dom.nodes[rep].subtree_size >= 3 &&
                                        dom.nodes[r_idx].subtree_size >= 3 &&
                                        minhash_jaccard(minhashes[rep_i], minhashes[i]) >= 0.60;
                 if (i == rep_i || lsh_match ||
-                    are_siblings_compatible(dom, rep, r_idx, interner, cfg)) {
+                    are_siblings_compatible(dom, rep, r_idx, token_is_hashed, cfg)) {
                     RecordInstance inst;
                     inst.doc_idx = doc_idx;
                     inst.container_idx = parent_idx;
@@ -485,29 +499,35 @@ std::vector<int32_t> dbscan_simhash_clusters(
         return labels;
     }
 
-    auto region_query = [&](size_t idx) {
-        std::vector<size_t> nbrs;
+    auto region_query = [&](size_t idx, std::vector<size_t> &out) {
+        out.clear();
         for (size_t j = 0; j < n; ++j) {
             if (hamming_distance(simhashes[idx], simhashes[j]) <= eps) {
-                nbrs.push_back(j);
+                out.push_back(j);
             }
         }
-        return nbrs;
     };
 
     int32_t cluster_id = 0;
     std::vector<size_t> queue;
+    std::vector<size_t> q_nbrs;
+    std::vector<uint8_t> queued(n, 0);
+    queue.reserve(std::min<size_t>(n, 256));
+    q_nbrs.reserve(std::min<size_t>(n, 256));
+
     for (size_t i = 0; i < n; ++i) {
         if (labels[i] != -2) {
             continue;
         }
-        std::vector<size_t> nbrs = region_query(i);
-        if (nbrs.size() < min_pts) {
+        region_query(i, queue);
+        if (queue.size() < min_pts) {
             labels[i] = -1;
             continue;
         }
         labels[i] = cluster_id;
-        queue = std::move(nbrs);
+        for (size_t idx : queue) {
+            queued[idx] = 1;
+        }
         for (size_t head = 0; head < queue.size(); ++head) {
             const size_t q = queue[head];
             if (labels[q] == -1) {
@@ -517,10 +537,11 @@ std::vector<int32_t> dbscan_simhash_clusters(
                 continue;
             }
             labels[q] = cluster_id;
-            std::vector<size_t> q_nbrs = region_query(q);
+            region_query(q, q_nbrs);
             if (q_nbrs.size() >= min_pts) {
                 for (size_t nxt : q_nbrs) {
-                    if (labels[nxt] == -2 || labels[nxt] == -1) {
+                    if (!queued[nxt] && (labels[nxt] == -2 || labels[nxt] == -1)) {
+                        queued[nxt] = 1;
                         queue.push_back(nxt);
                     }
                 }
@@ -551,6 +572,16 @@ std::vector<ContainerCandidate> discover_top_candidates(
         std::vector<uint8_t> docs_covered;
     };
 
+    std::vector<uint8_t> token_is_hashed;
+    if (cfg.ignore_hashed_classes) {
+        token_is_hashed.assign(interner.size(), 0);
+        for (size_t id = 1; id < interner.size(); ++id) {
+            if (is_hashed_class(interner.resolve(static_cast<uint32_t>(id)))) {
+                token_is_hashed[id] = 1;
+            }
+        }
+    }
+
     std::map<std::string, GroupedCandidate> groups;
 
     for (size_t doc_idx = 0; doc_idx < doms.size(); ++doc_idx) {
@@ -559,7 +590,7 @@ std::vector<ContainerCandidate> discover_top_candidates(
             if (dom.nodes[u].kind != FlatNodeKind::ELEMENT) {
                 continue;
             }
-            auto pm = analyze_parent_node(doc_idx, dom, u, interner, cfg);
+            auto pm = analyze_parent_node(doc_idx, dom, u, interner, token_is_hashed, cfg);
             if (!pm.has_value()) {
                 continue;
             }

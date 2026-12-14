@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <cstring>
@@ -107,9 +108,17 @@ public:
 
     void clear() {
         pool_.clear();
-        spans_.assign(1, {0, 0});
-        hashes_.assign(1, 0);
-        buckets_.assign(64, 0);
+        spans_.resize(1);
+        spans_[0] = {0, 0};
+        hashes_.resize(1);
+        hashes_[0] = 0;
+        // Retain bucket capacity across calls to avoid repeated rehashes,
+        // while capping oversized tables from outlier documents.
+        if (buckets_.size() > 65536) {
+            buckets_.assign(64, 0);
+        } else {
+            std::fill(buckets_.begin(), buckets_.end(), 0);
+        }
     }
 
 private:

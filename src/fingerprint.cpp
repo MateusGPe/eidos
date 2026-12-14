@@ -8,13 +8,10 @@
 namespace eidos {
 namespace {
 
-void add_simhash_feature(std::array<int32_t, 64> &acc, uint64_t feature_hash, int32_t weight) noexcept {
+inline void add_simhash_feature(std::array<int32_t, 64> &acc, uint64_t feature_hash, int32_t weight) noexcept {
+    const int32_t w2 = weight * 2;
     for (size_t b = 0; b < 64; ++b) {
-        if ((feature_hash >> b) & 1ULL) {
-            acc[b] += weight;
-        } else {
-            acc[b] -= weight;
-        }
+        acc[b] += static_cast<int32_t>((feature_hash >> b) & 1ULL) * w2 - weight;
     }
 }
 
@@ -75,15 +72,20 @@ void compute_simhashes(FlatDom &dom, const StringInterner &interner, bool ignore
     constexpr uint16_t kMaxRelDepth = 16;
     constexpr size_t kSeenCap = 512;
     constexpr size_t kSeenMask = kSeenCap - 1;
-    std::vector<uint64_t> seen_keys(kSeenCap, 0);
-    std::vector<uint32_t> seen_gen(kSeenCap, 0);
+    std::array<uint64_t, kSeenCap> seen_keys{};
+    std::array<uint32_t, kSeenCap> seen_gen{};
     uint32_t gen = 0;
+
+    std::array<uint64_t, kMaxRelDepth + 1> text_feats{};
+    for (uint16_t d = 0; d <= kMaxRelDepth; ++d) {
+        text_feats[d] = mix64((static_cast<uint64_t>(d) << 48) | 0x100000001ULL);
+    }
 
     const size_t n = dom.nodes.size();
 
     for (size_t u = 0; u < n; ++u) {
         if (gen == UINT32_MAX) {
-            std::fill(seen_gen.begin(), seen_gen.end(), 0);
+            seen_gen.fill(0);
             gen = 1;
         } else {
             ++gen;
@@ -119,8 +121,7 @@ void compute_simhashes(FlatDom &dom, const StringInterner &interner, bool ignore
             }
 
             if (cur.kind == FlatNodeKind::TEXT) {
-                const uint64_t f = mix64((static_cast<uint64_t>(rel_depth) << 48) | 0x100000001ULL);
-                add_unique(acc, f, 1);
+                add_unique(acc, text_feats[rel_depth], 1);
             } else {
                 const uint64_t tag_h = (cur.tag_id < token_hashes.size())
                     ? token_hashes[cur.tag_id]

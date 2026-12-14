@@ -123,11 +123,24 @@ void tokenize_classes(std::string_view class_val, StringInterner &interner,
     out_len = static_cast<uint16_t>(class_token_ids.size() - out_off);
 }
 
-struct StackFrame {
-    lxq::NativeNodePtr node;
-    uint32_t parent_idx;
-    uint16_t depth;
-};
+// Zero-copy attribute value view under Lexbor; falls back to lxq::dom::attrValue on Libxml2.
+std::string_view attr_value_sv(lxq::NativeAttrPtr attr, lxq::NativeDocPtr ndoc, std::string &scratch) {
+#if defined(LXQ_BACKEND_LEXBOR)
+    (void)ndoc;
+    (void)scratch;
+    if (attr == nullptr) {
+        return {};
+    }
+    size_t len = 0;
+    const lxb_char_t *val = lxb_dom_attr_value(attr, &len);
+    return (val != nullptr && len > 0)
+        ? std::string_view(reinterpret_cast<const char *>(val), len)
+        : std::string_view{};
+#else
+    scratch = lxq::dom::attrValue(attr, ndoc);
+    return scratch;
+#endif
+}
 
 void link_child(FlatDom &out, std::vector<uint32_t> &last_child_per_node,
                 uint32_t parent_idx, uint32_t child_idx) noexcept {
@@ -145,7 +158,7 @@ void link_child(FlatDom &out, std::vector<uint32_t> &last_child_per_node,
 
 } // namespace
 
-bool ingest_document(const Document &doc, StringInterner &interner, FlatDom &out) {
+bool ingest_document(const Document &doc, StringInterner &interner, FlatDom &out, IngestScratch &scratch) {
     out.clear();
     if (!doc.isValid()) {
         return false;
@@ -157,18 +170,20 @@ bool ingest_document(const Document &doc, StringInterner &interner, FlatDom &out
         return false;
     }
 
-    std::vector<StackFrame> stack;
-    std::vector<uint32_t> last_child_per_node;
-    stack.reserve(128);
-    out.nodes.reserve(512);
-    out.class_token_ids.reserve(512);
-    out.attrs.reserve(256);
-    out.text_arena.reserve(4096);
-    last_child_per_node.reserve(512);
+    auto &stack = scratch.stack;
+    auto &last_child_per_node = scratch.last_child_per_node;
+    stack.clear();
+    last_child_per_node.clear();
+    if (stack.capacity() < 128) stack.reserve(128);
+    if (out.nodes.capacity() < 512) out.nodes.reserve(512);
+    if (out.class_token_ids.capacity() < 512) out.class_token_ids.reserve(512);
+    if (out.attrs.capacity() < 256) out.attrs.reserve(256);
+    if (out.text_arena.capacity() < 4096) out.text_arena.reserve(4096);
+    if (last_child_per_node.capacity() < 512) last_child_per_node.reserve(512);
     stack.push_back({root, EIDOS_NO_NODE, 0});
 
     while (!stack.empty()) {
-        const StackFrame frame = stack.back();
+        const IngestScratch::Frame frame = stack.back();
         stack.pop_back();
 
         const lxq::NodeType nt = lxq::dom::nodeType(frame.node);
@@ -201,7 +216,7 @@ bool ingest_document(const Document &doc, StringInterner &interner, FlatDom &out
                     continue;
                 }
                 if (iequals_ascii(attr_name, "class")) {
-                    const std::string val = lxq::dom::attrValue(attr, ndoc);
+                    const std::string_view val = attr_value_sv(attr, ndoc, scratch.attr_scratch);
                     uint32_t c_off = 0;
                     uint16_t c_len = 0;
                     tokenize_classes(val, interner, out.class_token_ids, c_off, c_len);
@@ -218,7 +233,7 @@ bool ingest_document(const Document &doc, StringInterner &interner, FlatDom &out
                     continue;
                 }
                 if (fn.attr_span_len < std::numeric_limits<uint16_t>::max()) {
-                    const std::string val = lxq::dom::attrValue(attr, ndoc);
+                    const std::string_view val = attr_value_sv(attr, ndoc, scratch.attr_scratch);
                     const uint32_t val_off = static_cast<uint32_t>(out.text_arena.size());
                     out.text_arena.append(val);
                     out.attrs.push_back(FlatAttr{
@@ -285,6 +300,11 @@ bool ingest_document(const Document &doc, StringInterner &interner, FlatDom &out
     }
 
     return true;
+}
+
+bool ingest_document(const Document &doc, StringInterner &interner, FlatDom &out) {
+    IngestScratch scratch;
+    return ingest_document(doc, interner, out, scratch);
 }
 
 std::string collect_subtree_text(const FlatDom &dom, uint32_t node_idx) {

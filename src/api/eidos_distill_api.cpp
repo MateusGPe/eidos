@@ -51,12 +51,11 @@ char *eidos_distill_html(const char *html, size_t len, const eidos_distill_confi
         if (!doc.parseMemory(sv) || !doc.isValid()) {
             return nullptr;
         }
-        eidos::StringInterner interner;
-        eidos::FlatDom flat;
-        if (!eidos::ingest_document(doc, interner, flat)) {
+        auto &scratch = eidos::api::thread_extract_scratch();
+        if (!eidos::ingest_document(doc, scratch.interner, scratch.flat, scratch.ingest)) {
             return nullptr;
         }
-        return eidos::common::dup_cstr(eidos::distill_dom(flat, interner, to_cpp_distill_cfg(cfg)));
+        return eidos::common::dup_cstr(eidos::distill_dom(scratch.flat, scratch.interner, to_cpp_distill_cfg(cfg)));
     } catch (...) {
         return nullptr;
     }
@@ -67,12 +66,11 @@ char *eidos_distill_tree(const lq_document_t *doc, const eidos_distill_config_t 
         return nullptr;
     }
     try {
-        eidos::StringInterner interner;
-        eidos::FlatDom flat;
-        if (!eidos::ingest_document(*doc->doc, interner, flat)) {
+        auto &scratch = eidos::api::thread_extract_scratch();
+        if (!eidos::ingest_document(*doc->doc, scratch.interner, scratch.flat, scratch.ingest)) {
             return nullptr;
         }
-        return eidos::common::dup_cstr(eidos::distill_dom(flat, interner, to_cpp_distill_cfg(cfg)));
+        return eidos::common::dup_cstr(eidos::distill_dom(scratch.flat, scratch.interner, to_cpp_distill_cfg(cfg)));
     } catch (...) {
         return nullptr;
     }

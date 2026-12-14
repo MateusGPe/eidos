@@ -90,22 +90,27 @@ size_t count_matching_records_in_container(
     const FlatDom &dom,
     uint32_t container_idx,
     const StringInterner &interner) {
-    std::vector<uint32_t> children;
-    for (uint32_t c = dom.nodes[container_idx].first_child_idx;
-         c != EIDOS_NO_NODE;
-         c = dom.nodes[c].next_sibling_idx) {
-        if (dom.nodes[c].kind == FlatNodeKind::ELEMENT) {
-            children.push_back(c);
-        }
-    }
     size_t count = 0;
     if (model.stride == 1 && !model.record_schema.is_virtual_record) {
-        for (uint32_t ch : children) {
-            if (node_matches_schema_anchor(model.record_schema, dom, ch, interner)) {
+        for (uint32_t c = dom.nodes[container_idx].first_child_idx;
+             c != EIDOS_NO_NODE;
+             c = dom.nodes[c].next_sibling_idx) {
+            if (dom.nodes[c].kind == FlatNodeKind::ELEMENT &&
+                node_matches_schema_anchor(model.record_schema, dom, c, interner)) {
                 ++count;
             }
         }
-    } else if (model.record_schema.is_virtual_record) {
+        return count;
+    }
+    if (model.record_schema.is_virtual_record) {
+        std::vector<uint32_t> children;
+        for (uint32_t c = dom.nodes[container_idx].first_child_idx;
+             c != EIDOS_NO_NODE;
+             c = dom.nodes[c].next_sibling_idx) {
+            if (dom.nodes[c].kind == FlatNodeKind::ELEMENT) {
+                children.push_back(c);
+            }
+        }
         const size_t k = model.record_schema.children.size();
         size_t pos = 0;
         while (pos + k <= children.size()) {

@@ -17,29 +17,49 @@ std::vector<uint32_t> build_suffix_array(std::span<const uint32_t> seq) {
         return sa;
     }
 
-    std::vector<int64_t> rk(n);
-    std::vector<int64_t> tmp(n);
+    std::vector<uint32_t> rk(n);
+    std::vector<uint32_t> tmp(n);
     for (size_t i = 0; i < n; ++i) {
-        rk[i] = static_cast<int64_t>(seq[i]);
+        rk[i] = seq[i];
     }
 
-    for (size_t k = 1; k < n; k <<= 1) {
-        auto cmp = [&](uint32_t a, uint32_t b) {
-            if (rk[a] != rk[b]) {
-                return rk[a] < rk[b];
-            }
-            const int64_t ra = (a + k < n) ? rk[a + k] : -1;
-            const int64_t rb = (b + k < n) ? rk[b + k] : -1;
-            return ra < rb;
-        };
-        std::sort(sa.begin(), sa.end(), cmp);
+    // Coordinate-compress initial ranks so rk[i] + 1 fits in uint32_t (0 reserved for out-of-bounds).
+    std::sort(sa.begin(), sa.end(), [&](uint32_t a, uint32_t b) {
+        return seq[a] < seq[b];
+    });
+    tmp[sa[0]] = 1;
+    for (size_t i = 1; i < n; ++i) {
+        tmp[sa[i]] = tmp[sa[i - 1]] + (seq[sa[i]] != seq[sa[i - 1]] ? 1u : 0u);
+    }
+    rk.swap(tmp);
+    if (rk[sa[n - 1]] == static_cast<uint32_t>(n)) {
+        return sa;
+    }
 
-        tmp[sa[0]] = 0;
+    struct KeyIdx {
+        uint64_t key;
+        uint32_t idx;
+    };
+    std::vector<KeyIdx> items(n);
+
+    for (size_t k = 1; k < n; k <<= 1) {
+        for (size_t i = 0; i < n; ++i) {
+            const uint32_t r2 = (i + k < n) ? rk[i + k] : 0u;
+            items[i] = KeyIdx{(static_cast<uint64_t>(rk[i]) << 32) | r2, static_cast<uint32_t>(i)};
+        }
+        std::sort(items.begin(), items.end(), [](const KeyIdx &a, const KeyIdx &b) noexcept {
+            return a.key < b.key;
+        });
+
+        for (size_t i = 0; i < n; ++i) {
+            sa[i] = items[i].idx;
+        }
+        tmp[sa[0]] = 1;
         for (size_t i = 1; i < n; ++i) {
-            tmp[sa[i]] = tmp[sa[i - 1]] + (cmp(sa[i - 1], sa[i]) ? 1 : 0);
+            tmp[sa[i]] = tmp[sa[i - 1]] + (items[i].key != items[i - 1].key ? 1u : 0u);
         }
         rk.swap(tmp);
-        if (rk[sa[n - 1]] == static_cast<int64_t>(n - 1)) {
+        if (rk[sa[n - 1]] == static_cast<uint32_t>(n)) {
             break;
         }
     }

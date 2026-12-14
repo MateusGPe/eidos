@@ -600,12 +600,12 @@ char *eidos_extract_html_json(const eidos_model_t *model, const char *html, size
         if (!doc.parseMemory(sv) || !doc.isValid()) {
             return dup_cstr("{\"records\":[]}");
         }
-        eidos::StringInterner interner;
-        eidos::FlatDom flat;
-        if (!eidos::ingest_document(doc, interner, flat)) {
+        auto &scratch = eidos::api::thread_extract_scratch();
+        if (!eidos::ingest_document(doc, scratch.interner, scratch.flat, scratch.ingest)) {
             return dup_cstr("{\"records\":[]}");
         }
-        return dup_cstr(eidos::extract_to_json(*model->compiled, flat, interner));
+        return dup_cstr(eidos::extract_to_json_into(
+            *model->compiled, scratch.flat, scratch.interner, scratch.eval_ws));
     } catch (...) {
         return nullptr;
     }
@@ -617,12 +617,12 @@ char *eidos_extract_tree_json(const eidos_model_t *model, const lq_document_t *d
         return nullptr;
     }
     try {
-        eidos::StringInterner interner;
-        eidos::FlatDom flat;
-        if (!eidos::ingest_document(*doc->doc, interner, flat)) {
+        auto &scratch = eidos::api::thread_extract_scratch();
+        if (!eidos::ingest_document(*doc->doc, scratch.interner, scratch.flat, scratch.ingest)) {
             return dup_cstr("{\"records\":[]}");
         }
-        return dup_cstr(eidos::extract_to_json(*model->compiled, flat, interner));
+        return dup_cstr(eidos::extract_to_json_into(
+            *model->compiled, scratch.flat, scratch.interner, scratch.eval_ws));
     } catch (...) {
         return nullptr;
     }
@@ -655,13 +655,12 @@ char *eidos_extract_html_with_diag(
         if (!doc.parseMemory(sv) || !doc.isValid()) {
             return dup_cstr(eidos::build_unhealthy_diag_json(*model->compiled, "invalid_html"));
         }
-        eidos::StringInterner interner;
-        eidos::FlatDom flat;
-        if (!eidos::ingest_document(doc, interner, flat)) {
+        auto &scratch = eidos::api::thread_extract_scratch();
+        if (!eidos::ingest_document(doc, scratch.interner, scratch.flat, scratch.ingest)) {
             return dup_cstr(eidos::build_unhealthy_diag_json(*model->compiled, "ingest_failed"));
         }
         return dup_cstr(eidos::extract_with_diagnostics_json(
-            *model->compiled, flat, interner, to_cpp_diag_cfg(diag_cfg)));
+            *model->compiled, scratch.flat, scratch.interner, to_cpp_diag_cfg(diag_cfg)));
     } catch (...) {
         return nullptr;
     }
@@ -676,13 +675,12 @@ char *eidos_extract_tree_with_diag(
         return nullptr;
     }
     try {
-        eidos::StringInterner interner;
-        eidos::FlatDom flat;
-        if (!eidos::ingest_document(*doc->doc, interner, flat)) {
+        auto &scratch = eidos::api::thread_extract_scratch();
+        if (!eidos::ingest_document(*doc->doc, scratch.interner, scratch.flat, scratch.ingest)) {
             return dup_cstr(eidos::build_unhealthy_diag_json(*model->compiled, "ingest_failed"));
         }
         return dup_cstr(eidos::extract_with_diagnostics_json(
-            *model->compiled, flat, interner, to_cpp_diag_cfg(diag_cfg)));
+            *model->compiled, scratch.flat, scratch.interner, to_cpp_diag_cfg(diag_cfg)));
     } catch (...) {
         return nullptr;
     }
