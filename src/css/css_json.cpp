@@ -1,6 +1,7 @@
 #include "eidos_css.hpp"
 
 #include "common/hex_utils.hpp"
+#include "css/css_internal.hpp"
 #include "css/css_parser.hpp"
 
 #include <jsoncons/json.hpp>
@@ -95,7 +96,9 @@ HtmlUsageProfile deserialize_usage(const jsoncons::json &obj) {
 
 } // namespace
 
-std::string export_signatures_json(const CssSignatureStore &store) {
+namespace detail {
+
+jsoncons::json css_store_to_json(const CssSignatureStore &store) {
     jsoncons::json root;
     root["schema_version"] = store.schema_version;
 
@@ -143,19 +146,15 @@ std::string export_signatures_json(const CssSignatureStore &store) {
         root["inline_signatures"] = std::move(inlines);
     }
 
-    std::string out;
-    root.dump_pretty(out);
-    out.push_back('\n');
-    return out;
+    return root;
 }
 
-bool import_signatures_json(
-    std::string_view json_text,
+bool css_store_from_json(
+    const jsoncons::json &root,
     CssSignatureStore &out,
     std::string *error) {
     out = CssSignatureStore{};
     try {
-        jsoncons::json root = jsoncons::json::parse(json_text);
         if (!root.is_object()) {
             if (error) *error = "Expected JSON object";
             return false;
@@ -236,6 +235,30 @@ bool import_signatures_json(
         }
 
         return true;
+    } catch (const std::exception &ex) {
+        if (error) *error = ex.what();
+        return false;
+    }
+}
+
+} // namespace detail
+
+std::string export_signatures_json(const CssSignatureStore &store) {
+    const jsoncons::json root = detail::css_store_to_json(store);
+    std::string out;
+    root.dump_pretty(out);
+    out.push_back('\n');
+    return out;
+}
+
+bool import_signatures_json(
+    std::string_view json_text,
+    CssSignatureStore &out,
+    std::string *error) {
+    out = CssSignatureStore{};
+    try {
+        jsoncons::json root = jsoncons::json::parse(json_text);
+        return detail::css_store_from_json(root, out, error);
     } catch (const std::exception &ex) {
         if (error) *error = ex.what();
         return false;

@@ -13,6 +13,12 @@ typedef struct eidos_model eidos_model_t;
 typedef struct eidos_context eidos_context_t;
 typedef struct lq_document lq_document_t; /* Opaque handle from lxml2-query */
 
+#ifndef EIDOS_CSS_TYPES_DEFINED
+#define EIDOS_CSS_TYPES_DEFINED
+typedef struct eidos_css_store eidos_css_store_t;
+typedef struct eidos_css_config eidos_css_config_t;
+#endif
+
 typedef enum {
     EIDOS_TEMPLATE_JINJA2   = 0,
     EIDOS_TEMPLATE_MUSTACHE = 1
@@ -52,6 +58,12 @@ typedef struct {
     uint32_t top_k_regions;            /* Default: 1 (max repeating regions to emit) */
     bool keep_all_attrs;               /* Default: false (filter analytics/plumbing attrs) */
     eidos_context_t *context;          /* Default: NULL (use eidos_global_context()) */
+    bool enable_css_canonicalization;  /* Default: false (auto-true if css_buffers/css_store set) */
+    const char **css_buffers;          /* Optional external CSS buffers */
+    const size_t *css_lens;            /* Byte lengths for css_buffers */
+    size_t css_buffers_count;          /* Number of external CSS buffers */
+    const eidos_css_store_t *css_store;/* Optional pre-analyzed reference store */
+    const eidos_css_config_t *css_config; /* Optional CSS config (NULL => defaults) */
 } eidos_config_t;
 
 eidos_config_t eidos_default_config(void);
@@ -118,6 +130,40 @@ char *eidos_extract_tree_with_diag(
     const eidos_diag_config_t *diag_cfg
 );
 
+typedef struct {
+    const char **css_buffers;             /* Optional external CSS buffers */
+    const size_t *css_lens;               /* Byte lengths for css_buffers */
+    size_t css_buffers_count;             /* Number of external CSS buffers */
+    const eidos_css_store_t *css_store;   /* Optional reference CSS store override */
+    const eidos_css_config_t *css_config; /* Optional CSS config override */
+    const eidos_diag_config_t *diag_cfg;  /* Optional diag config (for *_with_diag_options) */
+} eidos_extract_options_t;
+
+eidos_extract_options_t eidos_default_extract_options(void);
+
+char *eidos_extract_html_with_options(
+    const eidos_model_t *model,
+    const char *html,
+    size_t len,
+    const eidos_extract_options_t *opts
+);
+char *eidos_extract_tree_with_options(
+    const eidos_model_t *model,
+    const lq_document_t *doc,
+    const eidos_extract_options_t *opts
+);
+char *eidos_extract_html_with_diag_options(
+    const eidos_model_t *model,
+    const char *html,
+    size_t len,
+    const eidos_extract_options_t *opts
+);
+char *eidos_extract_tree_with_diag_options(
+    const eidos_model_t *model,
+    const lq_document_t *doc,
+    const eidos_extract_options_t *opts
+);
+
 /* Emit reduced HTML template */
 char *eidos_emit_template(const eidos_model_t *model, eidos_template_dialect_t dialect);
 
@@ -146,6 +192,12 @@ typedef struct {
     bool ignore_hashed_classes;
     eidos_distill_format_t format;
     eidos_context_t *context;          /* Default: NULL (use eidos_global_context()) */
+    bool enable_css_canonicalization;  /* Default: false (auto-true if css_buffers/css_store set) */
+    const char **css_buffers;          /* Optional external CSS buffers */
+    const size_t *css_lens;            /* Byte lengths for css_buffers */
+    size_t css_buffers_count;          /* Number of external CSS buffers */
+    const eidos_css_store_t *css_store;/* Optional reference CSS store */
+    const eidos_css_config_t *css_config; /* Optional CSS config (NULL => defaults) */
 } eidos_distill_config_t;
 
 eidos_distill_config_t eidos_default_distill_config(void);

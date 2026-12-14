@@ -114,6 +114,11 @@ struct ClassClassification {
     float min_prop_jaccard = 0.75f,
     uint8_t max_simhash_hamming = 14);
 
+/// Build a class_name -> group_id map directly from `store` groups (and optionally singletons
+/// matched against `reference_store`) for canonicalizing training or standalone DOMs.
+[[nodiscard]] std::unordered_map<std::string, std::string> build_group_class_map(
+    const CssSignatureStore &store);
+
 /// Canonicalize random/minified class tokens in `dom` using `class_map` (replacing mapped
 /// tokens with stable "eidos-css:<group_id>" tokens) before compute_simhashes/clustering.
 void canonicalize_flat_dom_classes(

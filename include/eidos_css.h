@@ -11,16 +11,20 @@ extern "C" {
 
 #if defined(LXQ_BACKEND_LEXBOR) || defined(EIDOS_HAS_CSS_SIGNATURES)
 
+#ifndef EIDOS_CSS_TYPES_DEFINED
+#define EIDOS_CSS_TYPES_DEFINED
 typedef struct eidos_css_store eidos_css_store_t;
+typedef struct eidos_css_config eidos_css_config_t;
+#endif
 
-typedef struct {
+struct eidos_css_config {
     float min_prop_jaccard;      /* Default: 0.75 */
     uint8_t max_simhash_hamming; /* Default: 14 */
     bool include_inline_styles;  /* Default: true */
     bool resolve_local_links;    /* Default: false */
     const char *base_dir;        /* Optional base dir for local <link rel="stylesheet"> */
     bool detect_minified;        /* Default: true */
-} eidos_css_config_t;
+};
 
 eidos_css_config_t eidos_css_default_config(void);
 

@@ -30,6 +30,9 @@ std::string build_css_selector(
     const std::vector<std::string> &classes) {
     std::string sel(tag);
     for (const auto &cls : classes) {
+        if (cls.starts_with("eidos-css:")) {
+            continue;
+        }
         sel.push_back('.');
         sel.append(cls);
     }

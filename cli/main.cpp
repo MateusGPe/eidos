@@ -1,5 +1,6 @@
 #include "eidos.h"
 #ifdef EIDOS_HAS_CSS_SIGNATURES
+#include "eidos_css.h"
 #include "eidos_css.hpp"
 #include <unordered_map>
 #endif
@@ -34,6 +35,71 @@ using UniqueModel = std::unique_ptr<eidos_model_t, ModelDeleter>;
 using UniqueCString = std::unique_ptr<char, StringDeleter>;
 using UniqueContext = std::unique_ptr<eidos_context_t, ContextDeleter>;
 
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+struct CssStoreDeleter {
+    void operator()(eidos_css_store_t *s) const noexcept { eidos_css_store_free(s); }
+};
+using UniqueCssStore = std::unique_ptr<eidos_css_store_t, CssStoreDeleter>;
+#endif
+
+struct CliCssOptions {
+    bool enabled = false;
+    std::vector<std::string> css_files;
+    std::string css_store_path;
+    std::string base_dir;
+    bool resolve_links = false;
+
+    std::vector<std::string> css_bufs;
+    std::vector<const char *> css_ptrs;
+    std::vector<size_t> css_lens;
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+    eidos_css_config_t css_cfg = eidos_css_default_config();
+    UniqueCssStore store;
+#endif
+};
+
+// Returns: 0 = not a css flag, 1 = consumed, -1 = error
+int try_parse_css_flag(int &i, int argc, char **argv, CliCssOptions &opt) {
+    const std::string_view arg = argv[i];
+    if (arg == "--css-canonicalize") {
+        opt.enabled = true;
+        return 1;
+    }
+    if (arg == "--css-resolve-links") {
+        opt.enabled = true;
+        opt.resolve_links = true;
+        return 1;
+    }
+    if (arg == "--css") {
+        if (i + 1 >= argc) {
+            std::cerr << "Error: missing argument for --css\n";
+            return -1;
+        }
+        opt.enabled = true;
+        opt.css_files.emplace_back(argv[++i]);
+        return 1;
+    }
+    if (arg == "--css-store") {
+        if (i + 1 >= argc) {
+            std::cerr << "Error: missing argument for --css-store\n";
+            return -1;
+        }
+        opt.enabled = true;
+        opt.css_store_path = argv[++i];
+        return 1;
+    }
+    if (arg == "--css-base-dir") {
+        if (i + 1 >= argc) {
+            std::cerr << "Error: missing argument for --css-base-dir\n";
+            return -1;
+        }
+        opt.enabled = true;
+        opt.base_dir = argv[++i];
+        return 1;
+    }
+    return 0;
+}
+
 bool read_file_bytes(const std::string &path, std::string &out) {
     if (path == "-") {
         std::ostringstream ss;
@@ -50,6 +116,43 @@ bool read_file_bytes(const std::string &path, std::string &out) {
     out = ss.str();
     return true;
 }
+
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+bool load_cli_css_options(CliCssOptions &opt) {
+    opt.css_bufs.clear();
+    opt.css_ptrs.clear();
+    opt.css_lens.clear();
+    opt.css_bufs.reserve(opt.css_files.size());
+    for (const auto &p : opt.css_files) {
+        std::string b;
+        if (!read_file_bytes(p, b)) {
+            std::cerr << "Error: cannot read CSS file '" << p << "'\n";
+            return false;
+        }
+        opt.css_bufs.push_back(std::move(b));
+    }
+    for (const auto &b : opt.css_bufs) {
+        opt.css_ptrs.push_back(b.data());
+        opt.css_lens.push_back(b.size());
+    }
+    if (!opt.css_store_path.empty()) {
+        std::string sjson;
+        if (!read_file_bytes(opt.css_store_path, sjson)) {
+            std::cerr << "Error: cannot read CSS store '" << opt.css_store_path << "'\n";
+            return false;
+        }
+        opt.store.reset(eidos_css_import_json(sjson.data(), sjson.size()));
+        if (!opt.store) {
+            std::cerr << "Error: invalid CSS store JSON '" << opt.css_store_path << "'\n";
+            return false;
+        }
+    }
+    opt.css_cfg = eidos_css_default_config();
+    opt.css_cfg.resolve_local_links = opt.resolve_links;
+    opt.css_cfg.base_dir = opt.base_dir.empty() ? nullptr : opt.base_dir.c_str();
+    return true;
+}
+#endif
 
 bool write_file_bytes(const std::string &path, std::string_view content) {
     std::ofstream ofs(path, std::ios::binary);
@@ -333,6 +436,7 @@ int cmd_fit(int argc, char **argv) {
     std::string out_path;
     std::string context_path;
     UniqueContext ctx;
+    CliCssOptions css_opt;
     std::vector<std::string> html_files;
     std::vector<std::string> seed_storage;
     std::map<std::string, std::vector<std::string>> labeled_seed_map;
@@ -414,6 +518,8 @@ int cmd_fit(int argc, char **argv) {
                 return 1;
             }
             context_path = argv[++i];
+        } else if (int css_rc = try_parse_css_flag(i, argc, argv, css_opt); css_rc != 0) {
+            if (css_rc < 0) return 1;
         } else if (arg == "-h" || arg == "--help") {
             print_help_fit();
             return 0;
@@ -484,6 +590,21 @@ int cmd_fit(int argc, char **argv) {
         cfg.context = ctx.get();
     }
 
+    if (css_opt.enabled) {
+#ifndef EIDOS_HAS_CSS_SIGNATURES
+        std::cerr << "Error: CSS canonicalization requires Lexbor backend\n";
+        return 1;
+#else
+        if (!load_cli_css_options(css_opt)) return 1;
+        cfg.enable_css_canonicalization = true;
+        cfg.css_buffers = css_opt.css_ptrs.empty() ? nullptr : css_opt.css_ptrs.data();
+        cfg.css_lens = css_opt.css_lens.empty() ? nullptr : css_opt.css_lens.data();
+        cfg.css_buffers_count = css_opt.css_ptrs.size();
+        cfg.css_store = css_opt.store.get();
+        cfg.css_config = &css_opt.css_cfg;
+#endif
+    }
+
     UniqueModel model(eidos_fit_html(ptrs.data(), lens.data(), ptrs.size(), &cfg));
     if (!model) {
         std::cerr << "Error: failed to induce schema from provided HTML document(s)\n";
@@ -510,6 +631,7 @@ int cmd_extract(int argc, char **argv) {
     std::string html_path;
     bool diagnostics = false;
     bool strict = false;
+    CliCssOptions css_opt;
 
     for (int i = 2; i < argc; ++i) {
         const std::string_view arg = argv[i];
@@ -523,6 +645,8 @@ int cmd_extract(int argc, char **argv) {
             diagnostics = true;
         } else if (arg == "--strict") {
             strict = true;
+        } else if (int css_rc = try_parse_css_flag(i, argc, argv, css_opt); css_rc != 0) {
+            if (css_rc < 0) return 1;
         } else if (arg == "-h" || arg == "--help") {
             print_help_extract();
             return 0;
@@ -550,8 +674,24 @@ int cmd_extract(int argc, char **argv) {
         return 1;
     }
 
+    eidos_extract_options_t ext_opts = eidos_default_extract_options();
+    if (css_opt.enabled) {
+#ifndef EIDOS_HAS_CSS_SIGNATURES
+        std::cerr << "Error: CSS canonicalization requires Lexbor backend\n";
+        return 1;
+#else
+        if (!load_cli_css_options(css_opt)) return 1;
+        ext_opts.css_buffers = css_opt.css_ptrs.empty() ? nullptr : css_opt.css_ptrs.data();
+        ext_opts.css_lens = css_opt.css_lens.empty() ? nullptr : css_opt.css_lens.data();
+        ext_opts.css_buffers_count = css_opt.css_ptrs.size();
+        ext_opts.css_store = css_opt.store.get();
+        ext_opts.css_config = &css_opt.css_cfg;
+#endif
+    }
+
     if (diagnostics || strict) {
-        UniqueCString diag_out(eidos_extract_html_with_diag(model.get(), html.data(), html.size(), nullptr));
+        UniqueCString diag_out(eidos_extract_html_with_diag_options(
+            model.get(), html.data(), html.size(), &ext_opts));
         if (!diag_out) {
             std::cerr << "Error: extraction failed\n";
             return 1;
@@ -561,7 +701,8 @@ int cmd_extract(int argc, char **argv) {
         if (diagnostics) {
             std::cout << diag_sv << "\n";
         } else {
-            UniqueCString rec_out(eidos_extract_html_json(model.get(), html.data(), html.size()));
+            UniqueCString rec_out(eidos_extract_html_with_options(
+                model.get(), html.data(), html.size(), &ext_opts));
             if (!rec_out) {
                 std::cerr << "Error: extraction failed\n";
                 return 1;
@@ -571,7 +712,8 @@ int cmd_extract(int argc, char **argv) {
         return unhealthy ? 2 : 0;
     }
 
-    UniqueCString json_out(eidos_extract_html_json(model.get(), html.data(), html.size()));
+    UniqueCString json_out(eidos_extract_html_with_options(
+        model.get(), html.data(), html.size(), &ext_opts));
     if (!json_out) {
         std::cerr << "Error: extraction failed\n";
         return 1;
@@ -585,6 +727,7 @@ int cmd_distill(int argc, char **argv) {
     std::string html_path;
     std::string context_path;
     UniqueContext ctx;
+    CliCssOptions css_opt;
 
     for (int i = 2; i < argc; ++i) {
         const std::string_view arg = argv[i];
@@ -634,6 +777,8 @@ int cmd_distill(int argc, char **argv) {
                 return 1;
             }
             context_path = argv[++i];
+        } else if (int css_rc = try_parse_css_flag(i, argc, argv, css_opt); css_rc != 0) {
+            if (css_rc < 0) return 1;
         } else if (arg == "-h" || arg == "--help") {
             print_help_distill();
             return 0;
@@ -660,6 +805,21 @@ int cmd_distill(int argc, char **argv) {
         ctx = load_context_file(context_path);
         if (!ctx) return 1;
         cfg.context = ctx.get();
+    }
+
+    if (css_opt.enabled) {
+#ifndef EIDOS_HAS_CSS_SIGNATURES
+        std::cerr << "Error: CSS canonicalization requires Lexbor backend\n";
+        return 1;
+#else
+        if (!load_cli_css_options(css_opt)) return 1;
+        cfg.enable_css_canonicalization = true;
+        cfg.css_buffers = css_opt.css_ptrs.empty() ? nullptr : css_opt.css_ptrs.data();
+        cfg.css_lens = css_opt.css_lens.empty() ? nullptr : css_opt.css_lens.data();
+        cfg.css_buffers_count = css_opt.css_ptrs.size();
+        cfg.css_store = css_opt.store.get();
+        cfg.css_config = &css_opt.css_cfg;
+#endif
     }
 
     UniqueCString out(eidos_distill_html(html.data(), html.size(), &cfg));

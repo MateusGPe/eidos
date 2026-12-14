@@ -1,6 +1,9 @@
 #pragma once
 
 #include "aligner_stm.hpp"
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+#include "eidos_css.hpp"
+#endif
 
 #include <cstdint>
 #include <memory>
@@ -69,6 +72,11 @@ struct CompiledModel {
     ModelBaseline baseline;
     ModelMetadata metadata;
     std::vector<CompiledModel> regions;
+    bool enable_css_canonicalization = false;
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+    css::CssAnalyzeConfig css_config;
+    css::CssSignatureStore css_store;
+#endif
 };
 
 } // namespace eidos

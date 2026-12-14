@@ -59,8 +59,22 @@ set(EIDOS_CORE_SOURCES
   src/rules/xsel2_exporter.cpp
 )
 
+if(EIDOS_ENABLE_CSS_SIGNATURES)
+  list(APPEND EIDOS_CORE_SOURCES
+    src/css/css_c_api.cpp
+    src/css/css_clustering.cpp
+    src/css/css_json.cpp
+    src/css/css_parser.cpp
+    src/css/css_usage.cpp
+  )
+endif()
+
 add_library(eidos STATIC ${EIDOS_CORE_SOURCES})
 add_library(eidos::eidos ALIAS eidos)
+
+if(EIDOS_ENABLE_CSS_SIGNATURES)
+  target_compile_definitions(eidos PUBLIC EIDOS_HAS_CSS_SIGNATURES=1)
+endif()
 
 eidos_configure_target(eidos SCOPE PUBLIC)
 target_include_directories(eidos
@@ -97,21 +111,9 @@ else()
 endif()
 
 if(EIDOS_ENABLE_CSS_SIGNATURES)
-  set(EIDOS_CSS_SOURCES
-    src/css/css_c_api.cpp
-    src/css/css_clustering.cpp
-    src/css/css_json.cpp
-    src/css/css_parser.cpp
-    src/css/css_usage.cpp
-  )
-  add_library(eidos_css STATIC ${EIDOS_CSS_SOURCES})
+  add_library(eidos_css INTERFACE)
   add_library(eidos::css ALIAS eidos_css)
-  eidos_configure_target(eidos_css SCOPE PUBLIC)
-  target_link_libraries(eidos_css PUBLIC eidos)
-  if(TARGET jsoncons)
-    target_link_libraries(eidos_css PRIVATE jsoncons)
-  endif()
-  target_compile_definitions(eidos_css PUBLIC EIDOS_HAS_CSS_SIGNATURES=1)
+  target_link_libraries(eidos_css INTERFACE eidos)
 endif()
 
 if(EIDOS_BUILD_CLI AND NOT EMSCRIPTEN AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cli/main.cpp")

@@ -1,6 +1,9 @@
 #include "rule_compiler.hpp"
 #include "common/hex_utils.hpp"
 #include "fingerprint.hpp"
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+#include "css/css_internal.hpp"
+#endif
 
 #include <jsoncons/json.hpp>
 
@@ -260,6 +263,24 @@ jsoncons::json build_full_rules_json(const CompiledModel &model) {
         meta["slot_aliases"] = std::move(aliases);
     }
     root["metadata"] = std::move(meta);
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+    if (model.enable_css_canonicalization) {
+        jsoncons::json css_j(jsoncons::json_object_arg);
+        css_j["enabled"] = true;
+        jsoncons::json cfg_j(jsoncons::json_object_arg);
+        cfg_j["min_prop_jaccard"] = model.css_config.min_prop_jaccard;
+        cfg_j["max_simhash_hamming"] = model.css_config.max_simhash_hamming;
+        cfg_j["include_inline_styles"] = model.css_config.include_inline_styles;
+        cfg_j["resolve_local_links"] = model.css_config.resolve_local_links;
+        if (!model.css_config.base_dir.empty()) {
+            cfg_j["base_dir"] = model.css_config.base_dir;
+        }
+        cfg_j["detect_minified"] = model.css_config.detect_minified;
+        css_j["config"] = std::move(cfg_j);
+        css_j["store"] = css::detail::css_store_to_json(model.css_store);
+        root["css_canonicalization"] = std::move(css_j);
+    }
+#endif
     return root;
 }
 
@@ -470,6 +491,32 @@ std::unique_ptr<CompiledModel> parse_rules_json_object(const jsoncons::json &roo
                 model->regions.push_back(std::move(*reg));
             }
         }
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+        if (root.contains("css_canonicalization") && root["css_canonicalization"].is_object()) {
+            const auto &css_j = root["css_canonicalization"];
+            model->enable_css_canonicalization = css_j.get_value_or<bool>("enabled", false);
+            if (css_j.contains("config") && css_j["config"].is_object()) {
+                const auto &cfg_j = css_j["config"];
+                model->css_config.min_prop_jaccard =
+                    cfg_j.get_value_or<float>("min_prop_jaccard", 0.75f);
+                model->css_config.max_simhash_hamming =
+                    cfg_j.get_value_or<uint8_t>("max_simhash_hamming", 14);
+                model->css_config.include_inline_styles =
+                    cfg_j.get_value_or<bool>("include_inline_styles", true);
+                model->css_config.resolve_local_links =
+                    cfg_j.get_value_or<bool>("resolve_local_links", false);
+                model->css_config.base_dir =
+                    cfg_j.get_value_or<std::string>("base_dir", "");
+                model->css_config.detect_minified =
+                    cfg_j.get_value_or<bool>("detect_minified", true);
+            }
+            if (css_j.contains("store") && css_j["store"].is_object()) {
+                if (!css::detail::css_store_from_json(css_j["store"], model->css_store)) {
+                    return nullptr;
+                }
+            }
+        }
+#endif
         if (model->metadata.version_hash.empty()) {
             model->metadata.version_hash = compute_model_version_hash(*model);
         }

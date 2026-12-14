@@ -519,8 +519,100 @@ eidos_config_t eidos_default_config(void) {
     cfg.top_k_regions = 1;
     cfg.keep_all_attrs = false;
     cfg.context = nullptr;
+    cfg.enable_css_canonicalization = false;
+    cfg.css_buffers = nullptr;
+    cfg.css_lens = nullptr;
+    cfg.css_buffers_count = 0;
+    cfg.css_store = nullptr;
+    cfg.css_config = nullptr;
     return cfg;
 }
+
+namespace {
+
+bool should_canonicalize_css(const eidos_config_t &cfg) noexcept {
+    return cfg.enable_css_canonicalization ||
+           (cfg.css_buffers_count > 0 && cfg.css_buffers != nullptr) ||
+           (cfg.css_store != nullptr);
+}
+
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+void prepare_fit_css(
+    const eidos_config_t &cfg,
+    std::span<const Document *const> docs,
+    std::span<eidos::FlatDom> doms,
+    eidos::StringInterner &interner,
+    eidos::css::CssAnalyzeConfig &out_cfg,
+    eidos::css::CssSignatureStore &out_store) {
+    eidos::api::canonicalize_fit_doms(
+        cfg.css_buffers, cfg.css_lens, cfg.css_buffers_count,
+        cfg.css_store, cfg.css_config, docs, doms, interner, out_cfg, out_store);
+    if (cfg.css_store != nullptr && !cfg.css_store->impl.groups.empty()) {
+        out_store = cfg.css_store->impl;
+    }
+}
+
+void maybe_canonicalize_extract(
+    const eidos::CompiledModel &model,
+    const eidos_extract_options_t *opts,
+    const Document &doc,
+    eidos::FlatDom &flat,
+    eidos::StringInterner &interner) {
+    const bool has_opt_css = opts != nullptr &&
+                             ((opts->css_buffers_count > 0 && opts->css_buffers != nullptr) ||
+                              opts->css_store != nullptr);
+    if (!model.enable_css_canonicalization && !has_opt_css) {
+        return;
+    }
+    const eidos::css::CssSignatureStore *ref_store =
+        (opts != nullptr && opts->css_store != nullptr)
+            ? &opts->css_store->impl
+            : (model.enable_css_canonicalization ? &model.css_store : nullptr);
+    const eidos::css::CssAnalyzeConfig css_cfg =
+        (opts != nullptr && opts->css_config != nullptr)
+            ? eidos::api::to_cpp_css_cfg(opts->css_config)
+            : model.css_config;
+    const char **bufs = (opts != nullptr) ? opts->css_buffers : nullptr;
+    const size_t *lens = (opts != nullptr) ? opts->css_lens : nullptr;
+    const size_t cnt = (opts != nullptr) ? opts->css_buffers_count : 0;
+    eidos::api::canonicalize_single_dom(bufs, lens, cnt, ref_store, css_cfg, doc, flat, interner);
+}
+#endif
+
+char *extract_doc_json_impl(
+    const eidos_model_t *model,
+    const Document &doc,
+    const eidos_extract_options_t *opts) {
+    auto &scratch = eidos::api::thread_extract_scratch();
+    if (!eidos::ingest_document(doc, scratch.interner, scratch.flat, scratch.ingest)) {
+        return dup_cstr("{\"records\":[]}");
+    }
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+    maybe_canonicalize_extract(*model->compiled, opts, doc, scratch.flat, scratch.interner);
+#else
+    (void)opts;
+#endif
+    return dup_cstr(eidos::extract_to_json_into(
+        *model->compiled, scratch.flat, scratch.interner, scratch.eval_ws));
+}
+
+char *extract_doc_diag_impl(
+    const eidos_model_t *model,
+    const Document &doc,
+    const eidos_extract_options_t *opts) {
+    const eidos_diag_config_t *diag_cfg = (opts != nullptr) ? opts->diag_cfg : nullptr;
+    auto &scratch = eidos::api::thread_extract_scratch();
+    if (!eidos::ingest_document(doc, scratch.interner, scratch.flat, scratch.ingest)) {
+        return dup_cstr(eidos::build_unhealthy_diag_json(*model->compiled, "ingest_failed"));
+    }
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+    maybe_canonicalize_extract(*model->compiled, opts, doc, scratch.flat, scratch.interner);
+#endif
+    return dup_cstr(eidos::extract_with_diagnostics_json(
+        *model->compiled, scratch.flat, scratch.interner, to_cpp_diag_cfg(diag_cfg)));
+}
+
+} // namespace
 
 eidos_model_t *eidos_fit_html(
     const char **html_docs,
@@ -532,9 +624,14 @@ eidos_model_t *eidos_fit_html(
     }
     try {
         const eidos_config_t eff_cfg = (cfg != nullptr) ? *cfg : eidos_default_config();
+        const bool use_css = should_canonicalize_css(eff_cfg);
         eidos::StringInterner interner;
         std::vector<eidos::FlatDom> doms;
+        std::vector<Document> parsed_docs;
         doms.reserve(doc_count);
+        if (use_css) {
+            parsed_docs.reserve(doc_count);
+        }
 
         for (size_t i = 0; i < doc_count; ++i) {
             if (html_docs[i] == nullptr || html_lens[i] == 0) {
@@ -551,9 +648,33 @@ eidos_model_t *eidos_fit_html(
             eidos::FlatDom flat;
             if (eidos::ingest_document(doc, interner, flat)) {
                 doms.push_back(std::move(flat));
+                if (use_css) {
+                    parsed_docs.push_back(std::move(doc));
+                }
             }
         }
-        return fit_from_flat_doms(doms, interner, eff_cfg);
+
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+        eidos::css::CssAnalyzeConfig css_cfg;
+        eidos::css::CssSignatureStore css_store;
+        if (use_css && !doms.empty()) {
+            std::vector<const Document *> doc_ptrs;
+            doc_ptrs.reserve(parsed_docs.size());
+            for (const auto &d : parsed_docs) {
+                doc_ptrs.push_back(&d);
+            }
+            prepare_fit_css(eff_cfg, doc_ptrs, doms, interner, css_cfg, css_store);
+        }
+#endif
+        eidos_model_t *model = fit_from_flat_doms(doms, interner, eff_cfg);
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+        if (use_css && model != nullptr && model->compiled != nullptr) {
+            model->compiled->enable_css_canonicalization = true;
+            model->compiled->css_config = std::move(css_cfg);
+            model->compiled->css_store = std::move(css_store);
+        }
+#endif
+        return model;
     } catch (...) {
         return nullptr;
     }
@@ -568,9 +689,14 @@ eidos_model_t *eidos_fit_trees(
     }
     try {
         const eidos_config_t eff_cfg = (cfg != nullptr) ? *cfg : eidos_default_config();
+        const bool use_css = should_canonicalize_css(eff_cfg);
         eidos::StringInterner interner;
         std::vector<eidos::FlatDom> doms;
+        std::vector<const Document *> doc_ptrs;
         doms.reserve(doc_count);
+        if (use_css) {
+            doc_ptrs.reserve(doc_count);
+        }
 
         for (size_t i = 0; i < doc_count; ++i) {
             if (docs[i] == nullptr || docs[i]->doc == nullptr || !docs[i]->doc->isValid()) {
@@ -579,15 +705,57 @@ eidos_model_t *eidos_fit_trees(
             eidos::FlatDom flat;
             if (eidos::ingest_document(*docs[i]->doc, interner, flat)) {
                 doms.push_back(std::move(flat));
+                if (use_css) {
+                    doc_ptrs.push_back(docs[i]->doc);
+                }
             }
         }
-        return fit_from_flat_doms(doms, interner, eff_cfg);
+
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+        eidos::css::CssAnalyzeConfig css_cfg;
+        eidos::css::CssSignatureStore css_store;
+        if (use_css && !doms.empty()) {
+            prepare_fit_css(eff_cfg, doc_ptrs, doms, interner, css_cfg, css_store);
+        }
+#endif
+        eidos_model_t *model = fit_from_flat_doms(doms, interner, eff_cfg);
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+        if (use_css && model != nullptr && model->compiled != nullptr) {
+            model->compiled->enable_css_canonicalization = true;
+            model->compiled->css_config = std::move(css_cfg);
+            model->compiled->css_store = std::move(css_store);
+        }
+#endif
+        return model;
     } catch (...) {
         return nullptr;
     }
 }
 
+eidos_extract_options_t eidos_default_extract_options(void) {
+    eidos_extract_options_t opts{};
+    opts.css_buffers = nullptr;
+    opts.css_lens = nullptr;
+    opts.css_buffers_count = 0;
+    opts.css_store = nullptr;
+    opts.css_config = nullptr;
+    opts.diag_cfg = nullptr;
+    return opts;
+}
+
 char *eidos_extract_html_json(const eidos_model_t *model, const char *html, size_t len) {
+    return eidos_extract_html_with_options(model, html, len, nullptr);
+}
+
+char *eidos_extract_tree_json(const eidos_model_t *model, const lq_document_t *doc) {
+    return eidos_extract_tree_with_options(model, doc, nullptr);
+}
+
+char *eidos_extract_html_with_options(
+    const eidos_model_t *model,
+    const char *html,
+    size_t len,
+    const eidos_extract_options_t *opts) {
     if (model == nullptr || model->compiled == nullptr || html == nullptr || len == 0) {
         return nullptr;
     }
@@ -600,29 +768,22 @@ char *eidos_extract_html_json(const eidos_model_t *model, const char *html, size
         if (!doc.parseMemory(sv) || !doc.isValid()) {
             return dup_cstr("{\"records\":[]}");
         }
-        auto &scratch = eidos::api::thread_extract_scratch();
-        if (!eidos::ingest_document(doc, scratch.interner, scratch.flat, scratch.ingest)) {
-            return dup_cstr("{\"records\":[]}");
-        }
-        return dup_cstr(eidos::extract_to_json_into(
-            *model->compiled, scratch.flat, scratch.interner, scratch.eval_ws));
+        return extract_doc_json_impl(model, doc, opts);
     } catch (...) {
         return nullptr;
     }
 }
 
-char *eidos_extract_tree_json(const eidos_model_t *model, const lq_document_t *doc) {
+char *eidos_extract_tree_with_options(
+    const eidos_model_t *model,
+    const lq_document_t *doc,
+    const eidos_extract_options_t *opts) {
     if (model == nullptr || model->compiled == nullptr ||
         doc == nullptr || doc->doc == nullptr || !doc->doc->isValid()) {
         return nullptr;
     }
     try {
-        auto &scratch = eidos::api::thread_extract_scratch();
-        if (!eidos::ingest_document(*doc->doc, scratch.interner, scratch.flat, scratch.ingest)) {
-            return dup_cstr("{\"records\":[]}");
-        }
-        return dup_cstr(eidos::extract_to_json_into(
-            *model->compiled, scratch.flat, scratch.interner, scratch.eval_ws));
+        return extract_doc_json_impl(model, *doc->doc, opts);
     } catch (...) {
         return nullptr;
     }
@@ -643,6 +804,25 @@ char *eidos_extract_html_with_diag(
     const char *html,
     size_t len,
     const eidos_diag_config_t *diag_cfg) {
+    eidos_extract_options_t opts = eidos_default_extract_options();
+    opts.diag_cfg = diag_cfg;
+    return eidos_extract_html_with_diag_options(model, html, len, &opts);
+}
+
+char *eidos_extract_tree_with_diag(
+    const eidos_model_t *model,
+    const lq_document_t *doc,
+    const eidos_diag_config_t *diag_cfg) {
+    eidos_extract_options_t opts = eidos_default_extract_options();
+    opts.diag_cfg = diag_cfg;
+    return eidos_extract_tree_with_diag_options(model, doc, &opts);
+}
+
+char *eidos_extract_html_with_diag_options(
+    const eidos_model_t *model,
+    const char *html,
+    size_t len,
+    const eidos_extract_options_t *opts) {
     if (model == nullptr || model->compiled == nullptr || html == nullptr || len == 0) {
         return nullptr;
     }
@@ -655,32 +835,22 @@ char *eidos_extract_html_with_diag(
         if (!doc.parseMemory(sv) || !doc.isValid()) {
             return dup_cstr(eidos::build_unhealthy_diag_json(*model->compiled, "invalid_html"));
         }
-        auto &scratch = eidos::api::thread_extract_scratch();
-        if (!eidos::ingest_document(doc, scratch.interner, scratch.flat, scratch.ingest)) {
-            return dup_cstr(eidos::build_unhealthy_diag_json(*model->compiled, "ingest_failed"));
-        }
-        return dup_cstr(eidos::extract_with_diagnostics_json(
-            *model->compiled, scratch.flat, scratch.interner, to_cpp_diag_cfg(diag_cfg)));
+        return extract_doc_diag_impl(model, doc, opts);
     } catch (...) {
         return nullptr;
     }
 }
 
-char *eidos_extract_tree_with_diag(
+char *eidos_extract_tree_with_diag_options(
     const eidos_model_t *model,
     const lq_document_t *doc,
-    const eidos_diag_config_t *diag_cfg) {
+    const eidos_extract_options_t *opts) {
     if (model == nullptr || model->compiled == nullptr ||
         doc == nullptr || doc->doc == nullptr || !doc->doc->isValid()) {
         return nullptr;
     }
     try {
-        auto &scratch = eidos::api::thread_extract_scratch();
-        if (!eidos::ingest_document(*doc->doc, scratch.interner, scratch.flat, scratch.ingest)) {
-            return dup_cstr(eidos::build_unhealthy_diag_json(*model->compiled, "ingest_failed"));
-        }
-        return dup_cstr(eidos::extract_with_diagnostics_json(
-            *model->compiled, scratch.flat, scratch.interner, to_cpp_diag_cfg(diag_cfg)));
+        return extract_doc_diag_impl(model, *doc->doc, opts);
     } catch (...) {
         return nullptr;
     }

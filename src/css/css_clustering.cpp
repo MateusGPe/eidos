@@ -2,6 +2,7 @@
 
 #include "common/hex_utils.hpp"
 #include "css/class_classifier.hpp"
+#include "css/css_internal.hpp"
 #include "css/css_parser.hpp"
 #include "css/css_usage.hpp"
 #include "eidos.h"
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -93,39 +95,43 @@ bool is_random_or_minified_class(
     return classify_class_token(token, 0, detect_minified, stylesheet_looks_minified).is_obfuscated;
 }
 
-CssSignatureStore analyze_css_and_html(
+namespace detail {
+
+CssSignatureStore analyze_css_from_docs(
     const std::vector<std::string_view> &css_buffers,
-    const std::vector<std::string_view> &html_docs,
+    std::span<const Document *const> docs,
+    std::span<FlatDom> doms,
+    StringInterner &interner,
     const CssSignatureStore *reference_store,
     const CssAnalyzeConfig &cfg) {
     CssSignatureStore store;
     std::unordered_map<std::string, std::vector<CssDeclaration>> class_decls;
 
     for (std::string_view css : css_buffers) {
-        (void)detail::parse_stylesheet_classes(css, class_decls);
+        if (!css.empty()) {
+            (void)detail::parse_stylesheet_classes(css, class_decls);
+        }
     }
 
-    StringInterner interner;
     std::unordered_map<std::string, detail::UsageAccumulator> usage_acc;
     std::unordered_set<std::string> resolved_hrefs;
 
-    for (std::string_view html : html_docs) {
-        if (html.empty()) continue;
-        lq_document_t *raw_doc = eidos_doc_parse_html(html.data(), html.size());
-        if (raw_doc == nullptr) continue;
+    const size_t doc_count = std::min(docs.size(), doms.size());
+    for (size_t di = 0; di < doc_count; ++di) {
+        const Document *doc_ptr = docs[di];
+        if (doc_ptr == nullptr || !doc_ptr->isValid()) {
+            continue;
+        }
+        FlatDom &dom = doms[di];
+        if (dom.nodes.empty()) {
+            continue;
+        }
 
         std::vector<std::string> style_blocks;
         std::vector<std::string> hrefs;
         std::vector<detail::InlineStyleNode> inline_nodes;
-        if (raw_doc->doc != nullptr) {
-            detail::extract_doc_css_sources(
-                *raw_doc->doc, cfg.include_inline_styles, style_blocks, hrefs, inline_nodes);
-        }
-
-        FlatDom dom;
-        const bool ok = (raw_doc->doc != nullptr) && ingest_document(*raw_doc->doc, interner, dom);
-        eidos_doc_free(raw_doc);
-        if (!ok) continue;
+        detail::extract_doc_css_sources(
+            *doc_ptr, cfg.include_inline_styles, style_blocks, hrefs, inline_nodes);
 
         compute_merkle_hashes(dom);
         std::vector<uint32_t> dom_counts(interner.size(), 0);
@@ -318,6 +324,41 @@ CssSignatureStore analyze_css_and_html(
     return store;
 }
 
+} // namespace detail
+
+CssSignatureStore analyze_css_and_html(
+    const std::vector<std::string_view> &css_buffers,
+    const std::vector<std::string_view> &html_docs,
+    const CssSignatureStore *reference_store,
+    const CssAnalyzeConfig &cfg) {
+    StringInterner interner;
+    std::vector<Document> parsed_docs;
+    std::vector<const Document *> doc_ptrs;
+    std::vector<FlatDom> doms;
+    parsed_docs.reserve(html_docs.size());
+    doc_ptrs.reserve(html_docs.size());
+    doms.reserve(html_docs.size());
+
+    for (std::string_view html : html_docs) {
+        if (html.empty()) continue;
+        Document doc;
+        if (!doc.parseMemory(html) || !doc.isValid()) {
+            continue;
+        }
+        FlatDom dom;
+        if (!ingest_document(doc, interner, dom)) {
+            continue;
+        }
+        parsed_docs.push_back(std::move(doc));
+        doms.push_back(std::move(dom));
+    }
+    for (const auto &doc : parsed_docs) {
+        doc_ptrs.push_back(&doc);
+    }
+    return detail::analyze_css_from_docs(
+        css_buffers, doc_ptrs, doms, interner, reference_store, cfg);
+}
+
 std::unordered_map<std::string, std::string> match_classes_to_groups(
     const CssSignatureStore &observed,
     const CssSignatureStore &reference,
@@ -371,6 +412,22 @@ std::unordered_map<std::string, std::string> match_classes_to_groups(
         }
     }
 
+    return result;
+}
+
+std::unordered_map<std::string, std::string> build_group_class_map(
+    const CssSignatureStore &store) {
+    std::unordered_map<std::string, std::string> result;
+    for (const auto &grp : store.groups) {
+        if (grp.group_id.empty()) {
+            continue;
+        }
+        for (const auto &member : grp.members) {
+            if (!member.empty()) {
+                result.emplace(member, grp.group_id);
+            }
+        }
+    }
     return result;
 }
 

@@ -2,6 +2,7 @@
 #include "eidos_css.hpp"
 
 #include "common/c_str_utils.hpp"
+#include "css/css_internal.hpp"
 
 #include <jsoncons/json.hpp>
 
@@ -10,10 +11,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-struct eidos_css_store {
-    eidos::css::CssSignatureStore impl;
-};
 
 extern "C" {
 

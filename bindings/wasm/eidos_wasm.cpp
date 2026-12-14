@@ -58,6 +58,28 @@ public:
         return out;
     }
 
+    [[nodiscard]] std::string extractHtmlWithCss(
+        const std::string &html,
+        const std::vector<std::string> &css_buffers) const {
+        std::vector<const char *> ptrs;
+        std::vector<size_t> lens;
+        ptrs.reserve(css_buffers.size());
+        lens.reserve(css_buffers.size());
+        for (const auto &s : css_buffers) {
+            ptrs.push_back(s.data());
+            lens.push_back(s.size());
+        }
+        eidos_extract_options_t opts = eidos_default_extract_options();
+        opts.css_buffers = ptrs.empty() ? nullptr : ptrs.data();
+        opts.css_lens = lens.empty() ? nullptr : lens.data();
+        opts.css_buffers_count = ptrs.size();
+        char *raw = eidos_extract_html_with_options(model_.get(), html.data(), html.size(), &opts);
+        if (!raw) return "{\"records\":[]}";
+        std::string out(raw);
+        eidos_free_string(raw);
+        return out;
+    }
+
     [[nodiscard]] std::string extractHtmlWithDiagnostics(const std::string &html) const {
         char *raw = eidos_extract_html_with_diag(model_.get(), html.data(), html.size(), nullptr);
         if (!raw) return "{\"records\":[],\"diagnostics\":{\"healthy\":false}}";
@@ -117,6 +139,36 @@ WasmModel fitHtmlBatch(const std::vector<std::string> &html_docs) {
     return fitHtmlBatchWithContext(html_docs, nullptr);
 }
 
+WasmModel fitHtmlBatchWithCss(
+    const std::vector<std::string> &html_docs,
+    const std::vector<std::string> &css_buffers,
+    bool enable_css_canonicalization,
+    const WasmContext *ctx) {
+    std::vector<const char *> ptrs;
+    std::vector<size_t> lens;
+    ptrs.reserve(html_docs.size());
+    lens.reserve(html_docs.size());
+    for (const auto &s : html_docs) {
+        ptrs.push_back(s.data());
+        lens.push_back(s.size());
+    }
+    std::vector<const char *> css_ptrs;
+    std::vector<size_t> css_lens;
+    css_ptrs.reserve(css_buffers.size());
+    css_lens.reserve(css_buffers.size());
+    for (const auto &s : css_buffers) {
+        css_ptrs.push_back(s.data());
+        css_lens.push_back(s.size());
+    }
+    eidos_config_t cfg = eidos_default_config();
+    cfg.context = ctx ? ctx->raw() : nullptr;
+    cfg.enable_css_canonicalization = enable_css_canonicalization;
+    cfg.css_buffers = css_ptrs.empty() ? nullptr : css_ptrs.data();
+    cfg.css_lens = css_lens.empty() ? nullptr : css_lens.data();
+    cfg.css_buffers_count = css_ptrs.size();
+    return WasmModel(UniqueModel(eidos_fit_html(ptrs.data(), lens.data(), ptrs.size(), &cfg)));
+}
+
 std::string distillHtmlWithContext(const std::string &html, const std::string &format, const WasmContext *ctx) {
     eidos_distill_config_t cfg = eidos_default_distill_config();
     cfg.format = (format == "json") ? EIDOS_DISTILL_JSON : EIDOS_DISTILL_HTML;
@@ -132,6 +184,34 @@ std::string distillHtml(const std::string &html, const std::string &format) {
     return distillHtmlWithContext(html, format, nullptr);
 }
 
+std::string distillHtmlWithCss(
+    const std::string &html,
+    const std::string &format,
+    const std::vector<std::string> &css_buffers,
+    bool enable_css_canonicalization,
+    const WasmContext *ctx) {
+    std::vector<const char *> css_ptrs;
+    std::vector<size_t> css_lens;
+    css_ptrs.reserve(css_buffers.size());
+    css_lens.reserve(css_buffers.size());
+    for (const auto &s : css_buffers) {
+        css_ptrs.push_back(s.data());
+        css_lens.push_back(s.size());
+    }
+    eidos_distill_config_t cfg = eidos_default_distill_config();
+    cfg.format = (format == "json") ? EIDOS_DISTILL_JSON : EIDOS_DISTILL_HTML;
+    cfg.context = ctx ? ctx->raw() : nullptr;
+    cfg.enable_css_canonicalization = enable_css_canonicalization;
+    cfg.css_buffers = css_ptrs.empty() ? nullptr : css_ptrs.data();
+    cfg.css_lens = css_lens.empty() ? nullptr : css_lens.data();
+    cfg.css_buffers_count = css_ptrs.size();
+    char *raw = eidos_distill_html(html.data(), html.size(), &cfg);
+    if (!raw) return {};
+    std::string out(raw);
+    eidos_free_string(raw);
+    return out;
+}
+
 } // namespace
 
 EMSCRIPTEN_BINDINGS(eidos_wasm) {
@@ -143,6 +223,7 @@ EMSCRIPTEN_BINDINGS(eidos_wasm) {
         .function("reset", &WasmContext::reset);
     emscripten::class_<WasmModel>("EidosModel")
         .function("extractHtmlJson", &WasmModel::extractHtmlJson)
+        .function("extractHtmlWithCss", &WasmModel::extractHtmlWithCss)
         .function("extractHtmlWithDiagnostics", &WasmModel::extractHtmlWithDiagnostics)
         .function("bindSlots", &WasmModel::bindSlots)
         .function("emitTemplate", &WasmModel::emitTemplate)
@@ -150,6 +231,8 @@ EMSCRIPTEN_BINDINGS(eidos_wasm) {
         .function("exportXsel2Spec", &WasmModel::exportXsel2Spec);
     emscripten::function("fitHtmlBatch", &fitHtmlBatch);
     emscripten::function("fitHtmlBatchWithContext", &fitHtmlBatchWithContext, emscripten::allow_raw_pointers());
+    emscripten::function("fitHtmlBatchWithCss", &fitHtmlBatchWithCss, emscripten::allow_raw_pointers());
     emscripten::function("distillHtml", &distillHtml);
     emscripten::function("distillHtmlWithContext", &distillHtmlWithContext, emscripten::allow_raw_pointers());
+    emscripten::function("distillHtmlWithCss", &distillHtmlWithCss, emscripten::allow_raw_pointers());
 }

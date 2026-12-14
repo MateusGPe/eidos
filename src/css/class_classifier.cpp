@@ -227,6 +227,9 @@ ClassificationResult classify_class_name(
     if (cls.empty()) {
         return {0.0f, false, "empty"};
     }
+    if (cls.starts_with("eidos-css:")) {
+        return {0.0f, false, "canonical_css"};
+    }
 
     // Reject non-ASCII / raw binary tokens safely without UB in char classification.
     for (char c : cls) {

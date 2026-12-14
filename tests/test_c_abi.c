@@ -100,5 +100,14 @@ int main(void) {
     EIDOS_CHECK(eidos_context_save_json(NULL) == NULL);
     EIDOS_CHECK(!eidos_context_load_json(NULL, "{}", 2, false));
 
+    /* CSS pipeline options & NULL safety */
+    eidos_extract_options_t ext_opts = eidos_default_extract_options();
+    EIDOS_CHECK(ext_opts.css_buffers == NULL);
+    EIDOS_CHECK(ext_opts.css_buffers_count == 0);
+    EIDOS_CHECK(eidos_extract_html_with_options(NULL, html, strlen(html), &ext_opts) == NULL);
+    EIDOS_CHECK(eidos_extract_tree_with_options(NULL, NULL, &ext_opts) == NULL);
+    EIDOS_CHECK(eidos_extract_html_with_diag_options(NULL, html, strlen(html), &ext_opts) == NULL);
+    EIDOS_CHECK(eidos_extract_tree_with_diag_options(NULL, NULL, &ext_opts) == NULL);
+
     return 0;
 }

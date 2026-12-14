@@ -35,8 +35,41 @@ eidos_distill_config_t eidos_default_distill_config(void) {
     cfg.ignore_hashed_classes = true;
     cfg.format = EIDOS_DISTILL_HTML;
     cfg.context = nullptr;
+    cfg.enable_css_canonicalization = false;
+    cfg.css_buffers = nullptr;
+    cfg.css_lens = nullptr;
+    cfg.css_buffers_count = 0;
+    cfg.css_store = nullptr;
+    cfg.css_config = nullptr;
     return cfg;
 }
+
+namespace {
+
+char *distill_doc_impl(const Document &doc, const eidos_distill_config_t *cfg) {
+    const eidos_distill_config_t eff = (cfg != nullptr) ? *cfg : eidos_default_distill_config();
+    auto &scratch = eidos::api::thread_extract_scratch();
+    if (!eidos::ingest_document(doc, scratch.interner, scratch.flat, scratch.ingest)) {
+        return nullptr;
+    }
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+    const bool use_css = eff.enable_css_canonicalization ||
+                         (eff.css_buffers_count > 0 && eff.css_buffers != nullptr) ||
+                         (eff.css_store != nullptr);
+    if (use_css) {
+        const eidos::css::CssSignatureStore *ref_store =
+            (eff.css_store != nullptr) ? &eff.css_store->impl : nullptr;
+        const eidos::css::CssAnalyzeConfig css_cfg = eidos::api::to_cpp_css_cfg(eff.css_config);
+        eidos::api::canonicalize_single_dom(
+            eff.css_buffers, eff.css_lens, eff.css_buffers_count,
+            ref_store, css_cfg, doc, scratch.flat, scratch.interner);
+    }
+#endif
+    return eidos::common::dup_cstr(
+        eidos::distill_dom(scratch.flat, scratch.interner, to_cpp_distill_cfg(&eff)));
+}
+
+} // namespace
 
 char *eidos_distill_html(const char *html, size_t len, const eidos_distill_config_t *cfg) {
     if (html == nullptr || len == 0) {
@@ -51,11 +84,7 @@ char *eidos_distill_html(const char *html, size_t len, const eidos_distill_confi
         if (!doc.parseMemory(sv) || !doc.isValid()) {
             return nullptr;
         }
-        auto &scratch = eidos::api::thread_extract_scratch();
-        if (!eidos::ingest_document(doc, scratch.interner, scratch.flat, scratch.ingest)) {
-            return nullptr;
-        }
-        return eidos::common::dup_cstr(eidos::distill_dom(scratch.flat, scratch.interner, to_cpp_distill_cfg(cfg)));
+        return distill_doc_impl(doc, cfg);
     } catch (...) {
         return nullptr;
     }
@@ -66,11 +95,7 @@ char *eidos_distill_tree(const lq_document_t *doc, const eidos_distill_config_t 
         return nullptr;
     }
     try {
-        auto &scratch = eidos::api::thread_extract_scratch();
-        if (!eidos::ingest_document(*doc->doc, scratch.interner, scratch.flat, scratch.ingest)) {
-            return nullptr;
-        }
-        return eidos::common::dup_cstr(eidos::distill_dom(scratch.flat, scratch.interner, to_cpp_distill_cfg(cfg)));
+        return distill_doc_impl(*doc->doc, cfg);
     } catch (...) {
         return nullptr;
     }

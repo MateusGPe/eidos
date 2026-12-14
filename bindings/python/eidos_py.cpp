@@ -1,4 +1,7 @@
 #include "eidos.h"
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+#include "eidos_css.h"
+#endif
 
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
@@ -23,6 +26,42 @@ struct ContextDeleter {
 };
 using UniqueModel = std::unique_ptr<eidos_model_t, ModelDeleter>;
 using UniqueContext = std::unique_ptr<eidos_context_t, ContextDeleter>;
+
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+struct CssStoreDeleter {
+    void operator()(eidos_css_store_t *s) const noexcept { eidos_css_store_free(s); }
+};
+using UniqueCssStore = std::unique_ptr<eidos_css_store_t, CssStoreDeleter>;
+#endif
+
+struct PyCssInputs {
+    std::vector<const char *> ptrs;
+    std::vector<size_t> lens;
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+    UniqueCssStore store;
+#endif
+    const eidos_css_store_t *store_ptr = nullptr;
+
+    void init(const std::vector<std::string> &css_buffers, const std::string &css_store_json) {
+        ptrs.reserve(css_buffers.size());
+        lens.reserve(css_buffers.size());
+        for (const auto &s : css_buffers) {
+            ptrs.push_back(s.data());
+            lens.push_back(s.size());
+        }
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+        if (!css_store_json.empty()) {
+            store.reset(eidos_css_import_json(css_store_json.data(), css_store_json.size()));
+            if (!store) throw std::runtime_error("Invalid CSS store JSON");
+            store_ptr = store.get();
+        }
+#else
+        if (!css_store_json.empty()) {
+            throw std::runtime_error("CSS store requires Lexbor backend");
+        }
+#endif
+    }
+};
 
 class PyContext {
 public:
@@ -89,8 +128,18 @@ public:
         }
     }
 
-    [[nodiscard]] std::string extract_html_json(const std::string &html) const {
-        char *raw = eidos_extract_html_json(model_.get(), html.data(), html.size());
+    [[nodiscard]] std::string extract_html_json(
+        const std::string &html,
+        const std::vector<std::string> &css_buffers = {},
+        const std::string &css_store_json = "") const {
+        PyCssInputs css;
+        css.init(css_buffers, css_store_json);
+        eidos_extract_options_t opts = eidos_default_extract_options();
+        opts.css_buffers = css.ptrs.empty() ? nullptr : css.ptrs.data();
+        opts.css_lens = css.lens.empty() ? nullptr : css.lens.data();
+        opts.css_buffers_count = css.ptrs.size();
+        opts.css_store = css.store_ptr;
+        char *raw = eidos_extract_html_with_options(model_.get(), html.data(), html.size(), &opts);
         if (!raw) throw std::runtime_error("Extraction failed");
         std::string out(raw);
         eidos_free_string(raw);
@@ -103,14 +152,24 @@ public:
         float min_type_conformance,
         uint8_t max_simhash_hamming,
         uint32_t min_record_count,
-        float max_cardinality_drop_ratio) const {
+        float max_cardinality_drop_ratio,
+        const std::vector<std::string> &css_buffers = {},
+        const std::string &css_store_json = "") const {
         eidos_diag_config_t dcfg = eidos_default_diag_config();
         dcfg.min_required_fill_rate = min_required_fill_rate;
         dcfg.min_type_conformance = min_type_conformance;
         dcfg.max_simhash_hamming = max_simhash_hamming;
         dcfg.min_record_count = min_record_count;
         dcfg.max_cardinality_drop_ratio = max_cardinality_drop_ratio;
-        char *raw = eidos_extract_html_with_diag(model_.get(), html.data(), html.size(), &dcfg);
+        PyCssInputs css;
+        css.init(css_buffers, css_store_json);
+        eidos_extract_options_t opts = eidos_default_extract_options();
+        opts.css_buffers = css.ptrs.empty() ? nullptr : css.ptrs.data();
+        opts.css_lens = css.lens.empty() ? nullptr : css.lens.data();
+        opts.css_buffers_count = css.ptrs.size();
+        opts.css_store = css.store_ptr;
+        opts.diag_cfg = &dcfg;
+        char *raw = eidos_extract_html_with_diag_options(model_.get(), html.data(), html.size(), &opts);
         if (!raw) throw std::runtime_error("Diagnostic extraction failed");
         std::string out(raw);
         eidos_free_string(raw);
@@ -157,13 +216,24 @@ PyModel fit_html(const std::vector<std::string> &html_docs,
                  float min_slot_entropy,
                  const std::vector<std::string> &wanted_seeds,
                  const std::unordered_map<std::string, std::vector<std::string>> &labeled_seeds,
-                 PyContext *context) {
+                 PyContext *context,
+                 bool enable_css_canonicalization,
+                 const std::vector<std::string> &css_buffers,
+                 const std::string &css_store_json) {
     eidos_config_t cfg = eidos_default_config();
     cfg.similarity_threshold = similarity_threshold;
     cfg.simhash_max_hamming = simhash_max_hamming;
     cfg.ignore_hashed_classes = ignore_hashed_classes;
     cfg.min_slot_entropy = min_slot_entropy;
     cfg.context = context ? context->raw() : nullptr;
+
+    PyCssInputs css;
+    css.init(css_buffers, css_store_json);
+    cfg.enable_css_canonicalization = enable_css_canonicalization;
+    cfg.css_buffers = css.ptrs.empty() ? nullptr : css.ptrs.data();
+    cfg.css_lens = css.lens.empty() ? nullptr : css.lens.data();
+    cfg.css_buffers_count = css.ptrs.size();
+    cfg.css_store = css.store_ptr;
 
     std::vector<const char *> seed_ptrs;
     seed_ptrs.reserve(wanted_seeds.size());
@@ -207,7 +277,10 @@ std::string distill_html(const std::string &html,
                          size_t max_output_bytes,
                          bool ignore_hashed_classes,
                          const std::string &format,
-                         PyContext *context) {
+                         PyContext *context,
+                         bool enable_css_canonicalization,
+                         const std::vector<std::string> &css_buffers,
+                         const std::string &css_store_json) {
     eidos_distill_config_t cfg = eidos_default_distill_config();
     cfg.top_k_containers = top_k_containers;
     cfg.max_instances_per_container = max_instances_per_container;
@@ -216,6 +289,14 @@ std::string distill_html(const std::string &html,
     cfg.ignore_hashed_classes = ignore_hashed_classes;
     cfg.format = (format == "json") ? EIDOS_DISTILL_JSON : EIDOS_DISTILL_HTML;
     cfg.context = context ? context->raw() : nullptr;
+
+    PyCssInputs css;
+    css.init(css_buffers, css_store_json);
+    cfg.enable_css_canonicalization = enable_css_canonicalization;
+    cfg.css_buffers = css.ptrs.empty() ? nullptr : css.ptrs.data();
+    cfg.css_lens = css.lens.empty() ? nullptr : css.lens.data();
+    cfg.css_buffers_count = css.ptrs.size();
+    cfg.css_store = css.store_ptr;
     char *raw = eidos_distill_html(html.data(), html.size(), &cfg);
     if (!raw) throw std::runtime_error("Distillation failed");
     std::string out(raw);
@@ -245,14 +326,19 @@ NB_MODULE(eidos_py, m) {
         .def("set_uint", &PyContext::set_uint, nb::arg("key"), nb::arg("value"));
 
     nb::class_<PyModel>(m, "Model")
-        .def("extract_html_json", &PyModel::extract_html_json, nb::arg("html"))
+        .def("extract_html_json", &PyModel::extract_html_json,
+             nb::arg("html"),
+             nb::arg("css_buffers") = std::vector<std::string>{},
+             nb::arg("css_store_json") = "")
         .def("extract_html_with_diagnostics", &PyModel::extract_html_with_diagnostics,
              nb::arg("html"),
              nb::arg("min_required_fill_rate") = 0.90f,
              nb::arg("min_type_conformance") = 0.80f,
              nb::arg("max_simhash_hamming") = 0,
              nb::arg("min_record_count") = 1,
-             nb::arg("max_cardinality_drop_ratio") = 0.0f)
+             nb::arg("max_cardinality_drop_ratio") = 0.0f,
+             nb::arg("css_buffers") = std::vector<std::string>{},
+             nb::arg("css_store_json") = "")
         .def("bind_slots", &PyModel::bind_slots, nb::arg("mapping_json"))
         .def("emit_template", &PyModel::emit_template, nb::arg("dialect") = "jinja2")
         .def("save_rules_json", &PyModel::save_rules_json)
@@ -266,7 +352,10 @@ NB_MODULE(eidos_py, m) {
           nb::arg("min_slot_entropy") = 0.05f,
           nb::arg("wanted_seeds") = std::vector<std::string>{},
           nb::arg("labeled_seeds") = std::unordered_map<std::string, std::vector<std::string>>{},
-          nb::arg("context") = nb::none());
+          nb::arg("context") = nb::none(),
+          nb::arg("enable_css_canonicalization") = false,
+          nb::arg("css_buffers") = std::vector<std::string>{},
+          nb::arg("css_store_json") = "");
     m.def("distill_html", &distill_html,
           nb::arg("html"),
           nb::arg("top_k_containers") = 3,
@@ -275,6 +364,9 @@ NB_MODULE(eidos_py, m) {
           nb::arg("max_output_bytes") = 16384,
           nb::arg("ignore_hashed_classes") = true,
           nb::arg("format") = "html",
-          nb::arg("context") = nb::none());
+          nb::arg("context") = nb::none(),
+          nb::arg("enable_css_canonicalization") = false,
+          nb::arg("css_buffers") = std::vector<std::string>{},
+          nb::arg("css_store_json") = "");
     m.def("load_rules_json", &load_rules_json, nb::arg("rules_json"));
 }
