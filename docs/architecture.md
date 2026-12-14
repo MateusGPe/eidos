@@ -9,25 +9,44 @@ Eidos induces deterministic extraction schemas without LLMs or external runtime 
 ```mermaid
 flowchart TD
     IN["HTML / lq_document_t"] --> S1["1. FlatDOM Ingestion (src/flat_dom.cpp)"]
+    CSS["CSS / &lt;style&gt; / style=&quot;...&quot;"] --> CSSM["CSS Signatures &amp; Canonicalizer (src/css/)"]
+    CSSM -.-> S1
+    CTX["RuntimeContext (src/context/)"] -.-> S2
+    CTX -.-> S5
     S1 --> S2["2. Structural Fingerprinting (src/fingerprint.cpp)"]
     S2 --> S2a["Bottom-up 64-bit Merkle hashes"]
     S2 --> S2b["64-bit SimHash structural shingles"]
-    S2 --> S3["3. MDR Container Discovery (src/mdr_cluster.cpp)"]
+    S2 --> S3["3. MDR Container Discovery (src/induction/mdr_cluster.cpp, suffix_array.cpp)"]
     S3 --> S3a["Suffix Array + Kasai's LCP array"]
-    S3 --> S3b["Wrapper contraction, MinHash/LSH & DBSCAN clustering"]
-    S3 --> S3c["Seed/labeled-seed scoring (+ root fallback)"]
-    S3 --> S4["4. Simple Tree Matching (src/aligner_stm.cpp)"]
-    S4 --> S4a["Centroid selection, PTA & weighted STM alignment"]
-    S4 --> S5["5. Slot Classification (src/classifier.cpp)"]
-    S5 --> S5a["Normalized Shannon entropy pruning & token-level LCS"]
+    S3 --> S3b["Wrapper contraction, MinHash/LSH &amp; DBSCAN clustering"]
+    S3 --> S3c["Seed/labeled-seed scoring + fit_mode (list/page/hybrid/auto)"]
+    S3 --> S4["4. Simple Tree Matching (src/induction/aligner_stm.cpp)"]
+    S4 --> S4a["Centroid selection, PTA &amp; weighted STM alignment"]
+    S4 --> S5["5. Slot Classification (src/induction/classifier.cpp, slot_naming.cpp, slot_type_inference.cpp)"]
+    S5 --> S5a["Normalized Shannon entropy pruning &amp; token-level LCS"]
     S5 --> S5b["Semantic type inference (TEXT, NUMBER, CURRENCY, URL, ISO_DATE, CLASS_LIST)"]
-    S5 --> S5c["Context propagation & labeled-seed / unique slot naming"]
-    S5 --> S6["6. Compilation, Evaluation & Distillation"]
-    S6 --> B1["Native Evaluator (src/evaluator.cpp) -> JSON records + Exam Gate diagnostics"]
-    S6 --> B2["Template Emitter (src/template_emitter.cpp) -> Jinja2 / Mustache"]
-    S6 --> B3["Rule Compiler (src/rule_compiler.cpp) -> versioned rules.json / xsel2 DSL"]
-    S1 --> B4["DOM Distiller (src/distiller.cpp) -> compact HTML / JSON digest"]
+    S5 --> S5c["Context propagation &amp; labeled-seed / unique slot naming"]
+    S5 --> S6["6. Compilation, Evaluation &amp; Distillation"]
+    S6 --> B1["Native Evaluator (src/eval/) -&gt; JSON records + Exam Gate diagnostics"]
+    S6 --> B2["Template Emitter (src/rules/template_emitter.cpp) -&gt; Jinja2 / Mustache"]
+    S6 --> B3["Rule Compiler (src/rules/rule_json.cpp, slot_binder.cpp, xsel2_exporter.cpp)"]
+    S1 --> B4["DOM Distiller (src/distiller.cpp) -&gt; compact HTML / JSON digest"]
 ```
+
+---
+
+## Module Layout
+
+| Directory | Responsibility |
+| --- | --- |
+| `include/` | Public C ABI (`eidos.h`, `eidos_css.h`) and C++20 headers (`eidos_css.hpp`, `eidos_lxq.hpp`) |
+| `src/common/` | Low-level string/hex/JSON escaping, UTF-8 normalization (`utf8_text.cpp`), Aho-Corasick + RE2 `FilterMatcher`, DOM text primitives |
+| `src/context/` | Thread-safe `RuntimeContext` and `CompiledContext` arena + JSON serialization |
+| `src/induction/` | Suffix array, MDR clustering, STM alignment, slot classification, pattern detectors, slot naming & type inference, schema ops |
+| `src/eval/` | Anchor locator, record extractor, Exam Gate diagnostics |
+| `src/rules/` | Versioned `rules.json` serialization, immutable slot binder, Jinja2/Mustache template emitter, `xsel2` exporter |
+| `src/css/` | Lexbor CSS parser, class obfuscation classifier, property-signature clustering, HTML usage profiler, CSS C ABI |
+| `src/api/` | C ABI boundary wrappers (`eidos_doc_api.cpp`, `eidos_model_api.cpp`, `eidos_distill_api.cpp`) |
 
 ---
 
@@ -41,26 +60,27 @@ flowchart TD
 - **`compute_simhashes`**: Computes 64-bit SimHash signatures over structural shingles so near-duplicate nodes (e.g., cards with optional badges) remain within a small Hamming distance.
 - **`is_hashed_class`**: Detects generated CSS-in-JS, CSS Module, and Tailwind arbitrary tokens so volatile class names do not break structural matching unless `ignore_hashed_classes` is `false`.
 
-### 3. MDR Container Discovery (`src/mdr_cluster.hpp`, `src/mdr_cluster.cpp`)
+### 3. MDR Container Discovery (`src/mdr_cluster.hpp`, `src/induction/mdr_cluster.cpp`, `src/induction/suffix_array.cpp`)
 `discover_records` builds a Suffix Array ($O(M \log M)$) and Kasai's LCP array ($O(M)$) over node sequences to locate contiguous repeating patterns (with support for multi-node strides), with optional wrapper contraction (`enable_wrapper_contraction`), MinHash/LSH subtree shingling (`enable_minhash_lsh`), and SimHash Hamming DBSCAN clustering (`enable_dbscan_clustering`).
+- `fit_mode` controls discovery strategy: `AUTO` (detects repeating lists, falling back to document-root alignment when multiple detail pages are given), `LIST` (strictly repeating containers), `PAGE` (document-root alignment), or `HYBRID` (emits repeating regions up to `top_k_regions`).
 - If `wanted_seeds` or `labeled_seeds` are provided, candidate containers containing seed strings are prioritized.
-- If no repeating container is found and multiple documents are provided, Eidos falls back to `is_doc_root_fallback = true` to align pages at the document root (ideal for detail pages).
 
-### 4. Simple Tree Matching Alignment (`src/aligner_stm.hpp`, `src/aligner_stm.cpp`)
+### 4. Simple Tree Matching Alignment (`src/aligner_stm.hpp`, `src/induction/aligner_stm.cpp`)
 `align_records` selects a centroid record and aligns all matched instances into a unified `SchemaNode` AST using allocation-free dynamic programming (`StmWorkspace`, `stm_match_score`), supporting Partial Tree Alignment (`enable_partial_tree_alignment`) and tag/attribute-weighted DP costs (`enable_weighted_stm`). It marks optional (`is_optional`) and repeating (`is_repeating`) subtrees and records observed texts, attributes, and class sets per node.
 
-### 5. Slot Classification (`src/classifier.hpp`, `src/classifier.cpp`)
-`classify_schema` evaluates each `SchemaNode`:
+### 5. Slot Classification (`src/classifier.hpp`, `src/induction/classifier.cpp`, `src/induction/slot_naming.cpp`, `src/induction/slot_type_inference.cpp`)
+`classify_schema` evaluates each `SchemaNode` using heuristics from `CompiledContext` (`RuntimeContext`):
 - Computes normalized Shannon entropy in `[0.0, 1.0]` (`compute_normalized_entropy`) and prunes slots below `min_slot_entropy` as static boilerplate.
 - Optionally splits mixed static/dynamic text nodes into intra-node micro-slots via token-level LCS (`enable_token_lcs`).
-- Infers a semantic `SlotType` (`TEXT`, `NUMBER`, `CURRENCY`, `URL`, `ISO_DATE`, `CLASS_LIST`) via $\ge 70\%$ majority vote (`infer_slot_type`), with optional sibling semantic context propagation (`enable_context_propagation`).
-- Assigns unique, human-readable slot names, honoring `labeled_seeds` when provided.
+- Infers a semantic `SlotType` (`TEXT`, `NUMBER`, `CURRENCY`, `URL`, `ISO_DATE`, `CLASS_LIST`) via configurable majority vote (`type_inference_min_ratio`, default `0.70`) and extensible `type_pattern_regexes`, with optional sibling semantic context propagation (`enable_context_propagation`).
+- Assigns unique, human-readable slot names, honoring `labeled_seeds` and `RuntimeContext` naming maps/filters.
 
 ### 6. Native Evaluation, Persistence, Export & Distillation
-- **Native Evaluator (`src/evaluator.cpp`, `src/ahocorasick.hpp`)**: Locates the container via `ContainerSpec` (tag, static classes/attrs, `AnchorStep` chain, and optional bottom-up landmark anchoring with Aho-Corasick) and walks the `SchemaNode` tree to emit `{"records": [...]}`. `eidos_extract_*_with_diag` also computes container health, SimHash drift, per-slot fill rate/type conformance, cardinality delta, and deterministic Exam Gate verdicts (`healthy`, `failed_gates`).
-- **Rule Compiler (`src/rule_compiler.cpp`)**: Serializes/deserializes `CompiledModel` to versioned `rules.json` (`version_hash`, `parent_version`), supports immutable slot rebinding (`eidos_bind_slots`), and exports runnable `xsel2` DSL pipelines.
-- **Template Emitter (`src/template_emitter.cpp`)**: Renders the `SchemaNode` AST as a reduced Jinja2 or Mustache HTML template.
+- **Native Evaluator (`src/eval/anchor_locator.cpp`, `src/eval/record_extractor.cpp`, `src/eval/diagnostics.cpp`, `src/ahocorasick.hpp`)**: Locates the container via `ContainerSpec` (tag, static classes/attrs, `AnchorStep` chain, and optional bottom-up landmark anchoring with Aho-Corasick) and walks the `SchemaNode` tree to emit `{"records": [...]}`. `eidos_extract_*_with_diag` also computes container health, SimHash drift, per-slot fill rate/type conformance, cardinality delta, and deterministic Exam Gate verdicts (`healthy`, `failed_gates`).
+- **Rule Compiler (`src/rules/rule_json.cpp`, `src/rules/slot_binder.cpp`, `src/rules/xsel2_exporter.cpp`)**: Serializes/deserializes `CompiledModel` to versioned `rules.json` (`version_hash`, `parent_version`), supports immutable slot rebinding (`eidos_bind_slots`), and exports runnable `xsel2` DSL pipelines.
+- **Template Emitter (`src/rules/template_emitter.cpp`)**: Renders the `SchemaNode` AST as a reduced Jinja2 or Mustache HTML template.
 - **DOM Distiller (`src/distiller.hpp`, `src/distiller.cpp`)**: Strips `<script>`, `<style>`, `<svg>`, comments, and hashed classes, collapsing repeating containers into a compact HTML or JSON candidate digest (`eidos_distill_html` / `eidos_distill_tree`).
+- **CSS Canonicalization (`src/css/`)**: Optional Lexbor-backed pipeline that groups obfuscated/minified classes by CSS property signature + HTML usage and maps them to stable `eidos-css:<group_id>` tokens prior to fingerprinting (see [CSS Signatures & Canonicalization](css.md)).
 
 ---
 
@@ -74,4 +94,7 @@ flowchart TD
 | `ignore_hashed_classes` | `true` | Set to `false` (`--keep-hashed-classes`) only if class names are deterministic semantic identifiers that look like hashes. |
 | `wanted_seeds` | `[]` | Supply 1–3 known text values from a target record when a page has multiple competing lists (e.g. nav menus vs. product grids). |
 | `labeled_seeds` | `[]` | Supply `slot_name -> values` pairs (`--labeled-seed <k=v>`) to steer container discovery and bind semantic slot names during `fit`. |
+| `fit_mode` | `AUTO` | Set `--mode page` for multi-page detail templates, `--mode list` for strict repeating lists, or `--mode hybrid` with `top_k_regions` (`--top-k` / `--all-regions`) for multi-region pages. |
+| `context` | `NULL` | Pass a custom `eidos_context_t` (`--context <file>`) to override currency prefixes, purchase cues, slot naming maps, or attribute/class filters at runtime. |
+| `enable_css_canonicalization` | `false` | Enable CSS property-signature canonicalization (`--css-canonicalize` / `--css` / `--css-store`) to stabilize extraction when CSS-in-JS or minified class names rotate. |
 | `enable_*` flags | `true` | Feature gates on `eidos_config_t` (`enable_wrapper_contraction`, `enable_dbscan_clustering`, `enable_token_lcs`, `enable_partial_tree_alignment`, `enable_minhash_lsh`, `enable_weighted_stm`, `enable_landmark_anchoring`, `enable_context_propagation`) can be set to `false` to disable individual pipeline stages. |

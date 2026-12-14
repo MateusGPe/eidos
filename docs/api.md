@@ -1,6 +1,6 @@
 # C & C++ API Reference
 
-Eidos exposes a stable C11-compatible ABI in [`include/eidos.h`](../include/eidos.h) and an optional C++20 zero-copy adapter in [`include/eidos_lxq.hpp`](../include/eidos_lxq.hpp) for callers that already hold `lxml2-query` `Document` instances.
+Eidos exposes a stable C11-compatible ABI in [`include/eidos.h`](../include/eidos.h), a Lexbor-gated CSS signature C ABI in [`include/eidos_css.h`](../include/eidos_css.h) (see [CSS Signatures & Canonicalization](css.md)), and an optional C++20 zero-copy adapter in [`include/eidos_lxq.hpp`](../include/eidos_lxq.hpp) for callers that already hold `lxml2-query` `Document` instances.
 
 ---
 
@@ -25,6 +25,13 @@ Include the C ABI header:
 Always initialize configuration with `eidos_default_config()` before overriding fields:
 
 ```c
+typedef enum {
+    EIDOS_FIT_MODE_AUTO   = 0,
+    EIDOS_FIT_MODE_LIST   = 1,
+    EIDOS_FIT_MODE_PAGE   = 2,
+    EIDOS_FIT_MODE_HYBRID = 3
+} eidos_fit_mode_t;
+
 typedef struct {
     const char *slot_name;      /* Target semantic slot name (e.g. "price") */
     const char **values;        /* Example values observed in target slot */
@@ -48,6 +55,16 @@ typedef struct {
     bool enable_weighted_stm;          /* Default: true (tag/attr-weighted DP costs) */
     bool enable_landmark_anchoring;    /* Default: true (bottom-up landmark + Aho-Corasick) */
     bool enable_context_propagation;   /* Default: true (sibling semantic context boost) */
+    eidos_fit_mode_t fit_mode;         /* Default: EIDOS_FIT_MODE_AUTO */
+    uint32_t top_k_regions;            /* Default: 1 (max repeating regions to emit) */
+    bool keep_all_attrs;               /* Default: false (filter analytics/plumbing attrs) */
+    eidos_context_t *context;          /* Default: NULL (use eidos_global_context()) */
+    bool enable_css_canonicalization;  /* Default: false (auto-true if css_buffers/css_store set) */
+    const char **css_buffers;          /* Optional external CSS buffers */
+    const size_t *css_lens;            /* Byte lengths for css_buffers */
+    size_t css_buffers_count;          /* Number of external CSS buffers */
+    const eidos_css_store_t *css_store;/* Optional pre-analyzed reference store */
+    const eidos_css_config_t *css_config; /* Optional CSS config (NULL => defaults) */
 } eidos_config_t;
 
 eidos_config_t eidos_default_config(void);
@@ -64,10 +81,11 @@ All heap-allocated objects returned by Eidos must be freed with their matching d
 | Producer | Type | Destructor |
 | --- | --- | --- |
 | `eidos_fit_html`, `eidos_fit_trees`, `eidos_load_rules_json`, `eidos_bind_slots` | `eidos_model_t *` | `eidos_free_model(model)` |
+| `eidos_context_create` *(not `eidos_global_context()`)* | `eidos_context_t *` | `eidos_context_free(ctx)` |
 | `eidos_doc_parse_html` | `lq_document_t *` | `eidos_doc_free(doc)` |
-| `eidos_extract_html_json`, `eidos_extract_tree_json`, `eidos_extract_html_with_diag`, `eidos_extract_tree_with_diag`, `eidos_distill_html`, `eidos_distill_tree`, `eidos_emit_template`, `eidos_save_rules_json`, `eidos_export_xsel2_spec` | `char *` | `eidos_free_string(str)` |
+| `eidos_extract_html_json`, `eidos_extract_tree_json`, `eidos_extract_html_with_diag`, `eidos_extract_tree_with_diag`, `eidos_extract_*_with_options`, `eidos_extract_*_with_diag_options`, `eidos_distill_html`, `eidos_distill_tree`, `eidos_emit_template`, `eidos_save_rules_json`, `eidos_export_xsel2_spec`, `eidos_context_save_json` | `char *` | `eidos_free_string(str)` |
 
-`eidos_free_model(NULL)`, `eidos_doc_free(NULL)`, and `eidos_free_string(NULL)` are safe no-ops.
+`eidos_free_model(NULL)`, `eidos_context_free(NULL)`, `eidos_context_free(eidos_global_context())`, `eidos_doc_free(NULL)`, and `eidos_free_string(NULL)` are safe no-ops.
 
 ---
 
@@ -123,10 +141,31 @@ char *eidos_extract_html_with_diag(
     const eidos_model_t *model, const char *html, size_t len, const eidos_diag_config_t *diag_cfg);
 char *eidos_extract_tree_with_diag(
     const eidos_model_t *model, const lq_document_t *doc, const eidos_diag_config_t *diag_cfg);
+
+typedef struct {
+    const char **css_buffers;             /* Optional external CSS buffers */
+    const size_t *css_lens;               /* Byte lengths for css_buffers */
+    size_t css_buffers_count;             /* Number of external CSS buffers */
+    const eidos_css_store_t *css_store;   /* Optional reference CSS store override */
+    const eidos_css_config_t *css_config; /* Optional CSS config override */
+    const eidos_diag_config_t *diag_cfg;  /* Optional diag config (for *_with_diag_options) */
+} eidos_extract_options_t;
+
+eidos_extract_options_t eidos_default_extract_options(void);
+
+char *eidos_extract_html_with_options(
+    const eidos_model_t *model, const char *html, size_t len, const eidos_extract_options_t *opts);
+char *eidos_extract_tree_with_options(
+    const eidos_model_t *model, const lq_document_t *doc, const eidos_extract_options_t *opts);
+char *eidos_extract_html_with_diag_options(
+    const eidos_model_t *model, const char *html, size_t len, const eidos_extract_options_t *opts);
+char *eidos_extract_tree_with_diag_options(
+    const eidos_model_t *model, const lq_document_t *doc, const eidos_extract_options_t *opts);
 ```
 
 - `eidos_extract_*_json`: Returns `{"records":[...]}`.
 - `eidos_extract_*_with_diag`: Returns `{"records":[...],"diagnostics":{...}}` with container anchor health, SimHash drift, per-slot fill rate & type conformance, cardinality delta, and deterministic Exam Gate verdicts (`healthy`, `failed_gates`). Free with `eidos_free_string()`.
+- `eidos_extract_*_with_options` / `eidos_extract_*_with_diag_options`: Same extraction behavior with optional CSS canonicalization overrides (`css_buffers`, `css_store`, `css_config`) and `diag_cfg`.
 
 ### Semantic Slot Binding & DOM Distillation
 
@@ -143,6 +182,13 @@ typedef struct {
     size_t max_output_bytes;             /* Default: 16384 */
     bool ignore_hashed_classes;          /* Default: true */
     eidos_distill_format_t format;       /* Default: EIDOS_DISTILL_HTML */
+    eidos_context_t *context;            /* Default: NULL (use eidos_global_context()) */
+    bool enable_css_canonicalization;    /* Default: false (auto-true if css_buffers/css_store set) */
+    const char **css_buffers;            /* Optional external CSS buffers */
+    const size_t *css_lens;              /* Byte lengths for css_buffers */
+    size_t css_buffers_count;            /* Number of external CSS buffers */
+    const eidos_css_store_t *css_store;  /* Optional reference CSS store */
+    const eidos_css_config_t *css_config;/* Optional CSS config (NULL => defaults) */
 } eidos_distill_config_t;
 
 eidos_model_t *eidos_bind_slots(const eidos_model_t *model, const char *mapping_json, size_t len);
@@ -179,6 +225,55 @@ eidos_model_t *eidos_load_rules_json(const char *rules_json, size_t len);
 - `eidos_save_rules_json`: Serializes the compiled model to versioned JSON.
 - `eidos_load_rules_json`: Deserializes and validates a `rules.json` buffer; returns `NULL` on invalid JSON.
 - `eidos_export_xsel2_spec`: Exports a runnable `xsel2` DSL pipeline.
+
+---
+
+## RuntimeContext (`eidos_context_t`)
+
+`eidos_context_t` provides thread-safe, runtime-loadable heuristics for currency prefixes, purchase cues, slot naming, analytics/plumbing attribute filtering, transient/hashed class filters, custom `SlotType` regexes, and CSS obfuscation classifier tuning. When `cfg.context` is `NULL`, Eidos uses the process-wide `eidos_global_context()`.
+
+### C API
+
+```c
+eidos_context_t *eidos_global_context(void);
+eidos_context_t *eidos_context_create(void);
+void eidos_context_free(eidos_context_t *ctx);
+void eidos_context_reset(eidos_context_t *ctx);
+
+bool eidos_context_load_json(eidos_context_t *ctx, const char *json, size_t len, bool merge);
+char *eidos_context_save_json(const eidos_context_t *ctx);
+
+bool eidos_context_set_list(
+    eidos_context_t *ctx, const char *key, const char *const *items, size_t count);
+bool eidos_context_add_list_item(eidos_context_t *ctx, const char *key, const char *item);
+bool eidos_context_set_map_entry(
+    eidos_context_t *ctx, const char *map_key, const char *entry_key, const char *entry_val);
+bool eidos_context_set_float(eidos_context_t *ctx, const char *key, float val);
+bool eidos_context_set_uint(eidos_context_t *ctx, const char *key, uint32_t val);
+```
+
+- `merge = true` in `eidos_context_load_json` overrides only the keys present in `json`; `merge = false` resets omitted lists/maps while keeping scalar thresholds at safe defaults.
+
+### Context JSON Keys
+
+| Category | Keys |
+| --- | --- |
+| **Type inference & currency** | `currency_prefixes` (list), `type_inference_min_ratio` (float, default `0.70`), `type_pattern_regexes` (map of `SlotType` -> regex list) |
+| **Domain semantic cues** | `purchase_cues` (list), `purchase_cue_regexes` (list), `non_price_number_exclusions` (list), `non_price_number_exclusion_regexes` (list) |
+| **Slot naming** | `generic_classes` (list), `utility_class_prefixes` (list), `non_semantic_class_prefixes` (list), `non_semantic_exact_classes` (list), `non_semantic_class_regexes` (list), `tag_slot_names` (map), `type_slot_names` (map), `default_slot_name` (string, default `"slot"`) |
+| **Attribute & class filters** | `plumbing_exact_attrs` (list), `analytics_attr_prefixes` (list), `analytics_attr_regexes` (list), `transient_state_classes` (list), `transient_state_class_prefixes` (list), `transient_state_class_substrings` (list), `transient_state_class_regexes` (list), `hashed_class_regexes` (list) |
+| **CSS classifier tuning** | `css_short_semantic_tokens` (list), `css_semantic_prefixes` (list), `css_hash_prefixes` (list), `css_semantic_bigrams` (list), `css_obfuscation_threshold` (float, default `0.70`), `css_min_hash_length` (uint, default `5`), `css_max_utility_length` (uint, default `4`) |
+
+### Context JSON Example
+
+```json
+{
+  "currency_prefixes": ["R$", "$", "€", "£"],
+  "purchase_cues": ["add to cart", "buy now", "comprar"],
+  "tag_slot_names": {"img": "image", "a": "link"},
+  "type_inference_min_ratio": 0.70
+}
+```
 
 ---
 

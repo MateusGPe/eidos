@@ -14,8 +14,10 @@ Eidos is a C++20 library (with a C ABI, standalone CLI, Python bindings, and Web
 ## Features
 
 - **Zero-LLM, deterministic schema induction** using structural Merkle hashing, 64-bit SimHash clustering, Suffix Array + LCP repeating-region discovery, and Simple Tree Matching (STM) alignment.
-- **Resilient to noisy CSS** with automatic filtering of CSS-in-JS / CSS Module / Tailwind arbitrary hashed classes (configurable via `--keep-hashed-classes` / `ignore_hashed_classes`).
+- **Resilient to noisy CSS** with automatic filtering of CSS-in-JS / CSS Module / Tailwind arbitrary hashed classes (configurable via `--keep-hashed-classes` / `ignore_hashed_classes`), plus optional **CSS property signature canonicalization** (`eidos css`, `eidos_css.h`) when built with the Lexbor backend.
 - **Entropy-based boilerplate pruning** (`min_slot_entropy`) and semantic slot type inference (`TEXT`, `NUMBER`, `CURRENCY`, `URL`, `ISO_DATE`, `CLASS_LIST`).
+- **Runtime-configurable heuristics** via `eidos_context_t` (`--context <file>`, `Context` / `EidosContext`) for domain-specific currency prefixes, purchase cues, non-semantic/transient class filters, and custom `SlotType` regexes without recompiling.
+- **Multi-region & page-mode induction** (`--mode auto|list|page|hybrid`, `--top-k`, `--all-regions`) supporting repeating lists, multi-page detail templates, and hybrid pages.
 - **Optional seed guidance & slot binding** (`--seed` / `wanted_seeds`, `--labeled-seed` / `labeled_seeds`, and `eidos bind`) to steer container discovery and bind semantic slot names and `required` flags.
 - **Deterministic drift diagnostics & Exam Gates** (`--diagnostics` / `--strict`, `eidos_extract_*_with_diag`) to detect missing containers, SimHash drift, and slot fill/type violations.
 - **Token-minimized DOM distillation** (`eidos distill`, `eidos_distill_*`) to collapse repeating structures into compact HTML or JSON digests.
@@ -76,13 +78,32 @@ eidos extract --help
 | `EIDOS_BUILD_WASM` | `OFF` | Build WebAssembly module (auto-enabled under Emscripten) |
 | `EIDOS_SANITIZE` | `OFF` | Enable AddressSanitizer and UndefinedBehaviorSanitizer |
 | `EIDOS_SUPPRESS_THIRD_PARTY_WARNINGS` | `ON` | Suppress compiler warnings in third-party dependencies |
+| `EIDOS_ENABLE_RE2` | `ON` | Enable RE2 regex support in filters and pattern detectors |
+| `EIDOS_ENABLE_UTF8PROC` | `ON` | Enable `utf8proc` UTF-8 normalization and case-folding |
+| `EIDOS_ENABLE_CSS_SIGNATURES` | `ON` (Lexbor) / `OFF` (libxml2) | Build Lexbor-gated CSS property signature & canonicalization submodule (`eidos_css`) |
 | `LXML2_QUERY_BACKEND` | `LEXBOR` | DOM parser backend for `lxml2-query`: `LEXBOR` or `LIBXML2` |
+
+> **Note:** `EIDOS_ENABLE_CSS_SIGNATURES` requires `LXML2_QUERY_BACKEND=LEXBOR` (configuring with `LIBXML2` and `EIDOS_ENABLE_CSS_SIGNATURES=ON` is a CMake error).
+
+### Sanitizers & Benchmarks
+
+```bash
+# Sanitizer build (ASan + UBSan)
+cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DEIDOS_SANITIZE=ON
+cmake --build build-asan --parallel
+ctest --test-dir build-asan --output-on-failure
+
+# Performance benchmarks
+cmake --build build --target eidos_bench --parallel
+./build/bin/eidos_bench
+```
 
 ---
 
 ## Documentation
 
-- **[CLI Reference](docs/cli.md)** — Subcommands, flags, defaults, stdin/stdout piping, and exit codes.
-- **[C & C++ API Reference](docs/api.md)** — `eidos.h` C ABI, `eidos_lxq.hpp` zero-copy `Document` adapter, memory ownership, and configuration tuning.
-- **[Python & WebAssembly Bindings](docs/bindings.md)** — Building and using `eidos_py` and `eidos_wasm`.
-- **[Architecture & Algorithms](docs/architecture.md)** — FlatDOM arena, Merkle/SimHash fingerprinting, MDR clustering, STM alignment, slot classification, and tuning guide.
+- **[CLI Reference](docs/cli.md)** — Subcommands (`fit`, `extract`, `bind`, `distill`, `template`, `export-xsel2`, `css`), flags, defaults, JSON payloads, and exit codes.
+- **[C & C++ API Reference](docs/api.md)** — `eidos.h` C ABI, `RuntimeContext` (`eidos_context_t`), `eidos_lxq.hpp` zero-copy `Document` adapter, memory ownership, and extraction options.
+- **[CSS Signatures & Canonicalization](docs/css.md)** — `eidos_css.h` / `eidos_css.hpp` API, `eidos css` CLI, property-signature grouping, and HTML class canonicalization.
+- **[Python & WebAssembly Bindings](docs/bindings.md)** — Building and using `eidos_py` and `eidos_wasm` (including `Context` and CSS canonicalization).
+- **[Architecture & Algorithms](docs/architecture.md)** — Modular `src/` layout, FlatDOM arena, Merkle/SimHash fingerprinting, MDR clustering, STM alignment, slot classification, and tuning guide.

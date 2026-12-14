@@ -19,15 +19,24 @@ cmake --build build-py --target eidos_py --parallel
 
 Module `eidos_py` exposes:
 
-- **`fit_html(html_docs, similarity_threshold=0.65, simhash_max_hamming=12, ignore_hashed_classes=True, min_slot_entropy=0.05, wanted_seeds=[], labeled_seeds={}) -> Model`**
+- **`Context()`**: Runtime heuristics context (`Context.global_context()` returns the process-wide global context).
+  - `load_json(json: str, merge: bool = True) -> bool`
+  - `save_json() -> str`
+  - `reset() -> None`
+  - `set_list(key: str, items: list[str]) -> bool`
+  - `add_list_item(key: str, item: str) -> bool`
+  - `set_map_entry(map_key: str, key: str, value: str) -> bool`
+  - `set_float(key: str, value: float) -> bool`
+  - `set_uint(key: str, value: int) -> bool`
+- **`fit_html(html_docs, similarity_threshold=0.65, simhash_max_hamming=12, ignore_hashed_classes=True, min_slot_entropy=0.05, wanted_seeds=[], labeled_seeds={}, context=None, enable_css_canonicalization=False, css_buffers=[], css_store_json="") -> Model`**
   Induces a `Model` from a list of HTML strings. Raises `RuntimeError` if induction fails.
-- **`distill_html(html, top_k_containers=3, max_instances_per_container=2, max_text_chars=120, max_output_bytes=16384, ignore_hashed_classes=True, format="html") -> str`**
+- **`distill_html(html, top_k_containers=3, max_instances_per_container=2, max_text_chars=120, max_output_bytes=16384, ignore_hashed_classes=True, format="html", context=None, enable_css_canonicalization=False, css_buffers=[], css_store_json="") -> str`**
   Distills `html` into a compact structural HTML or JSON digest.
 - **`load_rules_json(rules_json: str) -> Model`**
   Loads a serialized `rules.json` string into a `Model`. Raises `RuntimeError` if invalid.
-- **`Model.extract_html_json(html: str) -> str`**
+- **`Model.extract_html_json(html: str, css_buffers=[], css_store_json="") -> str`**
   Extracts records from `html` and returns a JSON string `{"records": [...]}`.
-- **`Model.extract_html_with_diagnostics(html: str, min_required_fill_rate=0.90, min_type_conformance=0.80, max_simhash_hamming=0, min_record_count=1, max_cardinality_drop_ratio=0.0) -> str`**
+- **`Model.extract_html_with_diagnostics(html: str, min_required_fill_rate=0.90, min_type_conformance=0.80, max_simhash_hamming=0, min_record_count=1, max_cardinality_drop_ratio=0.0, css_buffers=[], css_store_json="") -> str`**
   Extracts records alongside telemetry and Exam Gate verdicts (`{"records":[...],"diagnostics":{...}}`).
 - **`Model.bind_slots(mapping_json: str) -> Model`**
   Returns a new immutable `Model` with renamed slots and `required`/`optional` flags.
@@ -42,12 +51,24 @@ Module `eidos_py` exposes:
 
 ```python
 import json
+from pathlib import Path
 import eidos_py
 
-train_html = Path("train.html").read_text(encoding="utf-8")
-model = eidos_py.fit_html([train_html], similarity_threshold=0.65)
+ctx = eidos_py.Context()
+ctx.load_json(json.dumps({"currency_prefixes": ["R$", "$"]}))
 
-result = json.loads(model.extract_html_json(Path("test.html").read_text(encoding="utf-8")))
+train_html = Path("train.html").read_text(encoding="utf-8")
+css = Path("styles.css").read_text(encoding="utf-8")
+
+model = eidos_py.fit_html(
+    [train_html],
+    similarity_threshold=0.65,
+    context=ctx,
+    enable_css_canonicalization=True,
+    css_buffers=[css],
+)
+
+result = json.loads(model.extract_html_json(Path("test.html").read_text(encoding="utf-8"), css_buffers=[css]))
 print(result["records"])
 
 rules = model.save_rules_json()
@@ -75,12 +96,23 @@ This produces a modularized Emscripten bundle exporting `createEidosModule` (`-s
 Embind exports:
 
 - **`StringList`** (`std::vector<std::string>`)
+- **`EidosContext`**: Runtime heuristics context.
+  - `new Module.EidosContext()`
+  - `loadJson(json: string, merge: boolean) -> boolean`
+  - `saveJson() -> string`
+  - `reset() -> void`
 - **`fitHtmlBatch(html_docs: StringList) -> EidosModel`**
   Fits a model using `eidos_default_config()`.
+- **`fitHtmlBatchWithContext(html_docs: StringList, ctx: EidosContext | null) -> EidosModel`**
+- **`fitHtmlBatchWithCss(html_docs: StringList, css_buffers: StringList, enable_css_canonicalization: boolean, ctx: EidosContext | null) -> EidosModel`**
 - **`distillHtml(html: string, format: string) -> string`**
   Distills `html` (`"html"` or `"json"`).
+- **`distillHtmlWithContext(html: string, format: string, ctx: EidosContext | null) -> string`**
+- **`distillHtmlWithCss(html: string, format: string, css_buffers: StringList, enable_css_canonicalization: boolean, ctx: EidosContext | null) -> string`**
 - **`EidosModel.extractHtmlJson(html: string) -> string`**
   Returns JSON `{"records": [...]}` (falls back to `'{"records":[]}'` on failure).
+- **`EidosModel.extractHtmlWithCss(html: string, css_buffers: StringList) -> string`**
+  Extracts records with CSS property-signature canonicalization enabled.
 - **`EidosModel.extractHtmlWithDiagnostics(html: string) -> string`**
   Returns JSON `{"records":[...],"diagnostics":{...}}`.
 - **`EidosModel.bindSlots(mappingJson: string) -> EidosModel`**
@@ -96,13 +128,21 @@ Embind exports:
 import createEidosModule from "./eidos_wasm.js";
 
 const Module = await createEidosModule();
+const ctx = new Module.EidosContext();
+ctx.loadJson(JSON.stringify({ currency_prefixes: ["R$", "$"] }), true);
+
 const docs = new Module.StringList();
 docs.push_back(trainHtml);
 
-const model = Module.fitHtmlBatch(docs);
-const json = JSON.parse(model.extractHtmlJson(testHtml));
+const css = new Module.StringList();
+css.push_back(stylesCss);
+
+const model = Module.fitHtmlBatchWithCss(docs, css, true, ctx);
+const json = JSON.parse(model.extractHtmlWithCss(testHtml, css));
 console.log(json.records);
 
 model.delete();
+css.delete();
 docs.delete();
+ctx.delete();
 ```
