@@ -145,3 +145,84 @@ TEST_CASE("wanted_seeds protects low-entropy slot from boilerplate pruning", "[c
     REQUIRE(schema.children[0].text_slot_id >= 0);
     REQUIRE(slots.size() >= 2);
 }
+
+TEST_CASE("Intra-node token LCS strips static affixes and infers micro-slot types", "[classifier]") {
+    const std::string html =
+        "<section class=\"feed\">"
+        "  <article class=\"post\"><h3>Alpha</h3>"
+        "    <span class=\"pub\">Published on 2026-10-12</span>"
+        "    <span class=\"deal\">R$ 199,90 a vista</span>"
+        "  </article>"
+        "  <article class=\"post\"><h3>Beta</h3>"
+        "    <span class=\"pub\">Published on 2026-11-15</span>"
+        "    <span class=\"deal\">R$ 249,00 a vista</span>"
+        "  </article>"
+        "</section>";
+
+    Document doc;
+    REQUIRE(doc.parseMemory(html));
+    eidos::StringInterner interner;
+    eidos::FlatDom dom;
+    REQUIRE(eidos::ingest_document(doc, interner, dom));
+    eidos::compute_merkle_hashes(dom);
+    eidos::compute_simhashes(dom, interner, true);
+    std::vector<eidos::FlatDom> doms;
+    doms.push_back(std::move(dom));
+
+    const auto cand = eidos::discover_records(doms, interner, eidos::MdrConfig{});
+    REQUIRE(cand.has_value());
+
+    // Off: falls back to TEXT
+    eidos::SchemaNode schema_off = eidos::align_records(doms, interner, *cand, true);
+    eidos::ClassifierConfig off_cfg;
+    off_cfg.enable_token_lcs = false;
+    const auto slots_off = eidos::classify_schema(schema_off, interner, off_cfg, 2);
+    REQUIRE(slots_off[static_cast<size_t>(schema_off.children[1].text_slot_id)].inferred_type == eidos::SlotType::TEXT);
+    REQUIRE(slots_off[static_cast<size_t>(schema_off.children[2].text_slot_id)].inferred_type == eidos::SlotType::TEXT);
+
+    // On: strips "Published on " and " a vista", inferring ISO_DATE and CURRENCY
+    eidos::SchemaNode schema_on = eidos::align_records(doms, interner, *cand, true);
+    eidos::ClassifierConfig on_cfg;
+    on_cfg.enable_token_lcs = true;
+    const auto slots_on = eidos::classify_schema(schema_on, interner, on_cfg, 2);
+    REQUIRE(schema_on.children[1].text_prefix_strip == "Published on ");
+    REQUIRE(schema_on.children[1].text_suffix_strip.empty());
+    REQUIRE(slots_on[static_cast<size_t>(schema_on.children[1].text_slot_id)].inferred_type == eidos::SlotType::ISO_DATE);
+
+    REQUIRE(schema_on.children[2].text_prefix_strip.empty());
+    REQUIRE(schema_on.children[2].text_suffix_strip == " a vista");
+    REQUIRE(slots_on[static_cast<size_t>(schema_on.children[2].text_slot_id)].inferred_type == eidos::SlotType::CURRENCY);
+}
+
+TEST_CASE("Semantic context propagation disambiguates NUMBER near buy/cart cues as CURRENCY", "[classifier]") {
+    const std::string html =
+        "<section class=\"grid\">"
+        "  <article class=\"card\"><h3>Alpha</h3><span class=\"val\">199.90</span><button>Add to Cart</button></article>"
+        "  <article class=\"card\"><h3>Beta</h3><span class=\"val\">249.50</span><button>Add to Cart</button></article>"
+        "</section>";
+
+    Document doc;
+    REQUIRE(doc.parseMemory(html));
+    eidos::StringInterner interner;
+    eidos::FlatDom dom;
+    REQUIRE(eidos::ingest_document(doc, interner, dom));
+    eidos::compute_merkle_hashes(dom);
+    eidos::compute_simhashes(dom, interner, true);
+    std::vector<eidos::FlatDom> doms;
+    doms.push_back(std::move(dom));
+
+    const auto cand = eidos::discover_records(doms, interner, eidos::MdrConfig{});
+    REQUIRE(cand.has_value());
+
+    eidos::SchemaNode schema_off = eidos::align_records(doms, interner, *cand, true);
+    eidos::ClassifierConfig off_cfg;
+    off_cfg.enable_context_propagation = false;
+    const auto slots_off = eidos::classify_schema(schema_off, interner, off_cfg, 2);
+    REQUIRE(slots_off[static_cast<size_t>(schema_off.children[1].text_slot_id)].inferred_type == eidos::SlotType::NUMBER);
+
+    eidos::SchemaNode schema_on = eidos::align_records(doms, interner, *cand, true);
+    eidos::ClassifierConfig on_cfg;
+    on_cfg.enable_context_propagation = true;
+    const auto slots_on = eidos::classify_schema(schema_on, interner, on_cfg, 2);
+    REQUIRE(slots_on[static_cast<size_t>(schema_on.children[1].text_slot_id)].inferred_type == eidos::SlotType::CURRENCY);
+}

@@ -124,9 +124,31 @@ void record_observations(
     }
 }
 
+bool is_semantic_attr_name(std::string_view name) noexcept {
+    return name == "id" || name == "href" || name == "src" || name == "itemprop" ||
+           name == "data-testid" || name == "aria-label" || name == "role" ||
+           name == "name" || name == "datetime" || name == "content";
+}
+
+bool is_ascii_blank_sv(std::string_view s) noexcept {
+    for (unsigned char c : s) {
+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f' && c != '\v') {
+            return false;
+        }
+    }
+    return true;
+}
+
+uint32_t maybe_unwrap(const FlatDom &dom, uint32_t node_idx,
+                      const StringInterner &interner, bool enable_unwrap) noexcept {
+    return enable_unwrap ? unwrap_transparent(dom, node_idx, interner) : node_idx;
+}
+
 SchemaNode build_prototype_recursive(
     const FlatDom &dom, uint32_t node_idx,
-    const StringInterner &interner, bool is_optional) {
+    const StringInterner &interner, bool is_optional,
+    bool enable_unwrap = false) {
+    node_idx = maybe_unwrap(dom, node_idx, interner, enable_unwrap);
     const FlatNode &fn = dom.nodes[node_idx];
     SchemaNode s;
     s.tag_id = fn.tag_id;
@@ -137,7 +159,7 @@ SchemaNode build_prototype_recursive(
          c != EIDOS_NO_NODE;
          c = dom.nodes[c].next_sibling_idx) {
         if (dom.nodes[c].kind == FlatNodeKind::ELEMENT) {
-            s.children.push_back(build_prototype_recursive(dom, c, interner, is_optional));
+            s.children.push_back(build_prototype_recursive(dom, c, interner, is_optional, enable_unwrap));
         }
     }
     return s;
@@ -165,6 +187,32 @@ bool prototype_children_compatible(const SchemaNode &a, const SchemaNode &b) {
         }
     }
     return true;
+}
+
+std::vector<size_t> order_instances_by_completeness(const std::vector<FlatDom> &doms,
+                                                  const ContainerCandidate &cand) {
+    const size_t n = cand.instances.size();
+    std::vector<size_t> order(n);
+    std::iota(order.begin(), order.end(), 0);
+    if (n <= 1) {
+        return order;
+    }
+    auto inst_size = [&](size_t idx) -> uint32_t {
+        uint32_t sz = 0;
+        const auto &inst = cand.instances[idx];
+        for (uint32_t r : inst.root_node_indices) {
+            sz += doms[inst.doc_idx].nodes[r].subtree_size;
+        }
+        return sz;
+    };
+    std::vector<uint32_t> sizes(n);
+    for (size_t i = 0; i < n; ++i) {
+        sizes[i] = inst_size(i);
+    }
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        return sizes[a] > sizes[b];
+    });
+    return order;
 }
 
 size_t select_centroid_index(const std::vector<FlatDom> &doms,
@@ -227,14 +275,48 @@ size_t select_centroid_index(const std::vector<FlatDom> &doms,
     return best_idx;
 }
 
-// Returns packed score = node_matches * 1024 + class_overlap_bonus
+int32_t node_match_weight(const SchemaNode &schema, const FlatDom &dom,
+                          uint32_t node_idx, const StringInterner *interner,
+                          bool enable_weighted_stm) noexcept {
+    if (!enable_weighted_stm) {
+        return 1024;
+    }
+    const std::string_view tag = schema.tag_name;
+    int32_t w = 1024;
+    if (tag == "a" || tag == "img" || tag == "time" ||
+        tag == "h1" || tag == "h2" || tag == "h3" ||
+        tag == "h4" || tag == "h5" || tag == "h6" ||
+        tag == "data" || tag == "price" || tag == "strong" || tag == "em") {
+        w = 1536;
+    } else if (tag == "div" || tag == "span") {
+        w = 512;
+    }
+    if (interner != nullptr) {
+        const FlatNode &fn = dom.nodes[node_idx];
+        for (uint16_t a = 0; a < fn.attr_span_len; ++a) {
+            const std::string_view an = interner->resolve(dom.attrs[fn.attr_span_offset + a].name_id);
+            if (an == "href" || an == "src" || an == "itemprop" || an == "datetime") {
+                w += 256;
+                break;
+            }
+        }
+    }
+    return w;
+}
+
+// Returns packed score = node_matches * weight + class_overlap_bonus
 int32_t stm_score_internal(
     const SchemaNode &schema,
     const FlatDom &dom,
     uint32_t node_idx,
     const StringInterner *interner,
     bool ignore_hashed,
+    bool enable_unwrap,
+    bool enable_weighted_stm,
     StmWorkspace &ws) {
+    if (interner != nullptr) {
+        node_idx = maybe_unwrap(dom, node_idx, *interner, enable_unwrap);
+    }
     int32_t overlap = 0;
     if (interner != nullptr) {
         if (!nodes_can_align(schema, dom, node_idx, *interner, ignore_hashed, overlap)) {
@@ -250,16 +332,17 @@ int32_t stm_score_internal(
          c != EIDOS_NO_NODE;
          c = dom.nodes[c].next_sibling_idx) {
         if (dom.nodes[c].kind == FlatNodeKind::ELEMENT) {
-            ws.child_buf.push_back(c);
+            ws.child_buf.push_back(interner != nullptr ? maybe_unwrap(dom, c, *interner, enable_unwrap) : c);
         }
     }
     const size_t n = ws.child_buf.size() - child_base;
     ws.child_top = ws.child_buf.size();
 
+    const int32_t self_weight = node_match_weight(schema, dom, node_idx, interner, enable_weighted_stm);
     if (m == 0 || n == 0) {
         ws.child_top = child_base;
         ws.child_buf.resize(child_base);
-        return 1024 + std::min<int32_t>(overlap, 64);
+        return self_weight + std::min<int32_t>(overlap, 64);
     }
 
     const size_t rows = m + 1;
@@ -283,7 +366,7 @@ int32_t stm_score_internal(
         for (size_t j = 1; j <= n; ++j) {
             const uint32_t t_child = ws.child_buf[child_base + j - 1];
             const int32_t sub = stm_score_internal(
-                schema.children[i - 1], dom, t_child, interner, ignore_hashed, ws);
+                schema.children[i - 1], dom, t_child, interner, ignore_hashed, enable_unwrap, enable_weighted_stm, ws);
             const int32_t diag = ws.dp_buf[dp_base + (i - 1) * cols + (j - 1)] + sub;
             const int32_t up = ws.dp_buf[dp_base + (i - 1) * cols + j];
             const int32_t left = ws.dp_buf[dp_base + i * cols + (j - 1)];
@@ -295,7 +378,7 @@ int32_t stm_score_internal(
     ws.dp_top = dp_base;
     ws.child_top = child_base;
     ws.child_buf.resize(child_base);
-    return 1024 + std::min<int32_t>(overlap, 64) + best_sub;
+    return self_weight + std::min<int32_t>(overlap, 64) + best_sub;
 }
 
 void align_subtree_and_record(
@@ -304,6 +387,8 @@ void align_subtree_and_record(
     uint32_t node_idx,
     const StringInterner &interner,
     bool ignore_hashed,
+    bool enable_unwrap,
+    bool enable_weighted_stm,
     bool is_virtual_list,
     const std::vector<uint32_t> *virtual_roots,
     StmWorkspace &ws);
@@ -314,6 +399,8 @@ void align_child_sequences(
     const std::vector<uint32_t> &t_children,
     const StringInterner &interner,
     bool ignore_hashed,
+    bool enable_unwrap,
+    bool enable_weighted_stm,
     StmWorkspace &ws) {
     const size_t m = parent_schema.children.size();
     const size_t n = t_children.size();
@@ -330,7 +417,7 @@ void align_child_sequences(
         for (size_t j = 1; j <= n; ++j) {
             const int32_t sub = stm_score_internal(
                 parent_schema.children[i - 1], dom, t_children[j - 1],
-                &interner, ignore_hashed, ws);
+                &interner, ignore_hashed, enable_unwrap, enable_weighted_stm, ws);
             sub_scores[(i - 1) * n + (j - 1)] = sub;
             const int32_t diag = dp[(i - 1) * cols + (j - 1)] + sub;
             const int32_t up = dp[(i - 1) * cols + j];
@@ -394,7 +481,7 @@ void align_child_sequences(
         if (si != std::numeric_limits<size_t>::max()) {
             align_subtree_and_record(
                 parent_schema.children[si], dom, t_children[tj],
-                interner, ignore_hashed, false, nullptr, ws);
+                interner, ignore_hashed, enable_unwrap, enable_weighted_stm, false, nullptr, ws);
         }
     }
 
@@ -436,12 +523,12 @@ void align_child_sequences(
                 if (nodes_can_align(new_nodes.back(), dom, t_idx, interner, ignore_hashed, overlap)) {
                     new_nodes.back().is_repeating = true;
                     align_subtree_and_record(
-                        new_nodes.back(), dom, t_idx, interner, ignore_hashed, false, nullptr, ws);
+                        new_nodes.back(), dom, t_idx, interner, ignore_hashed, enable_unwrap, enable_weighted_stm, false, nullptr, ws);
                     continue;
                 }
             }
-            SchemaNode added = build_prototype_recursive(dom, t_idx, interner, true);
-            align_subtree_and_record(added, dom, t_idx, interner, ignore_hashed, false, nullptr, ws);
+            SchemaNode added = build_prototype_recursive(dom, t_idx, interner, true, enable_unwrap);
+            align_subtree_and_record(added, dom, t_idx, interner, ignore_hashed, enable_unwrap, enable_weighted_stm, false, nullptr, ws);
             new_nodes.push_back(std::move(added));
         }
         parent_schema.children.insert(
@@ -458,15 +545,18 @@ void align_subtree_and_record(
     uint32_t node_idx,
     const StringInterner &interner,
     bool ignore_hashed,
+    bool enable_unwrap,
+    bool enable_weighted_stm,
     bool is_virtual_list,
     const std::vector<uint32_t> *virtual_roots,
     StmWorkspace &ws) {
     if (is_virtual_list && virtual_roots != nullptr) {
         schema.obs.instance_hits += 1;
-        align_child_sequences(schema, dom, *virtual_roots, interner, ignore_hashed, ws);
+        align_child_sequences(schema, dom, *virtual_roots, interner, ignore_hashed, enable_unwrap, enable_weighted_stm, ws);
         return;
     }
 
+    node_idx = maybe_unwrap(dom, node_idx, interner, enable_unwrap);
     record_observations(schema, dom, node_idx, interner, ignore_hashed);
 
     std::vector<uint32_t> t_children;
@@ -474,17 +564,18 @@ void align_subtree_and_record(
          c != EIDOS_NO_NODE;
          c = dom.nodes[c].next_sibling_idx) {
         if (dom.nodes[c].kind == FlatNodeKind::ELEMENT) {
-            t_children.push_back(c);
+            t_children.push_back(maybe_unwrap(dom, c, interner, enable_unwrap));
         }
     }
-    align_child_sequences(schema, dom, t_children, interner, ignore_hashed, ws);
+    align_child_sequences(schema, dom, t_children, interner, ignore_hashed, enable_unwrap, enable_weighted_stm, ws);
 }
 
 void collapse_initial_prototype_repeats(
     SchemaNode &node, const FlatDom &dom, uint32_t node_idx,
-    const StringInterner &interner, bool ignore_hashed) {
+    const StringInterner &interner, bool ignore_hashed, bool enable_unwrap) {
     // Populate temporary class observations on prototype nodes so compatibility checks see classes
     if (!node.is_virtual_record && node_idx != EIDOS_NO_NODE) {
+        node_idx = maybe_unwrap(dom, node_idx, interner, enable_unwrap);
         node.obs.observed_class_sets.push_back(
             collect_stable_classes(dom, node_idx, interner, ignore_hashed));
     }
@@ -495,12 +586,12 @@ void collapse_initial_prototype_repeats(
              c != EIDOS_NO_NODE;
              c = dom.nodes[c].next_sibling_idx) {
             if (dom.nodes[c].kind == FlatNodeKind::ELEMENT) {
-                elem_children.push_back(c);
+                elem_children.push_back(maybe_unwrap(dom, c, interner, enable_unwrap));
             }
         }
         for (size_t i = 0; i < node.children.size() && i < elem_children.size(); ++i) {
             collapse_initial_prototype_repeats(
-                node.children[i], dom, elem_children[i], interner, ignore_hashed);
+                node.children[i], dom, elem_children[i], interner, ignore_hashed, enable_unwrap);
         }
     }
 
@@ -539,6 +630,67 @@ void finalize_optional_flags(SchemaNode &node, uint32_t parent_hits) noexcept {
 
 } // namespace
 
+bool is_transparent_wrapper(
+    const FlatDom &dom,
+    uint32_t node_idx,
+    const StringInterner &interner) noexcept {
+    if (node_idx >= dom.nodes.size()) {
+        return false;
+    }
+    const FlatNode &fn = dom.nodes[node_idx];
+    if (fn.kind != FlatNodeKind::ELEMENT) {
+        return false;
+    }
+    const std::string_view tag = interner.resolve(fn.tag_id);
+    if (tag != "div" && tag != "span") {
+        return false;
+    }
+    for (uint16_t a = 0; a < fn.attr_span_len; ++a) {
+        const std::string_view aname = interner.resolve(dom.attrs[fn.attr_span_offset + a].name_id);
+        if (is_semantic_attr_name(aname)) {
+            return false;
+        }
+    }
+    uint32_t elem_count = 0;
+    for (uint32_t c = fn.first_child_idx; c != EIDOS_NO_NODE; c = dom.nodes[c].next_sibling_idx) {
+        const FlatNode &ch = dom.nodes[c];
+        if (ch.kind == FlatNodeKind::ELEMENT) {
+            ++elem_count;
+            if (elem_count > 1) {
+                return false;
+            }
+        } else if (ch.kind == FlatNodeKind::TEXT && ch.text_len > 0) {
+            if (!is_ascii_blank_sv(dom.text_view(ch))) {
+                return false;
+            }
+        }
+    }
+    return elem_count == 1;
+}
+
+uint32_t unwrap_transparent(
+    const FlatDom &dom,
+    uint32_t node_idx,
+    const StringInterner &interner) noexcept {
+    uint32_t cur = node_idx;
+    for (int depth = 0; depth < 16 && is_transparent_wrapper(dom, cur, interner); ++depth) {
+        uint32_t next_elem = EIDOS_NO_NODE;
+        for (uint32_t c = dom.nodes[cur].first_child_idx;
+             c != EIDOS_NO_NODE;
+             c = dom.nodes[c].next_sibling_idx) {
+            if (dom.nodes[c].kind == FlatNodeKind::ELEMENT) {
+                next_elem = c;
+                break;
+            }
+        }
+        if (next_elem == EIDOS_NO_NODE) {
+            break;
+        }
+        cur = next_elem;
+    }
+    return cur;
+}
+
 SchemaNode build_schema_prototype(
     const FlatDom &dom,
     uint32_t root_idx,
@@ -553,35 +705,63 @@ int32_t stm_match_score(
     StmWorkspace &ws) {
     ws.reset_cursors();
     ws.child_buf.clear();
-    const int32_t packed = stm_score_internal(schema, dom, node_idx, nullptr, false, ws);
+    const int32_t packed = stm_score_internal(schema, dom, node_idx, nullptr, false, false, false, ws);
     return packed / 1024;
+}
+
+int32_t stm_match_score(
+    const SchemaNode &schema,
+    const FlatDom &dom,
+    uint32_t node_idx,
+    StmWorkspace &ws,
+    const StringInterner *interner,
+    bool enable_weighted_stm) {
+    ws.reset_cursors();
+    ws.child_buf.clear();
+    return stm_score_internal(schema, dom, node_idx, interner, false, false, enable_weighted_stm, ws);
 }
 
 SchemaNode align_records(
     const std::vector<FlatDom> &doms,
     const StringInterner &interner,
     const ContainerCandidate &candidate,
-    bool ignore_hashed_classes) {
+    const AlignerConfig &cfg) {
+    const bool ignore_hashed_classes = cfg.ignore_hashed_classes;
+    const bool enable_unwrap = cfg.enable_wrapper_contraction;
+    const bool enable_weighted = cfg.enable_weighted_stm;
     SchemaNode root;
     if (candidate.instances.empty()) {
         return root;
     }
 
-    const size_t centroid_idx = select_centroid_index(doms, candidate);
-    const RecordInstance &centroid = candidate.instances[centroid_idx];
+    std::vector<size_t> order;
+    if (cfg.enable_partial_tree_alignment) {
+        order = order_instances_by_completeness(doms, candidate);
+    } else {
+        const size_t centroid_idx = select_centroid_index(doms, candidate);
+        order.reserve(candidate.instances.size());
+        order.push_back(centroid_idx);
+        for (size_t idx = 0; idx < candidate.instances.size(); ++idx) {
+            if (idx != centroid_idx) {
+                order.push_back(idx);
+            }
+        }
+    }
+    const size_t seed_idx = order.front();
+    const RecordInstance &centroid = candidate.instances[seed_idx];
     const FlatDom &centroid_dom = doms[centroid.doc_idx];
 
     if (candidate.stride == 1 && centroid.root_node_indices.size() == 1) {
         const uint32_t r_idx = centroid.root_node_indices[0];
-        root = build_prototype_recursive(centroid_dom, r_idx, interner, false);
-        collapse_initial_prototype_repeats(root, centroid_dom, r_idx, interner, ignore_hashed_classes);
+        root = build_prototype_recursive(centroid_dom, r_idx, interner, false, enable_unwrap);
+        collapse_initial_prototype_repeats(root, centroid_dom, r_idx, interner, ignore_hashed_classes, enable_unwrap);
         clear_temp_observations(root);
     } else {
         root.is_virtual_record = true;
         root.tag_name = "__record__";
         for (uint32_t r_idx : centroid.root_node_indices) {
-            SchemaNode child = build_prototype_recursive(centroid_dom, r_idx, interner, false);
-            collapse_initial_prototype_repeats(child, centroid_dom, r_idx, interner, ignore_hashed_classes);
+            SchemaNode child = build_prototype_recursive(centroid_dom, r_idx, interner, false, enable_unwrap);
+            collapse_initial_prototype_repeats(child, centroid_dom, r_idx, interner, ignore_hashed_classes, enable_unwrap);
             clear_temp_observations(child);
             root.children.push_back(std::move(child));
         }
@@ -593,20 +773,17 @@ SchemaNode align_records(
         if (root.is_virtual_record) {
             align_subtree_and_record(
                 root, dom, EIDOS_NO_NODE, interner, ignore_hashed_classes,
-                true, &inst.root_node_indices, ws);
+                enable_unwrap, enable_weighted, true, &inst.root_node_indices, ws);
         } else {
             align_subtree_and_record(
                 root, dom, inst.root_node_indices[0], interner, ignore_hashed_classes,
-                false, nullptr, ws);
+                enable_unwrap, enable_weighted, false, nullptr, ws);
         }
     };
 
-    // Align the centroid instance first so every prototype SchemaNode gets its initial class observations
-    align_one(candidate.instances[centroid_idx]);
-    for (size_t idx = 0; idx < candidate.instances.size(); ++idx) {
-        if (idx != centroid_idx) {
-            align_one(candidate.instances[idx]);
-        }
+    // Align the seed instance first, then remaining instances in order
+    for (size_t idx : order) {
+        align_one(candidate.instances[idx]);
     }
 
     finalize_optional_flags(root, root.obs.instance_hits);

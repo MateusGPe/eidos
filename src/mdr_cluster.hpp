@@ -16,6 +16,8 @@ struct MdrConfig {
     uint8_t simhash_max_hamming = 12;
     bool ignore_hashed_classes = true;
     std::vector<std::string> wanted_seeds;
+    bool enable_dbscan_clustering = true;
+    bool enable_minhash_lsh = true;
 };
 
 struct RecordInstance {
@@ -31,6 +33,12 @@ struct ContainerCandidate {
     bool is_doc_root_fallback = false;
     std::vector<uint32_t> container_node_per_doc;
 };
+
+/// Clusters items by 64-bit SimHash Hamming distance using DBSCAN (returns cluster ID per item, -1 = noise).
+[[nodiscard]] std::vector<int32_t> dbscan_simhash_clusters(
+    std::span<const uint64_t> simhashes,
+    uint8_t eps,
+    size_t min_pts);
 
 /// Builds a Suffix Array over a uint32_t symbol stream in O(M log M).
 [[nodiscard]] std::vector<uint32_t> build_suffix_array(std::span<const uint32_t> seq);

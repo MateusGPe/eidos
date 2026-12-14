@@ -32,6 +32,14 @@ typedef struct {
     size_t wanted_seeds_count;
     const eidos_labeled_seed_t *labeled_seeds; /* Optional semantic name -> example values */
     size_t labeled_seeds_count;
+    bool enable_wrapper_contraction;   /* Default: true (skip pass-through wrappers) */
+    bool enable_dbscan_clustering;     /* Default: true (SimHash Hamming DBSCAN) */
+    bool enable_token_lcs;             /* Default: true (intra-node micro-slot LCS) */
+    bool enable_partial_tree_alignment;/* Default: true (PTA growing seed tree) */
+    bool enable_minhash_lsh;           /* Default: true (LSH/MinHash subtree shingles) */
+    bool enable_weighted_stm;          /* Default: true (tag/attr-weighted DP costs) */
+    bool enable_landmark_anchoring;    /* Default: true (bottom-up landmark + Aho-Corasick) */
+    bool enable_context_propagation;   /* Default: true (sibling semantic context boost) */
 } eidos_config_t;
 
 eidos_config_t eidos_default_config(void);

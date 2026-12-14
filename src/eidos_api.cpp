@@ -151,19 +151,28 @@ eidos_model_t *fit_from_flat_doms(
     mdr_cfg.simhash_max_hamming = cfg.simhash_max_hamming;
     mdr_cfg.ignore_hashed_classes = cfg.ignore_hashed_classes;
     mdr_cfg.wanted_seeds = seeds;
+    mdr_cfg.enable_dbscan_clustering = cfg.enable_dbscan_clustering;
+    mdr_cfg.enable_minhash_lsh = cfg.enable_minhash_lsh;
 
     const auto cand = eidos::discover_records(doms, interner, mdr_cfg);
     if (!cand.has_value() || cand->instances.empty()) {
         return nullptr;
     }
 
-    eidos::SchemaNode schema = eidos::align_records(doms, interner, *cand, cfg.ignore_hashed_classes);
+    eidos::AlignerConfig align_cfg;
+    align_cfg.ignore_hashed_classes = cfg.ignore_hashed_classes;
+    align_cfg.enable_wrapper_contraction = cfg.enable_wrapper_contraction;
+    align_cfg.enable_partial_tree_alignment = cfg.enable_partial_tree_alignment;
+    align_cfg.enable_weighted_stm = cfg.enable_weighted_stm;
+    eidos::SchemaNode schema = eidos::align_records(doms, interner, *cand, align_cfg);
 
     eidos::ClassifierConfig cls_cfg;
     cls_cfg.ignore_hashed_classes = cfg.ignore_hashed_classes;
     cls_cfg.min_slot_entropy = cfg.min_slot_entropy;
     cls_cfg.wanted_seeds = std::move(seeds);
     cls_cfg.labeled_seeds = std::move(labeled);
+    cls_cfg.enable_token_lcs = cfg.enable_token_lcs;
+    cls_cfg.enable_context_propagation = cfg.enable_context_propagation;
 
     std::vector<std::pair<std::string, std::string>> aliases;
     auto slots = eidos::classify_schema(
@@ -174,6 +183,9 @@ eidos_model_t *fit_from_flat_doms(
     compiled->simhash_max_hamming = cfg.simhash_max_hamming;
     compiled->ignore_hashed_classes = cfg.ignore_hashed_classes;
     compiled->min_slot_entropy = cfg.min_slot_entropy;
+    compiled->enable_wrapper_contraction = cfg.enable_wrapper_contraction;
+    compiled->enable_weighted_stm = cfg.enable_weighted_stm;
+    compiled->enable_landmark_anchoring = cfg.enable_landmark_anchoring;
     compiled->stride = cand->stride;
     compiled->is_doc_root_fallback = cand->is_doc_root_fallback;
     compiled->container = eidos::build_container_spec(doms, interner, *cand, cfg.ignore_hashed_classes);
@@ -224,6 +236,14 @@ eidos_config_t eidos_default_config(void) {
     cfg.wanted_seeds_count = 0;
     cfg.labeled_seeds = nullptr;
     cfg.labeled_seeds_count = 0;
+    cfg.enable_wrapper_contraction = true;
+    cfg.enable_dbscan_clustering = true;
+    cfg.enable_token_lcs = true;
+    cfg.enable_partial_tree_alignment = true;
+    cfg.enable_minhash_lsh = true;
+    cfg.enable_weighted_stm = true;
+    cfg.enable_landmark_anchoring = true;
+    cfg.enable_context_propagation = true;
     return cfg;
 }
 

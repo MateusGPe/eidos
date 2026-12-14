@@ -158,3 +158,59 @@ TEST_CASE("Evaluator supports multi-page detail alignment fallback", "[evaluator
 
     eidos_free_model(model);
 }
+
+TEST_CASE("Landmark anchoring with Aho-Corasick survives shifted hierarchy and duplicate text", "[evaluator]") {
+    const std::string train_html = R"(
+      <html><body>
+        <nav><ul><li>Home</li></ul></nav>
+        <div>
+          <div>
+            <section>
+              <h2>Featured Products</h2>
+              <ul>
+                <li><span>Alpha</span><b>$10</b></li>
+                <li><span>Beta</span><b>$20</b></li>
+              </ul>
+            </section>
+          </div>
+        </div>
+      </body></html>
+    )";
+
+    const std::string test_html = R"(
+      <html><body>
+        <div class="cookie-banner">Accept cookies</div>
+        <nav><ul><li>Home</li><li>About</li></ul></nav>
+        <p>Check out Featured Products below!</p>
+        <main>
+          <section>
+            <h2>Featured Products</h2>
+            <ul>
+              <li><span>Gamma</span><b>$30</b></li>
+              <li><span>Delta</span><b>$40</b></li>
+            </ul>
+          </section>
+        </main>
+      </body></html>
+    )";
+
+    const char *train_docs[] = {train_html.data()};
+    const size_t train_lens[] = {train_html.size()};
+
+    eidos_config_t on_cfg = eidos_default_config();
+    on_cfg.enable_landmark_anchoring = true;
+    eidos_model_t *model_on = eidos_fit_html(train_docs, train_lens, 1, &on_cfg);
+    REQUIRE(model_on != nullptr);
+
+    char *out_on = eidos_extract_html_json(model_on, test_html.data(), test_html.size());
+    REQUIRE(out_on != nullptr);
+    const std::string raw_on(out_on);
+    const auto json_on = jsoncons::json::parse(raw_on);
+    eidos_free_string(out_on);
+    REQUIRE(json_on["records"].size() == 2);
+    INFO("Extracted JSON: " << raw_on);
+    REQUIRE(raw_on.find("Gamma") != std::string::npos);
+    REQUIRE(raw_on.find("$30") != std::string::npos);
+
+    eidos_free_model(model_on);
+}

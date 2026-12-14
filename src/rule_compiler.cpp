@@ -22,6 +22,12 @@ jsoncons::json serialize_schema_node(const SchemaNode &n) {
     obj["text_slot_id"] = n.text_slot_id;
     obj["class_slot_id"] = n.class_slot_id;
     obj["static_text"] = n.static_text;
+    if (!n.text_prefix_strip.empty()) {
+        obj["text_prefix_strip"] = n.text_prefix_strip;
+    }
+    if (!n.text_suffix_strip.empty()) {
+        obj["text_suffix_strip"] = n.text_suffix_strip;
+    }
 
     jsoncons::json s_attrs(jsoncons::json_array_arg);
     for (const auto &[k, v] : n.static_attrs) {
@@ -79,6 +85,8 @@ bool deserialize_schema_node(const jsoncons::json &obj,
     out.text_slot_id = obj.get_value_or<int32_t>("text_slot_id", -1);
     out.class_slot_id = obj.get_value_or<int32_t>("class_slot_id", -1);
     out.static_text = obj.get_value_or<std::string>("static_text", "");
+    out.text_prefix_strip = obj.get_value_or<std::string>("text_prefix_strip", "");
+    out.text_suffix_strip = obj.get_value_or<std::string>("text_suffix_strip", "");
 
     if (!valid_slot_id(out.text_slot_id) || !valid_slot_id(out.class_slot_id)) {
         return false;
@@ -268,6 +276,9 @@ jsoncons::json build_canonical_rules_json(const CompiledModel &model) {
     root["simhash_max_hamming"] = model.simhash_max_hamming;
     root["ignore_hashed_classes"] = model.ignore_hashed_classes;
     root["min_slot_entropy"] = model.min_slot_entropy;
+    root["enable_wrapper_contraction"] = model.enable_wrapper_contraction;
+    root["enable_weighted_stm"] = model.enable_weighted_stm;
+    root["enable_landmark_anchoring"] = model.enable_landmark_anchoring;
     root["stride"] = model.stride;
     root["is_doc_root_fallback"] = model.is_doc_root_fallback;
 
@@ -294,6 +305,18 @@ jsoncons::json build_canonical_rules_json(const CompiledModel &model) {
         apath.push_back(std::move(s_obj));
     }
     cont["anchor_path"] = std::move(apath);
+    if (model.container.landmark.valid) {
+        const auto &lm = model.container.landmark;
+        jsoncons::json lm_j(jsoncons::json_object_arg);
+        lm_j["tag_name"] = lm.tag_name;
+        if (!lm.required_id.empty()) lm_j["required_id"] = lm.required_id;
+        if (!lm.attr_name.empty()) lm_j["attr_name"] = lm.attr_name;
+        if (!lm.attr_value.empty()) lm_j["attr_value"] = lm.attr_value;
+        if (!lm.text.empty()) lm_j["text"] = lm.text;
+        lm_j["lca_up_steps"] = lm.lca_up_steps;
+        lm_j["down_tags"] = lm.down_tags;
+        cont["landmark"] = std::move(lm_j);
+    }
     root["container"] = std::move(cont);
 
     root["record_schema"] = serialize_schema_node(model.record_schema);
@@ -379,6 +402,9 @@ std::unique_ptr<CompiledModel> load_rules_json(std::string_view rules_json) {
         model->simhash_max_hamming = root.get_value_or<uint8_t>("simhash_max_hamming", 12);
         model->ignore_hashed_classes = root.get_value_or<bool>("ignore_hashed_classes", true);
         model->min_slot_entropy = root.get_value_or<float>("min_slot_entropy", 0.05f);
+        model->enable_wrapper_contraction = root.get_value_or<bool>("enable_wrapper_contraction", true);
+        model->enable_weighted_stm = root.get_value_or<bool>("enable_weighted_stm", true);
+        model->enable_landmark_anchoring = root.get_value_or<bool>("enable_landmark_anchoring", true);
         model->stride = root.get_value_or<uint32_t>("stride", 1);
         if (model->stride == 0) {
             return nullptr;
@@ -446,6 +472,23 @@ std::unique_ptr<CompiledModel> load_rules_json(std::string_view rules_json) {
                 }
                 model->container.anchor_path.push_back(std::move(st));
             }
+        }
+        if (cont_j.contains("landmark") && cont_j["landmark"].is_object()) {
+            const auto &lm_j = cont_j["landmark"];
+            LandmarkAnchor lm;
+            lm.tag_name = lm_j.get_value_or<std::string>("tag_name", "");
+            lm.required_id = lm_j.get_value_or<std::string>("required_id", "");
+            lm.attr_name = lm_j.get_value_or<std::string>("attr_name", "");
+            lm.attr_value = lm_j.get_value_or<std::string>("attr_value", "");
+            lm.text = lm_j.get_value_or<std::string>("text", "");
+            lm.lca_up_steps = lm_j.get_value_or<uint32_t>("lca_up_steps", 0);
+            if (lm_j.contains("down_tags") && lm_j["down_tags"].is_array()) {
+                for (const auto &dt : lm_j["down_tags"].array_range()) {
+                    if (dt.is_string()) lm.down_tags.push_back(dt.as<std::string>());
+                }
+            }
+            lm.valid = !lm.tag_name.empty() && (!lm.text.empty() || !lm.attr_value.empty());
+            model->container.landmark = std::move(lm);
         }
 
         if (!deserialize_schema_node(root["record_schema"], model->slots.size(), model->record_schema)) {

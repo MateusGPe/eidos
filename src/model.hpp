@@ -17,11 +17,23 @@ struct AnchorStep {
     int32_t sibling_index_fallback = -1;
 };
 
+struct LandmarkAnchor {
+    bool valid = false;
+    std::string tag_name;
+    std::string required_id;
+    std::string attr_name;
+    std::string attr_value;
+    std::string text;
+    uint32_t lca_up_steps = 0;
+    std::vector<std::string> down_tags;
+};
+
 struct ContainerSpec {
     std::string tag_name;
     std::vector<std::string> static_classes;
     std::vector<std::pair<std::string, std::string>> static_attrs;
     std::vector<AnchorStep> anchor_path;
+    LandmarkAnchor landmark;
 };
 
 struct ModelBaseline {
@@ -44,6 +56,9 @@ struct CompiledModel {
     uint8_t simhash_max_hamming = 12;
     bool ignore_hashed_classes = true;
     float min_slot_entropy = 0.05f;
+    bool enable_wrapper_contraction = true;
+    bool enable_weighted_stm = true;
+    bool enable_landmark_anchoring = true;
 
     uint32_t stride = 1;
     bool is_doc_root_fallback = false;

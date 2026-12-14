@@ -1,6 +1,7 @@
 #include "fingerprint.hpp"
 
 #include <array>
+#include <limits>
 #include <vector>
 
 namespace eidos {
@@ -231,6 +232,72 @@ void compute_simhashes(FlatDom &dom, const StringInterner &interner, bool ignore
         }
         dom.nodes[u].simhash = sig;
     }
+}
+
+MinHashSig compute_subtree_minhash(
+    const FlatDom &dom,
+    uint32_t root_idx,
+    const StringInterner &interner,
+    bool ignore_hashed_classes) {
+    MinHashSig sig;
+    sig.fill(std::numeric_limits<uint32_t>::max());
+    if (root_idx >= dom.nodes.size()) {
+        return sig;
+    }
+
+    auto feed_shingle = [&](uint64_t sh) noexcept {
+        for (size_t k = 0; k < sig.size(); ++k) {
+            const uint64_t h = mix64(sh ^ (static_cast<uint64_t>(k + 1) * 0x517cc1b727220a95ULL));
+            const uint32_t val = static_cast<uint32_t>(h ^ (h >> 32));
+            if (val < sig[k]) {
+                sig[k] = val;
+            }
+        }
+    };
+
+    const uint32_t end = std::min<uint32_t>(
+        static_cast<uint32_t>(dom.nodes.size()),
+        root_idx + dom.nodes[root_idx].subtree_size);
+
+    for (uint32_t u = root_idx; u < end; ++u) {
+        const FlatNode &pn = dom.nodes[u];
+        if (pn.kind != FlatNodeKind::ELEMENT) {
+            continue;
+        }
+        if (u == root_idx && pn.first_child_idx == EIDOS_NO_NODE) {
+            feed_shingle(mix64(0x13579bdfULL ^ pn.tag_id));
+        }
+        uint32_t prev_child_tag = 0;
+        for (uint32_t c = pn.first_child_idx; c != EIDOS_NO_NODE; c = dom.nodes[c].next_sibling_idx) {
+            const FlatNode &cn = dom.nodes[c];
+            if (cn.kind != FlatNodeKind::ELEMENT) {
+                continue;
+            }
+            feed_shingle(mix64((static_cast<uint64_t>(pn.tag_id) << 32) | cn.tag_id));
+            for (uint16_t ci = 0; ci < cn.class_span_len; ++ci) {
+                const uint32_t tok_id = dom.class_token_ids[cn.class_span_offset + ci];
+                if (!ignore_hashed_classes || !is_hashed_class(interner.resolve(tok_id))) {
+                    feed_shingle(mix64((static_cast<uint64_t>(cn.tag_id) << 32) ^
+                                       (static_cast<uint64_t>(tok_id) * 0x9e3779b185ebca87ULL)));
+                }
+            }
+            if (prev_child_tag != 0) {
+                feed_shingle(mix64(0xfeedfaceULL ^ (static_cast<uint64_t>(prev_child_tag) << 32) ^ cn.tag_id));
+            }
+            prev_child_tag = cn.tag_id;
+        }
+    }
+    return sig;
+}
+
+double minhash_jaccard(const MinHashSig &a, const MinHashSig &b) noexcept {
+    size_t eq = 0;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i] == b[i]) {
+            ++eq;
+        }
+    }
+    return static_cast<double>(eq) / static_cast<double>(a.size());
 }
 
 } // namespace eidos

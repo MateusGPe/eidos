@@ -22,6 +22,8 @@ struct ClassifierConfig {
     float min_slot_entropy = 0.05f;
     std::vector<std::string> wanted_seeds;
     std::vector<LabeledSeed> labeled_seeds;
+    bool enable_token_lcs = true;
+    bool enable_context_propagation = true;
 };
 
 /// Computes normalized Shannon entropy in [0.0, 1.0] over observed string values.
@@ -38,6 +40,15 @@ struct ClassifierConfig {
 
 /// Returns the canonical uppercase string name of a SlotType.
 [[nodiscard]] std::string_view slot_type_name(SlotType t) noexcept;
+
+/// Computes common static token prefix/suffix affixes across aligned text values.
+[[nodiscard]] std::pair<std::string, std::string> compute_token_lcs_affixes(
+    std::span<const std::string> values);
+
+/// Strips configured prefix/suffix affixes in-place (no-op if not matched).
+void strip_text_affixes(std::string &text,
+                        std::string_view prefix,
+                        std::string_view suffix) noexcept;
 
 /// Classifies CSS classes, prunes zero-entropy boilerplate, infers types, and assigns unique slot names.
 [[nodiscard]] std::vector<SlotMetrics> classify_schema(

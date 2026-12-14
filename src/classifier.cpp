@@ -181,6 +181,40 @@ bool is_generic_or_utility_class(std::string_view cls) noexcept {
     return false;
 }
 
+bool is_currency_prefix_token(std::string_view tok) noexcept {
+    constexpr std::array<std::string_view, 12> kPrefixes{
+        "R$", "$", "\xE2\x82\xAC", "\xC2\xA3", "\xC2\xA5", "\xE2\x82\xB9",
+        "USD", "EUR", "GBP", "BRL", "JPY", "CAD"
+    };
+    for (std::string_view p : kPrefixes) {
+        if (tok == p) return true;
+    }
+    return false;
+}
+
+struct TokenSpan {
+    size_t start;
+    size_t end;
+    std::string_view text;
+};
+
+std::vector<TokenSpan> tokenize_ws(std::string_view s) {
+    std::vector<TokenSpan> out;
+    size_t i = 0;
+    while (i < s.size()) {
+        while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) {
+            ++i;
+        }
+        if (i >= s.size()) break;
+        const size_t st = i;
+        while (i < s.size() && !std::isspace(static_cast<unsigned char>(s[i]))) {
+            ++i;
+        }
+        out.push_back({st, i, s.substr(st, i - st)});
+    }
+    return out;
+}
+
 std::string sanitize_identifier(std::string_view raw) {
     std::string out;
     out.reserve(raw.size());
@@ -384,7 +418,26 @@ void classify_node_recursive(
                 // Optional fixed badge/label: preserve static_text AND capture slot when present
                 node.static_text = node.obs.observed_texts.front();
             }
-            const SlotType st = infer_slot_type(node.obs.observed_texts, "");
+            std::vector<std::string> eff_texts = node.obs.observed_texts;
+            node.text_prefix_strip.clear();
+            node.text_suffix_strip.clear();
+            if (cfg.enable_token_lcs && eff_texts.size() >= 2) {
+                auto [pfx, sfx] = compute_token_lcs_affixes(eff_texts);
+                if (!pfx.empty() || !sfx.empty()) {
+                    std::vector<std::string> stripped = eff_texts;
+                    for (auto &t : stripped) {
+                        strip_text_affixes(t, pfx, sfx);
+                    }
+                    const SlotType raw_st = infer_slot_type(eff_texts, "");
+                    const SlotType new_st = infer_slot_type(stripped, "");
+                    if (new_st != SlotType::TEXT && raw_st == SlotType::TEXT) {
+                        node.text_prefix_strip = std::move(pfx);
+                        node.text_suffix_strip = std::move(sfx);
+                        eff_texts = std::move(stripped);
+                    }
+                }
+            }
+            const SlotType st = infer_slot_type(eff_texts, "");
             const uint32_t sid = static_cast<uint32_t>(slots.size());
             SlotMetrics sm;
             sm.slot_id = sid;
@@ -393,7 +446,7 @@ void classify_node_recursive(
             sm.shannon_entropy = txt_entropy;
             sm.inferred_type = st;
             slots.push_back(std::move(sm));
-            slot_values.push_back(node.obs.observed_texts);
+            slot_values.push_back(std::move(eff_texts));
             node.text_slot_id = static_cast<int32_t>(sid);
         }
     }
@@ -532,6 +585,100 @@ bool value_matches_slot_type(std::string_view value,
     return true;
 }
 
+std::pair<std::string, std::string> compute_token_lcs_affixes(
+    std::span<const std::string> values) {
+    if (values.size() < 2) {
+        return {};
+    }
+    std::vector<std::vector<TokenSpan>> all_toks;
+    all_toks.reserve(values.size());
+    size_t min_tok_count = std::numeric_limits<size_t>::max();
+    for (const auto &v : values) {
+        auto toks = tokenize_ws(v);
+        if (toks.size() < 2) {
+            return {};
+        }
+        min_tok_count = std::min(min_tok_count, toks.size());
+        all_toks.push_back(std::move(toks));
+    }
+
+    // Common leading tokens (preserve trailing currency symbol before numeric core)
+    size_t prefix_toks = 0;
+    while (prefix_toks + 1 < min_tok_count) {
+        const std::string_view ref = all_toks[0][prefix_toks].text;
+        bool all_eq = true;
+        for (size_t i = 1; i < all_toks.size(); ++i) {
+            if (all_toks[i][prefix_toks].text != ref) {
+                all_eq = false;
+                break;
+            }
+        }
+        if (!all_eq) break;
+        if (is_currency_prefix_token(ref)) break;
+        ++prefix_toks;
+    }
+
+    // Common trailing tokens (must leave at least 1 core token)
+    size_t suffix_toks = 0;
+    while (prefix_toks + suffix_toks + 1 < min_tok_count) {
+        const std::string_view ref = all_toks[0][all_toks[0].size() - 1 - suffix_toks].text;
+        bool all_eq = true;
+        for (size_t i = 1; i < all_toks.size(); ++i) {
+            const auto &tv = all_toks[i];
+            if (tv[tv.size() - 1 - suffix_toks].text != ref) {
+                all_eq = false;
+                break;
+            }
+        }
+        if (!all_eq) break;
+        ++suffix_toks;
+    }
+
+    if (prefix_toks == 0 && suffix_toks == 0) {
+        return {};
+    }
+
+    std::string prefix;
+    if (prefix_toks > 0) {
+        const size_t core_start = all_toks[0][prefix_toks].start;
+        prefix = values[0].substr(0, core_start);
+        for (size_t i = 1; i < values.size(); ++i) {
+            if (std::string_view(values[i]).substr(0, prefix.size()) != prefix) {
+                prefix.clear();
+                break;
+            }
+        }
+    }
+
+    std::string suffix;
+    if (suffix_toks > 0) {
+        const size_t sfx_idx = all_toks[0].size() - suffix_toks;
+        const size_t core_end = all_toks[0][sfx_idx - 1].end;
+        suffix = values[0].substr(core_end);
+        for (size_t i = 1; i < values.size(); ++i) {
+            const std::string_view sv(values[i]);
+            if (sv.size() < suffix.size() || sv.substr(sv.size() - suffix.size()) != suffix) {
+                suffix.clear();
+                break;
+            }
+        }
+    }
+    return {std::move(prefix), std::move(suffix)};
+}
+
+void strip_text_affixes(std::string &text,
+                        std::string_view prefix,
+                        std::string_view suffix) noexcept {
+    if (!prefix.empty() && text.size() > prefix.size() &&
+        std::string_view(text).starts_with(prefix)) {
+        text.erase(0, prefix.size());
+    }
+    if (!suffix.empty() && text.size() > suffix.size() &&
+        std::string_view(text).ends_with(suffix)) {
+        text.erase(text.size() - suffix.size());
+    }
+}
+
 std::string_view slot_type_name(SlotType t) noexcept {
     switch (t) {
         case SlotType::TEXT:       return "TEXT";
@@ -542,6 +689,80 @@ std::string_view slot_type_name(SlotType t) noexcept {
         case SlotType::CLASS_LIST: return "CLASS_LIST";
     }
     return "TEXT";
+}
+
+bool contains_icase(std::string_view hay, std::string_view needle) noexcept {
+    if (needle.empty() || hay.size() < needle.size()) {
+        return false;
+    }
+    for (size_t i = 0; i + needle.size() <= hay.size(); ++i) {
+        bool eq = true;
+        for (size_t j = 0; j < needle.size(); ++j) {
+            if (std::tolower(static_cast<unsigned char>(hay[i + j])) !=
+                std::tolower(static_cast<unsigned char>(needle[j]))) {
+                eq = false;
+                break;
+            }
+        }
+        if (eq) return true;
+    }
+    return false;
+}
+
+bool has_purchase_cue(const SchemaNode &ch, const std::vector<SlotMetrics> &slots) noexcept {
+    if (ch.text_slot_id >= 0 &&
+        static_cast<size_t>(ch.text_slot_id) < slots.size() &&
+        slots[static_cast<size_t>(ch.text_slot_id)].inferred_type == SlotType::CURRENCY) {
+        return true;
+    }
+    constexpr std::array<std::string_view, 7> kCues{
+        "buy", "cart", "comprar", "checkout", "add to bag", "price", "shop"
+    };
+    for (std::string_view cue : kCues) {
+        if (contains_icase(ch.static_text, cue)) return true;
+        for (const auto &cls : ch.static_classes) {
+            if (contains_icase(cls, cue)) return true;
+        }
+        for (const auto &txt : ch.obs.observed_texts) {
+            if (contains_icase(txt, cue)) return true;
+        }
+    }
+    return false;
+}
+
+bool has_non_price_number_class(const SchemaNode &ch) noexcept {
+    constexpr std::array<std::string_view, 5> kExclude{
+        "rating", "stars", "review", "count", "qty"
+    };
+    for (const auto &cls : ch.static_classes) {
+        for (std::string_view ex : kExclude) {
+            if (contains_icase(cls, ex)) return true;
+        }
+    }
+    return false;
+}
+
+void propagate_semantic_context(const SchemaNode &node, std::vector<SlotMetrics> &slots) noexcept {
+    bool sibling_has_cue = false;
+    for (const auto &ch : node.children) {
+        if (has_purchase_cue(ch, slots)) {
+            sibling_has_cue = true;
+            break;
+        }
+    }
+    if (sibling_has_cue) {
+        for (const auto &ch : node.children) {
+            if (ch.text_slot_id >= 0 &&
+                static_cast<size_t>(ch.text_slot_id) < slots.size() &&
+                slots[static_cast<size_t>(ch.text_slot_id)].inferred_type == SlotType::NUMBER &&
+                !has_non_price_number_class(ch)) {
+                slots[static_cast<size_t>(ch.text_slot_id)].inferred_type = SlotType::CURRENCY;
+            }
+        }
+    }
+    for (const auto &ch : node.children) {
+        propagate_semantic_context(ch, slots);
+    }
 }
 
 std::vector<SlotMetrics> classify_schema(
@@ -564,6 +785,10 @@ std::vector<SlotMetrics> classify_schema(
     std::unordered_set<std::string> used_names;
     classify_node_recursive(
         root, nullptr, interner, cfg, all_seeds, total_records, slots, slot_values, used_names);
+
+    if (cfg.enable_context_propagation && !slots.empty()) {
+        propagate_semantic_context(root, slots);
+    }
 
     if (!cfg.labeled_seeds.empty() && !slots.empty()) {
         std::vector<bool> slot_bound(slots.size(), false);

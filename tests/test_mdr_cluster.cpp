@@ -154,3 +154,49 @@ TEST_CASE("MDR falls back to multi-document root alignment on detail pages", "[m
     REQUIRE(cand->stride == 1);
     REQUIRE(cand->instances.size() == 2);
 }
+
+TEST_CASE("DBSCAN clusters SimHashes by Hamming distance and discards noise outliers", "[mdr]") {
+    // 4 close hashes (within 2 bits of 0xFFFF0000FFFF0000ULL) and 2 distant outliers
+    const std::vector<uint64_t> hashes = {
+        0xFFFF0000FFFF0000ULL,
+        0xFFFF0000FFFF0001ULL,
+        0x0F0F0F0F0F0F0F0FULL, // noise 1
+        0xFFFF0000FFFF0003ULL,
+        0x0000FFFF0000FFFFULL, // noise 2
+        0xFFFF0000FFFF0002ULL,
+    };
+
+    const auto labels = eidos::dbscan_simhash_clusters(hashes, 4, 2);
+    REQUIRE(labels.size() == hashes.size());
+    REQUIRE(labels[0] >= 0);
+    REQUIRE(labels[1] == labels[0]);
+    REQUIRE(labels[3] == labels[0]);
+    REQUIRE(labels[5] == labels[0]);
+    REQUIRE(labels[2] == -1);
+    REQUIRE(labels[4] == -1);
+}
+
+TEST_CASE("MinHash LSH clusters wrapped sibling subtrees sharing >= 60% shingles", "[mdr]") {
+    const std::string html =
+        "<section class=\"catalog\">"
+        "  <article class=\"card\"><h3>Item 1</h3><span class=\"price\">$10</span><a href=\"/1\">Buy</a></article>"
+        "  <article class=\"card\"><h3>Item 2</h3><span class=\"price\">$20</span><a href=\"/2\">Buy</a></article>"
+        "  <div><article class=\"card\"><h3>Item 3</h3><span class=\"price\">$30</span><a href=\"/3\">Buy</a></article></div>"
+        "  <aside class=\"promo\">Subscribe now</aside>"
+        "</section>";
+
+    eidos::StringInterner interner;
+    const auto doms = parse_all({html}, interner);
+
+    eidos::MdrConfig off_cfg;
+    off_cfg.enable_minhash_lsh = false;
+    const auto cand_off = eidos::discover_records(doms, interner, off_cfg);
+    REQUIRE(cand_off.has_value());
+    REQUIRE(cand_off->instances.size() == 2);
+
+    eidos::MdrConfig on_cfg;
+    on_cfg.enable_minhash_lsh = true;
+    const auto cand_on = eidos::discover_records(doms, interner, on_cfg);
+    REQUIRE(cand_on.has_value());
+    REQUIRE(cand_on->instances.size() == 3);
+}

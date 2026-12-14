@@ -1,4 +1,5 @@
 #include "evaluator.hpp"
+#include "ahocorasick.hpp"
 #include "classifier.hpp"
 #include "fingerprint.hpp"
 
@@ -227,6 +228,104 @@ ContainerLocateResult locate_container_detailed(const CompiledModel &model,
         }
         if (ok && res.broken_anchor_step < 0 && !model.container.anchor_path.empty()) {
             res.broken_anchor_step = static_cast<int32_t>(model.container.anchor_path.size() - 1);
+        }
+    }
+
+    // 1b. Bottom-up Landmark Anchoring + Aho-Corasick on text_arena
+    if (model.enable_landmark_anchoring && model.container.landmark.valid) {
+        const LandmarkAnchor &lm = model.container.landmark;
+        const std::string &pat = !lm.text.empty() ? lm.text : lm.attr_value;
+        if (!pat.empty() && !dom.text_arena.empty()) {
+            AhoCorasick ac;
+            ac.AddPattern(pat);
+            ac.Compile();
+            AhoCorasick::MatchList matches;
+            if (ac.Find(dom.text_arena, matches)) {
+                auto is_offset_in = [](uint32_t off, uint32_t len, size_t m_start, size_t m_len) noexcept {
+                    return m_start >= off && (m_start + m_len) <= static_cast<size_t>(off) + len;
+                };
+                std::vector<uint32_t> cand_landmarks;
+                for (uint32_t u = 0; u < dom.nodes.size(); ++u) {
+                    const FlatNode &fn = dom.nodes[u];
+                    if (fn.kind != FlatNodeKind::ELEMENT) continue;
+                    if (interner.resolve(fn.tag_id) != lm.tag_name) continue;
+                    if (!lm.required_id.empty() &&
+                        find_attr_value(dom, u, interner, "id") != lm.required_id) {
+                        continue;
+                    }
+                    if (!lm.attr_name.empty() &&
+                        find_attr_value(dom, u, interner, lm.attr_name) != lm.attr_value) {
+                        continue;
+                    }
+                    bool hit = false;
+                    if (!lm.text.empty()) {
+                        for (uint32_t c = fn.first_child_idx; c != EIDOS_NO_NODE && !hit; c = dom.nodes[c].next_sibling_idx) {
+                            const FlatNode &tn = dom.nodes[c];
+                            if (tn.kind == FlatNodeKind::TEXT && tn.text_len > 0) {
+                                for (const auto &m : matches) {
+                                    if (is_offset_in(tn.text_offset, tn.text_len, m.start, m.length)) {
+                                        hit = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        for (uint16_t a = 0; a < fn.attr_span_len && !hit; ++a) {
+                            const FlatAttr &fa = dom.attrs[fn.attr_span_offset + a];
+                            if (interner.resolve(fa.name_id) == lm.attr_name) {
+                                for (const auto &m : matches) {
+                                    if (is_offset_in(fa.value_offset, fa.value_len, m.start, m.length)) {
+                                        hit = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (hit) {
+                        cand_landmarks.push_back(u);
+                    }
+                }
+
+                for (uint32_t lm_node : cand_landmarks) {
+                    uint32_t lca = lm_node;
+                    bool up_ok = true;
+                    for (uint32_t step = 0; step < lm.lca_up_steps; ++step) {
+                        lca = dom.nodes[lca].parent_idx;
+                        if (lca == EIDOS_NO_NODE) {
+                            up_ok = false;
+                            break;
+                        }
+                    }
+                    if (!up_ok) continue;
+
+                    uint32_t cur = lca;
+                    bool down_ok = true;
+                    for (const std::string &dtag : lm.down_tags) {
+                        uint32_t next_child = EIDOS_NO_NODE;
+                        for (uint32_t c = dom.nodes[cur].first_child_idx;
+                             c != EIDOS_NO_NODE;
+                             c = dom.nodes[c].next_sibling_idx) {
+                            if (dom.nodes[c].kind == FlatNodeKind::ELEMENT &&
+                                interner.resolve(dom.nodes[c].tag_id) == dtag) {
+                                next_child = c;
+                                break;
+                            }
+                        }
+                        if (next_child == EIDOS_NO_NODE) {
+                            down_ok = false;
+                            break;
+                        }
+                        cur = next_child;
+                    }
+                    if (down_ok && count_matching_records_in_container(model, dom, cur, interner) > 0) {
+                        res.container_idx = cur;
+                        res.matched_via_anchor = true;
+                        return res;
+                    }
+                }
+            }
         }
     }
 
@@ -460,6 +559,7 @@ void extract_children(
                     const uint32_t t_node = ws.child_buf[child_base + tk];
                     if (node_matches_schema_anchor(sc, dom, t_node, interner)) {
                         append_subtree_text(dom, t_node, ws.text_scratch);
+                        strip_text_affixes(ws.text_scratch, sc.text_prefix_strip, sc.text_suffix_strip);
                         if (!ws.text_scratch.empty()) {
                             if (arr_count > 0) ws.json_out.push_back(',');
                             append_json_escaped(ws.json_out, ws.text_scratch);
@@ -582,6 +682,7 @@ void extract_node_slots(
         } else {
             append_direct_text(dom, node_idx, ws.text_scratch);
         }
+        strip_text_affixes(ws.text_scratch, schema.text_prefix_strip, schema.text_suffix_strip);
         if (!ws.text_scratch.empty()) {
             const std::string &name = model.slots[static_cast<size_t>(schema.text_slot_id)].name;
             emit_field_prefix(ws.json_out, has_field, name);
@@ -636,7 +737,10 @@ void extract_node_slots(
              c != EIDOS_NO_NODE;
              c = dom.nodes[c].next_sibling_idx) {
             if (dom.nodes[c].kind == FlatNodeKind::ELEMENT) {
-                ws.child_buf.push_back(c);
+                const uint32_t eff_c = model.enable_wrapper_contraction
+                    ? unwrap_transparent(dom, c, interner)
+                    : c;
+                ws.child_buf.push_back(eff_c);
             }
         }
         const size_t n = ws.child_buf.size() - child_base;
@@ -1002,6 +1106,65 @@ ContainerSpec build_container_spec(
     }
     std::reverse(reversed_path.begin(), reversed_path.end());
     spec.anchor_path = std::move(reversed_path);
+
+    // Build bottom-up LandmarkAnchor from nearest preceding heading or id/testid/aria-label sibling
+    auto try_extract_landmark = [&](uint32_t cand_node, uint32_t up_steps,
+                                    std::vector<std::string> down_tags) -> bool {
+        if (cand_node == EIDOS_NO_NODE || rdom.nodes[cand_node].kind != FlatNodeKind::ELEMENT) {
+            return false;
+        }
+        const std::string_view tag = interner.resolve(rdom.nodes[cand_node].tag_id);
+        const std::string_view id_v = find_attr_value(rdom, cand_node, interner, "id");
+        const std::string_view tid_v = find_attr_value(rdom, cand_node, interner, "data-testid");
+        const std::string_view aria_v = find_attr_value(rdom, cand_node, interner, "aria-label");
+        const bool is_heading = (tag == "h1" || tag == "h2" || tag == "h3" ||
+                                 tag == "h4" || tag == "h5" || tag == "h6");
+        std::string direct_txt;
+        if (is_heading) {
+            direct_txt = collect_subtree_text(rdom, cand_node);
+        }
+        if (id_v.empty() && tid_v.empty() && aria_v.empty() && (direct_txt.empty() || direct_txt.size() > 80)) {
+            return false;
+        }
+        LandmarkAnchor lm;
+        lm.valid = true;
+        lm.tag_name = std::string(tag);
+        lm.required_id = std::string(id_v);
+        if (!tid_v.empty()) {
+            lm.attr_name = "data-testid";
+            lm.attr_value = std::string(tid_v);
+        } else if (!aria_v.empty()) {
+            lm.attr_name = "aria-label";
+            lm.attr_value = std::string(aria_v);
+        }
+        if (!direct_txt.empty() && direct_txt.size() <= 80) {
+            lm.text = std::move(direct_txt);
+        }
+        if (lm.text.empty() && lm.attr_value.empty()) {
+            return false;
+        }
+        lm.lca_up_steps = up_steps;
+        lm.down_tags = std::move(down_tags);
+        spec.landmark = std::move(lm);
+        return true;
+    };
+
+    std::vector<std::string> down_tags;
+    uint32_t walk = ref_c;
+    for (int depth = 0; depth < 4 && walk != EIDOS_NO_NODE; ++depth) {
+        const uint32_t parent = rdom.nodes[walk].parent_idx;
+        if (parent == EIDOS_NO_NODE) break;
+        down_tags.push_back(std::string(interner.resolve(rdom.nodes[walk].tag_id)));
+        std::vector<std::string> rev_down(down_tags.rbegin(), down_tags.rend());
+        for (uint32_t sib = rdom.nodes[parent].first_child_idx;
+             sib != EIDOS_NO_NODE && sib != walk;
+             sib = rdom.nodes[sib].next_sibling_idx) {
+            if (try_extract_landmark(sib, 1, rev_down)) {
+                return spec;
+            }
+        }
+        walk = parent;
+    }
     return spec;
 }
 

@@ -288,8 +288,103 @@ std::optional<ParentMatch> analyze_parent_node(
     uint32_t best_stride = 1;
     std::vector<RecordInstance> best_instances;
 
+    // Stride-1 via DBSCAN on SimHash Hamming distance (discards mid-list ads/outliers)
+    if (cfg.enable_dbscan_clustering) {
+        std::vector<uint64_t> child_hashes(m);
+        for (size_t i = 0; i < m; ++i) {
+            child_hashes[i] = dom.nodes[children[i]].simhash;
+        }
+        std::vector<int32_t> labels = dbscan_simhash_clusters(child_hashes, cfg.simhash_max_hamming, 2);
+
+        std::vector<MinHashSig> minhashes;
+        if (cfg.enable_minhash_lsh) {
+            minhashes.resize(m);
+            for (size_t i = 0; i < m; ++i) {
+                minhashes[i] = compute_subtree_minhash(dom, children[i], interner, cfg.ignore_hashed_classes);
+            }
+            // 8 bands x 4 rows LSH to link wrapped siblings sharing >= 60% shingles
+            constexpr size_t kBands = 8;
+            constexpr size_t kRows = 4;
+            int32_t next_lbl = 0;
+            for (int32_t l : labels) {
+                if (l >= next_lbl) next_lbl = l + 1;
+            }
+            for (size_t b = 0; b < kBands; ++b) {
+                std::unordered_map<uint64_t, std::vector<size_t>> buckets;
+                for (size_t i = 0; i < m; ++i) {
+                    if (dom.nodes[children[i]].subtree_size < 3) continue;
+                    uint64_t bh = 0;
+                    for (size_t r = 0; r < kRows; ++r) {
+                        bh = mix64(bh ^ minhashes[i][b * kRows + r]);
+                    }
+                    buckets[bh].push_back(i);
+                }
+                for (const auto &[_, idxs] : buckets) {
+                    if (idxs.size() < 2) continue;
+                    int32_t target_lbl = -1;
+                    for (size_t i : idxs) {
+                        if (labels[i] >= 0) {
+                            target_lbl = labels[i];
+                            break;
+                        }
+                    }
+                    const size_t anchor = idxs.front();
+                    for (size_t i : idxs) {
+                        if (i != anchor && minhash_jaccard(minhashes[anchor], minhashes[i]) < 0.60) {
+                            continue;
+                        }
+                        if (target_lbl < 0) {
+                            target_lbl = next_lbl++;
+                        }
+                        if (labels[i] < 0) {
+                            labels[i] = target_lbl;
+                        }
+                    }
+                }
+            }
+        }
+
+        std::unordered_map<int32_t, std::vector<size_t>> grouped;
+        for (size_t i = 0; i < m; ++i) {
+            if (labels[i] >= 0) {
+                grouped[labels[i]].push_back(i);
+            }
+        }
+        for (const auto &[lbl, idxs] : grouped) {
+            if (idxs.size() < 2) {
+                continue;
+            }
+            const size_t rep_i = idxs.front();
+            const uint32_t rep = children[rep_i];
+            std::vector<RecordInstance> matches;
+            uint64_t coverage = 0;
+            for (size_t i : idxs) {
+                const uint32_t r_idx = children[i];
+                const bool lsh_match = cfg.enable_minhash_lsh &&
+                                       dom.nodes[rep].subtree_size >= 3 &&
+                                       dom.nodes[r_idx].subtree_size >= 3 &&
+                                       minhash_jaccard(minhashes[rep_i], minhashes[i]) >= 0.60;
+                if (i == rep_i || lsh_match ||
+                    are_siblings_compatible(dom, rep, r_idx, interner, cfg)) {
+                    RecordInstance inst;
+                    inst.doc_idx = doc_idx;
+                    inst.container_idx = parent_idx;
+                    inst.root_node_indices.push_back(r_idx);
+                    coverage += dom.nodes[r_idx].subtree_size;
+                    matches.push_back(std::move(inst));
+                }
+            }
+            if (matches.size() >= 2 && coverage > best_coverage) {
+                best_coverage = coverage;
+                best_stride = 1;
+                best_instances = std::move(matches);
+            }
+        }
+    }
+
     std::vector<std::vector<uint32_t>> tried_motifs;
-    for (uint32_t k = 1; k <= max_stride; ++k) {
+    const uint32_t min_k = cfg.enable_dbscan_clustering ? 2 : 1;
+    for (uint32_t k = min_k; k <= max_stride; ++k) {
         for (size_t idx = 1; idx < sa.size(); ++idx) {
             if (lcp[idx] < k) {
                 continue;
@@ -358,6 +453,62 @@ std::optional<ParentMatch> analyze_parent_node(
 }
 
 } // namespace
+
+std::vector<int32_t> dbscan_simhash_clusters(
+    std::span<const uint64_t> simhashes,
+    uint8_t eps,
+    size_t min_pts) {
+    const size_t n = simhashes.size();
+    std::vector<int32_t> labels(n, -2); // -2 = unvisited, -1 = noise, >= 0 = cluster id
+    if (n == 0) {
+        return labels;
+    }
+
+    auto region_query = [&](size_t idx) {
+        std::vector<size_t> nbrs;
+        for (size_t j = 0; j < n; ++j) {
+            if (hamming_distance(simhashes[idx], simhashes[j]) <= eps) {
+                nbrs.push_back(j);
+            }
+        }
+        return nbrs;
+    };
+
+    int32_t cluster_id = 0;
+    std::vector<size_t> queue;
+    for (size_t i = 0; i < n; ++i) {
+        if (labels[i] != -2) {
+            continue;
+        }
+        std::vector<size_t> nbrs = region_query(i);
+        if (nbrs.size() < min_pts) {
+            labels[i] = -1;
+            continue;
+        }
+        labels[i] = cluster_id;
+        queue = std::move(nbrs);
+        for (size_t head = 0; head < queue.size(); ++head) {
+            const size_t q = queue[head];
+            if (labels[q] == -1) {
+                labels[q] = cluster_id;
+            }
+            if (labels[q] != -2) {
+                continue;
+            }
+            labels[q] = cluster_id;
+            std::vector<size_t> q_nbrs = region_query(q);
+            if (q_nbrs.size() >= min_pts) {
+                for (size_t nxt : q_nbrs) {
+                    if (labels[nxt] == -2 || labels[nxt] == -1) {
+                        queue.push_back(nxt);
+                    }
+                }
+            }
+        }
+        ++cluster_id;
+    }
+    return labels;
+}
 
 std::vector<uint32_t> build_suffix_array(std::span<const uint32_t> seq) {
     const size_t n = seq.size();

@@ -26,6 +26,14 @@ int main(void) {
     EIDOS_CHECK(cfg.wanted_seeds_count == 0);
     EIDOS_CHECK(cfg.labeled_seeds == NULL);
     EIDOS_CHECK(cfg.labeled_seeds_count == 0);
+    EIDOS_CHECK(cfg.enable_wrapper_contraction == true);
+    EIDOS_CHECK(cfg.enable_dbscan_clustering == true);
+    EIDOS_CHECK(cfg.enable_token_lcs == true);
+    EIDOS_CHECK(cfg.enable_partial_tree_alignment == true);
+    EIDOS_CHECK(cfg.enable_minhash_lsh == true);
+    EIDOS_CHECK(cfg.enable_weighted_stm == true);
+    EIDOS_CHECK(cfg.enable_landmark_anchoring == true);
+    EIDOS_CHECK(cfg.enable_context_propagation == true);
 
     eidos_diag_config_t dcfg = eidos_default_diag_config();
     EIDOS_CHECK(fabsf(dcfg.min_required_fill_rate - 0.90f) < 1e-6f);

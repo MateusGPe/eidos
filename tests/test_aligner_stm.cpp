@@ -151,3 +151,110 @@ TEST_CASE("Aligner wraps multi-element stride-2 records in a virtual record root
     REQUIRE(schema.children[0].obs.observed_texts == std::vector<std::string>{"Weight", "Layout"});
     REQUIRE(schema.children[1].obs.observed_texts == std::vector<std::string>{"850g", "75%"});
 }
+
+TEST_CASE("Transparent wrapper contraction aligns wrapped nodes across depth changes", "[aligner_stm]") {
+    const std::string html = R"(
+      <section class="grid">
+        <article class="card"><h3>Alpha</h3><span class="price">$10.00</span></article>
+        <article class="card"><h3>Beta</h3><span class="price">$20.00</span></article>
+        <article class="card"><h3>Gamma</h3><div><span><span class="price">$30.00</span></span></div></article>
+      </section>
+    )";
+
+    eidos::StringInterner interner;
+    const auto doms = parse_all({html}, interner);
+    const uint32_t card_tag = interner.find("article");
+    eidos::ContainerCandidate cand;
+    for (uint32_t i = 0; i < doms[0].nodes.size(); ++i) {
+        if (doms[0].nodes[i].kind == eidos::FlatNodeKind::ELEMENT &&
+            doms[0].nodes[i].tag_id == card_tag) {
+            cand.instances.push_back(eidos::RecordInstance{0, doms[0].nodes[i].parent_idx, {i}});
+        }
+    }
+    REQUIRE(cand.instances.size() == 3);
+
+    eidos::AlignerConfig off_cfg;
+    off_cfg.enable_wrapper_contraction = false;
+    const eidos::SchemaNode schema_off = eidos::align_records(doms, interner, cand, off_cfg);
+    const auto *price_off = find_child_by_tag(schema_off, "span");
+    REQUIRE(price_off != nullptr);
+    REQUIRE(price_off->obs.observed_texts.size() == 2);
+
+    eidos::AlignerConfig on_cfg;
+    on_cfg.enable_wrapper_contraction = true;
+    on_cfg.enable_partial_tree_alignment = false;
+    const eidos::SchemaNode schema_on = eidos::align_records(doms, interner, cand, on_cfg);
+    const auto *price_on = find_child_by_tag(schema_on, "span");
+    REQUIRE(price_on != nullptr);
+    REQUIRE(price_on->obs.observed_texts == std::vector<std::string>{"$10.00", "$20.00", "$30.00"});
+}
+
+TEST_CASE("Partial Tree Alignment (PTA) seeds from most complete record and splices optional nodes", "[aligner_stm]") {
+    const std::string html = R"(
+      <section class="grid">
+        <article class="card"><h3>A</h3></article>
+        <article class="card"><h3>B</h3><span class="price">$20</span></article>
+        <article class="card"><h3>C</h3><span class="badge">New</span><span class="price">$30</span></article>
+        <article class="card"><h3>D</h3><span class="price">$40</span><span class="stock">In stock</span></article>
+      </section>
+    )";
+
+    eidos::StringInterner interner;
+    const auto doms = parse_all({html}, interner);
+    const uint32_t card_tag = interner.find("article");
+    eidos::ContainerCandidate cand;
+    for (uint32_t i = 0; i < doms[0].nodes.size(); ++i) {
+        if (doms[0].nodes[i].kind == eidos::FlatNodeKind::ELEMENT &&
+            doms[0].nodes[i].tag_id == card_tag) {
+            cand.instances.push_back(eidos::RecordInstance{0, doms[0].nodes[i].parent_idx, {i}});
+        }
+    }
+    REQUIRE(cand.instances.size() == 4);
+
+    eidos::AlignerConfig pta_cfg;
+    pta_cfg.enable_partial_tree_alignment = true;
+    const eidos::SchemaNode schema = eidos::align_records(doms, interner, cand, pta_cfg);
+    REQUIRE(schema.children.size() == 4);
+    REQUIRE(schema.children[0].tag_name == "h3");
+    REQUIRE(!schema.children[0].is_optional);
+    REQUIRE(schema.children[1].tag_name == "span");
+    REQUIRE(schema.children[1].is_optional);
+    REQUIRE(schema.children[1].obs.observed_texts == std::vector<std::string>{"New"});
+    REQUIRE(schema.children[2].tag_name == "span");
+    REQUIRE(schema.children[2].obs.observed_texts == std::vector<std::string>{"$30", "$40", "$20"});
+    REQUIRE(schema.children[3].tag_name == "span");
+    REQUIRE(schema.children[3].is_optional);
+    REQUIRE(schema.children[3].obs.observed_texts == std::vector<std::string>{"In stock"});
+}
+
+TEST_CASE("Weighted STM assigns higher match score to semantic tags and structural attributes", "[aligner_stm]") {
+    const std::string sem_html = "<article><a href=\"/p1\">Link</a><time datetime=\"2026-01-01\">Jan</time></article>";
+    const std::string gen_html = "<article><div>Link</div><span>Jan</span></article>";
+
+    eidos::StringInterner interner;
+    const auto doms = parse_all({sem_html, gen_html}, interner);
+
+    auto find_article = [&](const eidos::FlatDom &d) -> uint32_t {
+        const uint32_t art = interner.find("article");
+        for (uint32_t i = 0; i < d.nodes.size(); ++i) {
+            if (d.nodes[i].kind == eidos::FlatNodeKind::ELEMENT && d.nodes[i].tag_id == art) {
+                return i;
+            }
+        }
+        return eidos::EIDOS_NO_NODE;
+    };
+
+    const uint32_t sem_root = find_article(doms[0]);
+    const uint32_t gen_root = find_article(doms[1]);
+    const eidos::SchemaNode sem_schema = eidos::build_schema_prototype(doms[0], sem_root, interner);
+    const eidos::SchemaNode gen_schema = eidos::build_schema_prototype(doms[1], gen_root, interner);
+
+    eidos::StmWorkspace ws;
+    const int32_t unweighted_sem = eidos::stm_match_score(sem_schema, doms[0], sem_root, ws, &interner, false);
+    const int32_t unweighted_gen = eidos::stm_match_score(gen_schema, doms[1], gen_root, ws, &interner, false);
+    REQUIRE(unweighted_sem == unweighted_gen);
+
+    const int32_t weighted_sem = eidos::stm_match_score(sem_schema, doms[0], sem_root, ws, &interner, true);
+    const int32_t weighted_gen = eidos::stm_match_score(gen_schema, doms[1], gen_root, ws, &interner, true);
+    REQUIRE(weighted_sem > weighted_gen);
+}

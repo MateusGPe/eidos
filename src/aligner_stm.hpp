@@ -49,6 +49,8 @@ struct SchemaNode {
     int32_t text_slot_id = -1;
     int32_t class_slot_id = -1;
     std::string static_text;
+    std::string text_prefix_strip;
+    std::string text_suffix_strip;
     std::vector<std::pair<std::string, std::string>> static_attrs;
     std::vector<std::pair<std::string, int32_t>> dynamic_attrs;
     std::vector<SchemaNode> children;
@@ -68,6 +70,19 @@ struct StmWorkspace {
     }
 };
 
+/// Returns true if `node_idx` is a pass-through <div>/<span> with 1 element child,
+/// no non-whitespace direct text, and no semantic attributes (id, href, src, itemprop, etc.).
+[[nodiscard]] bool is_transparent_wrapper(
+    const FlatDom &dom,
+    uint32_t node_idx,
+    const StringInterner &interner) noexcept;
+
+/// Follows transparent wrapper chains down to the first non-wrapper element (bounded by depth).
+[[nodiscard]] uint32_t unwrap_transparent(
+    const FlatDom &dom,
+    uint32_t node_idx,
+    const StringInterner &interner) noexcept;
+
 /// Builds an initial SchemaNode tree from a single FlatDom subtree (without collapsing repeats yet).
 [[nodiscard]] SchemaNode build_schema_prototype(
     const FlatDom &dom,
@@ -81,11 +96,37 @@ struct StmWorkspace {
     uint32_t node_idx,
     StmWorkspace &ws);
 
-/// Selects the centroid record and aligns all matched records into an expanded SchemaNode AST.
+/// Computes tag/attribute-weighted (or unweighted) STM score between a SchemaNode and a FlatDom subtree.
+[[nodiscard]] int32_t stm_match_score(
+    const SchemaNode &schema,
+    const FlatDom &dom,
+    uint32_t node_idx,
+    StmWorkspace &ws,
+    const StringInterner *interner,
+    bool enable_weighted_stm);
+
+struct AlignerConfig {
+    bool ignore_hashed_classes = true;
+    bool enable_wrapper_contraction = true;
+    bool enable_partial_tree_alignment = true;
+    bool enable_weighted_stm = true;
+};
+
+/// Selects the centroid / seed records and aligns all matched records into an expanded SchemaNode AST.
 [[nodiscard]] SchemaNode align_records(
     const std::vector<FlatDom> &doms,
     const StringInterner &interner,
     const ContainerCandidate &candidate,
-    bool ignore_hashed_classes);
+    const AlignerConfig &cfg);
+
+[[nodiscard]] inline SchemaNode align_records(
+    const std::vector<FlatDom> &doms,
+    const StringInterner &interner,
+    const ContainerCandidate &candidate,
+    bool ignore_hashed_classes) {
+    AlignerConfig cfg;
+    cfg.ignore_hashed_classes = ignore_hashed_classes;
+    return align_records(doms, interner, candidate, cfg);
+}
 
 } // namespace eidos
