@@ -290,4 +290,32 @@ if(rc EQUAL 0)
   message(FATAL_ERROR "Expected non-zero exit code for malformed --labeled-seed")
 endif()
 
+if(HAS_CSS_SIGNATURES)
+  set(CSS_FILE "${WORK_DIR}/cli_test.css")
+  set(SIGS_FILE "${WORK_DIR}/cli_test_sigs.json")
+  file(WRITE "${CSS_FILE}" ".sc-abc123 { display: flex; padding: 8px; }\n")
+
+  execute_process(
+    COMMAND "${EIDOS_BIN}" css analyze --css "${CSS_FILE}" --export "${SIGS_FILE}" "${FIXTURES_DIR}/03_css_in_js_hashes_train.html"
+    RESULT_VARIABLE rc
+    OUTPUT_VARIABLE out
+    ERROR_VARIABLE err
+  )
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "eidos css analyze failed (${rc}): ${err}")
+  endif()
+
+  execute_process(
+    COMMAND "${EIDOS_BIN}" css match --signatures "${SIGS_FILE}" --css "${CSS_FILE}" "${FIXTURES_DIR}/03_css_in_js_hashes_test.html"
+    RESULT_VARIABLE rc
+    OUTPUT_VARIABLE out
+    ERROR_VARIABLE err
+  )
+  if(NOT rc EQUAL 0 OR NOT out MATCHES "sc-abc123")
+    message(FATAL_ERROR "eidos css match failed (${rc}): ${out} ${err}")
+  endif()
+
+  file(REMOVE "${CSS_FILE}" "${SIGS_FILE}")
+endif()
+
 file(REMOVE "${RULES_FILE}" "${LABELED_RULES}" "${BOUND_RULES}" "${MAP_FILE}" "${DRIFT_HTML}")

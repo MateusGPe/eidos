@@ -62,11 +62,29 @@ if(TARGET jsoncons)
   target_link_libraries(eidos PRIVATE jsoncons)
 endif()
 
+if(EIDOS_ENABLE_CSS_SIGNATURES)
+  set(EIDOS_CSS_SOURCES
+    src/css/css_parser.cpp
+    src/css/css_signatures.cpp
+  )
+  add_library(eidos_css STATIC ${EIDOS_CSS_SOURCES})
+  add_library(eidos::css ALIAS eidos_css)
+  eidos_configure_target(eidos_css SCOPE PUBLIC)
+  target_link_libraries(eidos_css PUBLIC eidos)
+  if(TARGET jsoncons)
+    target_link_libraries(eidos_css PRIVATE jsoncons)
+  endif()
+  target_compile_definitions(eidos_css PUBLIC EIDOS_HAS_CSS_SIGNATURES=1)
+endif()
+
 if(EIDOS_BUILD_CLI AND NOT EMSCRIPTEN AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cli/main.cpp")
   add_executable(eidos_cli cli/main.cpp)
   set_target_properties(eidos_cli PROPERTIES OUTPUT_NAME "eidos")
   eidos_configure_target(eidos_cli)
   target_link_libraries(eidos_cli PRIVATE eidos)
+  if(TARGET eidos_css)
+    target_link_libraries(eidos_cli PRIVATE eidos_css)
+  endif()
   target_compile_definitions(eidos_cli PRIVATE EIDOS_VERSION="${PROJECT_VERSION}")
 endif()
 
