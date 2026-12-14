@@ -1,28 +1,11 @@
-#pragma once
+#include "css/class_classifier.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdint>
-#include <string_view>
 
 namespace eidos::css_heuristics {
-
-struct ClassificationResult {
-    float score = 0.0f;          // 0.0 (semantic) -> 1.0 (obfuscated)
-    bool is_obfuscated = false;  // score >= threshold
-    const char *reason = "semantic";
-};
-
-struct ClassifierConfig {
-    float obfuscation_threshold = 0.70f;
-    size_t min_hash_length = 5;
-    size_t max_utility_length = 4; // Short tokens like "p-4", "flex", "btn"
-    bool detect_minified = false;
-    bool stylesheet_looks_minified = false;
-};
-
-namespace detail {
+namespace {
 
 constexpr bool is_ascii_digit(char c) noexcept {
     return c >= '0' && c <= '9';
@@ -76,7 +59,7 @@ constexpr CharClass classify_char(char c) noexcept {
     return CharClass::Other;
 }
 
-inline bool looks_like_hash_suffix(std::string_view s, size_t min_len) noexcept {
+bool looks_like_hash_suffix(std::string_view s, size_t min_len) noexcept {
     if (s.size() < min_len) {
         return false;
     }
@@ -94,7 +77,18 @@ inline bool looks_like_hash_suffix(std::string_view s, size_t min_len) noexcept 
     return has_digit || (has_lower && has_upper);
 }
 
-inline bool is_lowercase_word_with_trailing_digits(std::string_view s) noexcept {
+bool is_base36_with_digit(std::string_view s) noexcept {
+    bool has_digit = false;
+    for (char c : s) {
+        if (!is_ascii_digit(c) && !is_ascii_lower(c)) {
+            return false;
+        }
+        has_digit |= is_ascii_digit(c);
+    }
+    return has_digit;
+}
+
+bool is_lowercase_word_with_trailing_digits(std::string_view s) noexcept {
     size_t i = 0;
     while (i < s.size() && is_ascii_lower(s[i])) {
         ++i;
@@ -115,15 +109,6 @@ constexpr std::array<std::string_view, 30> kCommonShortSemanticTokens = {
     "h1", "h2", "h3", "h4", "h5", "h6"
 };
 
-inline bool is_common_short_semantic(std::string_view token) noexcept {
-    for (std::string_view s : kCommonShortSemanticTokens) {
-        if (token == s) {
-            return true;
-        }
-    }
-    return false;
-}
-
 constexpr std::array<std::string_view, 31> kSemanticPrefixes = {
     "btn", "nav", "col-", "row", "grid", "flex", "text-", "bg-",
     "border-", "p-", "px-", "py-", "pt-", "pb-", "pl-", "pr-",
@@ -131,7 +116,7 @@ constexpr std::array<std::string_view, 31> kSemanticPrefixes = {
     "icon", "card", "modal", "header", "footer", "sidebar"
 };
 
-inline bool is_semantic_prefix(std::string_view token) noexcept {
+bool is_semantic_prefix(std::string_view token) noexcept {
     for (std::string_view prefix : kSemanticPrefixes) {
         if (prefix.back() == '-') {
             if (token.starts_with(prefix)) {
@@ -183,7 +168,7 @@ constexpr bool is_common_bigram(char a, char b) noexcept {
             (1u << static_cast<size_t>(b - 'a'))) != 0;
 }
 
-inline bool has_known_hash_structure(std::string_view cls) noexcept {
+bool has_known_hash_structure(std::string_view cls) noexcept {
     // Tailwind arbitrary value syntax e.g. w-[120px], bg-[#1a2b3c]
     const size_t lbr = cls.find('[');
     const size_t rbr = cls.rfind(']');
@@ -225,43 +210,21 @@ inline bool has_known_hash_structure(std::string_view cls) noexcept {
     }
 
     // Atomic Meta StyleX / Griffel: x/f + 6-8 [0-9a-z] with at least one digit (e.g. x1lliihq, f1ofq0jl)
-    if (cls.size() >= 7 && cls.size() <= 9 && (cls[0] == 'x' || cls[0] == 'f')) {
-        bool all_base36 = true;
-        bool has_digit = false;
-        for (size_t i = 1; i < cls.size(); ++i) {
-            const char c = cls[i];
-            if (!is_ascii_digit(c) && !is_ascii_lower(c)) {
-                all_base36 = false;
-                break;
-            }
-            has_digit |= is_ascii_digit(c);
-        }
-        if (all_base36 && has_digit) {
-            return true;
-        }
+    if (cls.size() >= 7 && cls.size() <= 9 && (cls[0] == 'x' || cls[0] == 'f') &&
+        is_base36_with_digit(cls.substr(1))) {
+        return true;
     }
 
     // Stitches: sx + 5-8 [0-9a-z] with at least one digit (e.g. sxrb1g9)
-    if (cls.size() >= 7 && cls.size() <= 10 && cls[0] == 's' && cls[1] == 'x') {
-        bool all_base36 = true;
-        bool has_digit = false;
-        for (size_t i = 2; i < cls.size(); ++i) {
-            const char c = cls[i];
-            if (!is_ascii_digit(c) && !is_ascii_lower(c)) {
-                all_base36 = false;
-                break;
-            }
-            has_digit |= is_ascii_digit(c);
-        }
-        if (all_base36 && has_digit) {
-            return true;
-        }
+    if (cls.size() >= 7 && cls.size() <= 10 && cls.starts_with("sx") &&
+        is_base36_with_digit(cls.substr(2))) {
+        return true;
     }
 
     return false;
 }
 
-inline std::string_view strip_tailwind_variants(std::string_view cls) noexcept {
+std::string_view strip_tailwind_variants(std::string_view cls) noexcept {
     // Strip leading variant prefixes like "hover:", "sm:", "dark:" outside brackets.
     size_t last_colon = std::string_view::npos;
     int bracket_depth = 0;
@@ -283,7 +246,7 @@ inline std::string_view strip_tailwind_variants(std::string_view cls) noexcept {
     return cls;
 }
 
-inline ClassificationResult classify_short_token(
+ClassificationResult classify_short_token(
     std::string_view cls,
     const ClassifierConfig &cfg) noexcept {
     if (!cfg.detect_minified) {
@@ -315,14 +278,21 @@ inline ClassificationResult classify_short_token(
     return {0.0f, false, "short_utility"};
 }
 
-} // namespace detail
+} // namespace
 
-[[nodiscard]] inline ClassificationResult classify_class_name(
+bool is_common_short_semantic(std::string_view token) noexcept {
+    for (std::string_view s : kCommonShortSemanticTokens) {
+        if (token == s) {
+            return true;
+        }
+    }
+    return false;
+}
+
+ClassificationResult classify_class_name(
     std::string_view cls,
-    const ClassifierConfig &cfg = {},
-    uint32_t dom_occurrence_count = 0) noexcept {
-    using namespace detail;
-
+    const ClassifierConfig &cfg,
+    uint32_t dom_occurrence_count) noexcept {
     if (cls.empty()) {
         return {0.0f, false, "empty"};
     }
@@ -428,17 +398,14 @@ inline ClassificationResult classify_short_token(
     // 6. Weighted Heuristic Scoring
     float score = 0.0f;
 
-    // Pure hex hash (e.g., "a8f92c1b")
     if (hex_count == core.size() && core.size() >= cfg.min_hash_length) {
         score += 0.65f;
     }
 
-    // High character diversity / Base62 randomness (length-normalized for 6-7 char hashes)
     if (core.size() >= 6 && separator_count == 0 && entropy >= 2.35f && norm_entropy > 0.88f) {
         score += 0.35f;
     }
 
-    // Erratic transitions: digit-alpha interleaving or non-linguistic case shifts
     if (digit_alpha_transitions >= 2 && separator_count == 0) {
         score += 0.35f;
     } else if (case_transitions >= 3 && bigram_hits == 0 && core.size() <= 14) {
@@ -447,7 +414,6 @@ inline ClassificationResult classify_short_token(
         score += 0.20f;
     }
 
-    // Vowel starvation or unnatural consonant clusters
     if (alpha_count >= 5) {
         const float vowel_ratio = static_cast<float>(vowel_count) / static_cast<float>(alpha_count);
         if (vowel_ratio < 0.15f || max_consonant_run >= 5) {
@@ -458,12 +424,10 @@ inline ClassificationResult classify_short_token(
         }
     }
 
-    // Semantic separators (BEM / kebab-case / snake_case) reduce likelihood
     if (separator_count >= 2 && digit_alpha_transitions == 0) {
         score -= 0.25f;
     }
 
-    // Optional DOM frequency signal: singleton classes skew higher, repeated classes lower
     if (dom_occurrence_count == 1 && score >= 0.45f) {
         score += 0.15f;
     } else if (dom_occurrence_count >= 5) {

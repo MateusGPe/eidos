@@ -1,0 +1,80 @@
+#include "eidos.h"
+#include "eidos_lxq.hpp"
+#include "api/api_helpers.hpp"
+#include "common/c_str_utils.hpp"
+#include "distiller.hpp"
+#include "flat_dom.hpp"
+#include "interner.hpp"
+
+#include <string_view>
+
+namespace {
+
+eidos::DistillConfig to_cpp_distill_cfg(const eidos_distill_config_t *cfg) noexcept {
+    const eidos_distill_config_t eff = (cfg != nullptr) ? *cfg : eidos_default_distill_config();
+    eidos::DistillConfig out;
+    out.top_k_containers = eff.top_k_containers;
+    out.max_instances_per_container = eff.max_instances_per_container;
+    out.max_text_chars = eff.max_text_chars;
+    out.max_output_bytes = eff.max_output_bytes;
+    out.ignore_hashed_classes = eff.ignore_hashed_classes;
+    out.format = (eff.format == EIDOS_DISTILL_JSON) ? eidos::DistillFormat::JSON : eidos::DistillFormat::HTML;
+    return out;
+}
+
+} // namespace
+
+extern "C" {
+
+eidos_distill_config_t eidos_default_distill_config(void) {
+    eidos_distill_config_t cfg{};
+    cfg.top_k_containers = 3;
+    cfg.max_instances_per_container = 2;
+    cfg.max_text_chars = 120;
+    cfg.max_output_bytes = 16384;
+    cfg.ignore_hashed_classes = true;
+    cfg.format = EIDOS_DISTILL_HTML;
+    return cfg;
+}
+
+char *eidos_distill_html(const char *html, size_t len, const eidos_distill_config_t *cfg) {
+    if (html == nullptr || len == 0) {
+        return nullptr;
+    }
+    try {
+        const std::string_view sv(html, len);
+        if (eidos::api::is_ascii_blank(sv)) {
+            return nullptr;
+        }
+        Document doc;
+        if (!doc.parseMemory(sv) || !doc.isValid()) {
+            return nullptr;
+        }
+        eidos::StringInterner interner;
+        eidos::FlatDom flat;
+        if (!eidos::ingest_document(doc, interner, flat)) {
+            return nullptr;
+        }
+        return eidos::common::dup_cstr(eidos::distill_dom(flat, interner, to_cpp_distill_cfg(cfg)));
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+char *eidos_distill_tree(const lq_document_t *doc, const eidos_distill_config_t *cfg) {
+    if (doc == nullptr || doc->doc == nullptr || !doc->doc->isValid()) {
+        return nullptr;
+    }
+    try {
+        eidos::StringInterner interner;
+        eidos::FlatDom flat;
+        if (!eidos::ingest_document(*doc->doc, interner, flat)) {
+            return nullptr;
+        }
+        return eidos::common::dup_cstr(eidos::distill_dom(flat, interner, to_cpp_distill_cfg(cfg)));
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+} // extern "C"

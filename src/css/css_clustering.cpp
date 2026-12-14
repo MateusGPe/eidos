@@ -1,0 +1,393 @@
+#include "eidos_css.hpp"
+
+#include "common/hex_utils.hpp"
+#include "css/class_classifier.hpp"
+#include "css/css_parser.hpp"
+#include "css/css_usage.hpp"
+#include "eidos.h"
+#include "eidos_lxq.hpp"
+#include "fingerprint.hpp"
+#include "flat_dom.hpp"
+#include "interner.hpp"
+
+#include <algorithm>
+#include <filesystem>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace eidos::css {
+
+uint64_t compute_property_signature_hash(const std::vector<CssDeclaration> &declarations) noexcept {
+    if (declarations.empty()) {
+        return 0;
+    }
+    std::string canonical;
+    canonical.reserve(declarations.size() * 24);
+    for (const auto &d : declarations) {
+        canonical.append(d.property);
+        canonical.push_back(':');
+        canonical.append(d.value);
+        if (d.important) {
+            canonical.append("!important");
+        }
+        canonical.push_back(';');
+    }
+    return eidos::fnv1a_64(canonical);
+}
+
+float compute_property_jaccard(
+    const std::vector<CssDeclaration> &a,
+    const std::vector<CssDeclaration> &b) noexcept {
+    if (a.empty() && b.empty()) {
+        return 1.0f;
+    }
+    if (a.empty() || b.empty()) {
+        return 0.0f;
+    }
+
+    size_t i = 0;
+    size_t j = 0;
+    float intersection = 0.0f;
+    size_t matched_pairs = 0;
+
+    while (i < a.size() && j < b.size()) {
+        if (a[i].property == b[j].property) {
+            if (a[i].value == b[j].value && a[i].important == b[j].important) {
+                intersection += 1.0f;
+            } else {
+                intersection += 0.35f;
+            }
+            ++matched_pairs;
+            ++i;
+            ++j;
+        } else if (a[i].property < b[j].property) {
+            ++i;
+        } else {
+            ++j;
+        }
+    }
+
+    const size_t union_size = a.size() + b.size() - matched_pairs;
+    if (union_size == 0) {
+        return 0.0f;
+    }
+    return std::min(1.0f, intersection / static_cast<float>(union_size));
+}
+
+ClassClassification classify_class_token(
+    std::string_view token,
+    uint32_t dom_occurrence_count,
+    bool detect_minified,
+    bool stylesheet_looks_minified) noexcept {
+    css_heuristics::ClassifierConfig cfg;
+    cfg.detect_minified = detect_minified;
+    cfg.stylesheet_looks_minified = stylesheet_looks_minified;
+    const auto res = css_heuristics::classify_class_name(token, cfg, dom_occurrence_count);
+    return {res.score, res.is_obfuscated, res.reason};
+}
+
+bool is_random_or_minified_class(
+    std::string_view token,
+    bool detect_minified,
+    bool stylesheet_looks_minified) noexcept {
+    return classify_class_token(token, 0, detect_minified, stylesheet_looks_minified).is_obfuscated;
+}
+
+CssSignatureStore analyze_css_and_html(
+    const std::vector<std::string_view> &css_buffers,
+    const std::vector<std::string_view> &html_docs,
+    const CssSignatureStore *reference_store,
+    const CssAnalyzeConfig &cfg) {
+    CssSignatureStore store;
+    std::unordered_map<std::string, std::vector<CssDeclaration>> class_decls;
+
+    for (std::string_view css : css_buffers) {
+        (void)detail::parse_stylesheet_classes(css, class_decls);
+    }
+
+    StringInterner interner;
+    std::unordered_map<std::string, detail::UsageAccumulator> usage_acc;
+    std::unordered_set<std::string> resolved_hrefs;
+
+    for (std::string_view html : html_docs) {
+        if (html.empty()) continue;
+        lq_document_t *raw_doc = eidos_doc_parse_html(html.data(), html.size());
+        if (raw_doc == nullptr) continue;
+
+        std::vector<std::string> style_blocks;
+        std::vector<std::string> hrefs;
+        std::vector<detail::InlineStyleNode> inline_nodes;
+        if (raw_doc->doc != nullptr) {
+            detail::extract_doc_css_sources(
+                *raw_doc->doc, cfg.include_inline_styles, style_blocks, hrefs, inline_nodes);
+        }
+
+        FlatDom dom;
+        const bool ok = (raw_doc->doc != nullptr) && ingest_document(*raw_doc->doc, interner, dom);
+        eidos_doc_free(raw_doc);
+        if (!ok) continue;
+
+        compute_merkle_hashes(dom);
+        std::vector<uint32_t> dom_counts(interner.size(), 0);
+        for (uint32_t cid : dom.class_token_ids) {
+            if (cid < dom_counts.size()) {
+                ++dom_counts[cid];
+            }
+        }
+        auto saved_class_ids = dom.class_token_ids;
+        const uint32_t masked_id = interner.intern("css-000000");
+        for (uint32_t &cid : dom.class_token_ids) {
+            const uint32_t occ = (cid < dom_counts.size()) ? dom_counts[cid] : 0;
+            if (classify_class_token(interner.resolve(cid), occ, cfg.detect_minified, true).is_obfuscated) {
+                cid = masked_id;
+            }
+        }
+        compute_simhashes(dom, interner, /*ignore_hashed_classes=*/true);
+        dom.class_token_ids = std::move(saved_class_ids);
+
+        for (const auto &css_block : style_blocks) {
+            (void)detail::parse_stylesheet_classes(css_block, class_decls);
+        }
+        if (cfg.resolve_local_links && !cfg.base_dir.empty()) {
+            const std::filesystem::path base(cfg.base_dir);
+            for (const auto &href : hrefs) {
+                if (!resolved_hrefs.insert(href).second) continue;
+                std::string local_css;
+                if (detail::read_local_css_file(base, href, local_css)) {
+                    (void)detail::parse_stylesheet_classes(local_css, class_decls);
+                }
+            }
+        }
+
+        for (uint32_t i = 0; i < dom.nodes.size(); ++i) {
+            const FlatNode &node = dom.nodes[i];
+            if (node.kind != FlatNodeKind::ELEMENT) continue;
+            const std::string_view tag = interner.resolve(node.tag_id);
+            std::string_view parent_tag;
+            if (node.parent_idx != EIDOS_NO_NODE && node.parent_idx < dom.nodes.size()) {
+                parent_tag = interner.resolve(dom.nodes[node.parent_idx].tag_id);
+            }
+
+            const uint32_t cls_end = node.class_span_offset + node.class_span_len;
+            for (uint32_t c = node.class_span_offset; c < cls_end; ++c) {
+                const std::string_view tok = interner.resolve(dom.class_token_ids[c]);
+                if (!tok.empty()) {
+                    usage_acc[std::string(tok)].add(tag, parent_tag, node.depth, node.simhash);
+                }
+            }
+        }
+
+        for (const auto &in : inline_nodes) {
+            std::vector<CssDeclaration> inline_decls;
+            if (detail::parse_inline_declarations(in.style_attr, inline_decls) &&
+                !inline_decls.empty()) {
+                CssClassSignature sig;
+                sig.class_name = "inline@" + in.tag + "#" + std::to_string(store.inline_signatures.size());
+                sig.declarations = std::move(inline_decls);
+                sig.prop_hash = compute_property_signature_hash(sig.declarations);
+                sig.is_random_or_minified = true;
+                sig.token_kind = "inline";
+                usage_acc[sig.class_name].add(in.tag, in.parent_tag, in.depth, 0);
+                store.inline_signatures.push_back(std::move(sig));
+            }
+        }
+    }
+
+    for (auto &[cls, acc] : usage_acc) {
+        store.class_usage.emplace(cls, acc.finalize());
+    }
+
+    size_t short_count = 0;
+    for (const auto &[cls, _] : class_decls) {
+        if (cls.size() <= 3 && !css_heuristics::is_common_short_semantic(cls)) {
+            ++short_count;
+        }
+    }
+    const bool looks_minified =
+        !class_decls.empty() &&
+        (short_count >= 4 || short_count * 10 >= class_decls.size() * 3);
+
+    std::vector<std::string> sorted_classes;
+    sorted_classes.reserve(class_decls.size());
+    for (const auto &[cls, _] : class_decls) {
+        sorted_classes.push_back(cls);
+    }
+    std::sort(sorted_classes.begin(), sorted_classes.end());
+
+    for (const auto &cls : sorted_classes) {
+        auto &decls = class_decls[cls];
+        detail::canonicalize_declarations(decls);
+        if (decls.empty()) continue;
+
+        CssClassSignature sig;
+        sig.class_name = cls;
+        sig.declarations = decls;
+        sig.prop_hash = compute_property_signature_hash(sig.declarations);
+        const auto it_usage = store.class_usage.find(cls);
+        const uint32_t dom_count =
+            (it_usage != store.class_usage.end()) ? it_usage->second.occurrence_count : 0;
+        if (classify_class_token(cls, dom_count, /*detect_minified=*/false, false).is_obfuscated) {
+            sig.is_random_or_minified = true;
+            sig.token_kind = "hashed";
+        } else if (classify_class_token(cls, dom_count, cfg.detect_minified, looks_minified).is_obfuscated) {
+            sig.is_random_or_minified = true;
+            sig.token_kind = "minified";
+        } else {
+            sig.is_random_or_minified = false;
+            sig.token_kind = "semantic";
+        }
+        store.signatures.push_back(std::move(sig));
+    }
+
+    std::vector<const CssClassSignature *> candidates;
+    for (const auto &sig : store.signatures) {
+        if (sig.is_random_or_minified) {
+            candidates.push_back(&sig);
+        }
+    }
+
+    const size_t n = candidates.size();
+    std::vector<uint8_t> visited(n, 0);
+    for (size_t i = 0; i < n; ++i) {
+        if (visited[i]) continue;
+        visited[i] = 1;
+
+        std::vector<size_t> cluster{i};
+        std::vector<size_t> queue{i};
+        while (!queue.empty()) {
+            const size_t cur = queue.back();
+            queue.pop_back();
+            const CssClassSignature *sa = candidates[cur];
+            const auto it_ua = store.class_usage.find(sa->class_name);
+            const HtmlUsageProfile *ua = (it_ua != store.class_usage.end()) ? &it_ua->second : nullptr;
+
+            for (size_t j = 0; j < n; ++j) {
+                if (visited[j]) continue;
+                const CssClassSignature *sb = candidates[j];
+                const bool prop_match =
+                    (sa->prop_hash == sb->prop_hash) ||
+                    (compute_property_jaccard(sa->declarations, sb->declarations) >= cfg.min_prop_jaccard);
+                if (!prop_match) continue;
+
+                const auto it_ub = store.class_usage.find(sb->class_name);
+                const HtmlUsageProfile *ub = (it_ub != store.class_usage.end()) ? &it_ub->second : nullptr;
+                if (!detail::html_usages_compatible(ua, ub, cfg.max_simhash_hamming)) {
+                    continue;
+                }
+
+                visited[j] = 1;
+                cluster.push_back(j);
+                queue.push_back(j);
+            }
+        }
+
+        CssClassGroup grp;
+        grp.prop_hash = candidates[i]->prop_hash;
+        grp.representative_declarations = candidates[i]->declarations;
+        for (size_t idx : cluster) {
+            const auto *s = candidates[idx];
+            grp.members.push_back(s->class_name);
+            const auto it_u = store.class_usage.find(s->class_name);
+            if (it_u != store.class_usage.end()) {
+                detail::merge_usage_profiles(grp.usage, it_u->second);
+            }
+        }
+        std::sort(grp.members.begin(), grp.members.end());
+
+        std::string primary_tag = grp.usage.tag_counts.empty()
+                                      ? "any"
+                                      : grp.usage.tag_counts.front().first;
+        grp.group_id = "grp_" + common::u64_to_hex(grp.prop_hash) + "_" + primary_tag;
+        store.groups.push_back(std::move(grp));
+    }
+
+    if (reference_store != nullptr && !reference_store->groups.empty()) {
+        const auto matched = match_classes_to_groups(
+            store, *reference_store, cfg.min_prop_jaccard, cfg.max_simhash_hamming);
+        for (auto &grp : store.groups) {
+            for (const auto &m : grp.members) {
+                auto it = matched.find(m);
+                if (it != matched.end()) {
+                    grp.group_id = it->second;
+                    break;
+                }
+            }
+        }
+    }
+
+    return store;
+}
+
+std::unordered_map<std::string, std::string> match_classes_to_groups(
+    const CssSignatureStore &observed,
+    const CssSignatureStore &reference,
+    float min_prop_jaccard,
+    uint8_t max_simhash_hamming) {
+    std::unordered_map<std::string, std::string> result;
+
+    for (const auto &sig : observed.signatures) {
+        const auto it_obs_u = observed.class_usage.find(sig.class_name);
+        const HtmlUsageProfile *obs_u =
+            (it_obs_u != observed.class_usage.end()) ? &it_obs_u->second : nullptr;
+
+        float best_score = -1.0f;
+        std::string best_group_id;
+
+        for (const auto &ref_grp : reference.groups) {
+            if (!detail::html_usages_compatible(obs_u, &ref_grp.usage, max_simhash_hamming)) {
+                continue;
+            }
+            const float score = (sig.prop_hash == ref_grp.prop_hash)
+                                    ? 1.0f
+                                    : compute_property_jaccard(
+                                          sig.declarations, ref_grp.representative_declarations);
+            if (score >= min_prop_jaccard && score > best_score) {
+                best_score = score;
+                best_group_id = ref_grp.group_id;
+            }
+        }
+
+        if (best_group_id.empty()) {
+            for (const auto &ref_sig : reference.signatures) {
+                const auto it_ref_u = reference.class_usage.find(ref_sig.class_name);
+                const HtmlUsageProfile *ref_u =
+                    (it_ref_u != reference.class_usage.end()) ? &it_ref_u->second : nullptr;
+                if (!detail::html_usages_compatible(obs_u, ref_u, max_simhash_hamming)) {
+                    continue;
+                }
+                const float score = (sig.prop_hash == ref_sig.prop_hash)
+                                        ? 1.0f
+                                        : compute_property_jaccard(
+                                              sig.declarations, ref_sig.declarations);
+                if (score >= min_prop_jaccard && score > best_score) {
+                    best_score = score;
+                    best_group_id = "sig_" + common::u64_to_hex(ref_sig.prop_hash);
+                }
+            }
+        }
+
+        if (!best_group_id.empty()) {
+            result.emplace(sig.class_name, std::move(best_group_id));
+        }
+    }
+
+    return result;
+}
+
+void canonicalize_flat_dom_classes(
+    FlatDom &dom,
+    StringInterner &interner,
+    const std::unordered_map<std::string, std::string> &class_map) {
+    if (class_map.empty()) {
+        return;
+    }
+    for (uint32_t &cid : dom.class_token_ids) {
+        const std::string_view tok = interner.resolve(cid);
+        auto it = class_map.find(std::string(tok));
+        if (it != class_map.end()) {
+            cid = interner.intern("eidos-css:" + it->second);
+        }
+    }
+}
+
+} // namespace eidos::css

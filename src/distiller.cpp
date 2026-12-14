@@ -1,4 +1,5 @@
 #include "distiller.hpp"
+#include "common/hex_utils.hpp"
 #include "fingerprint.hpp"
 #include "mdr_cluster.hpp"
 
@@ -210,12 +211,6 @@ uint32_t find_detail_root(const FlatDom &dom, const StringInterner &interner) no
     return dom.nodes.empty() ? EIDOS_NO_NODE : 0;
 }
 
-std::string u64_to_hex(uint64_t val) {
-    char buf[17];
-    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(val));
-    return std::string(buf, 16);
-}
-
 } // namespace
 
 std::string distill_dom(
@@ -264,7 +259,7 @@ std::string distill_dom(
                 item["classes"] = collect_clean_classes(dom, c_idx, interner, cfg.ignore_hashed_classes);
                 item["stride"] = c.stride;
                 item["instance_count"] = c.instances.size();
-                item["simhash"] = u64_to_hex(dom.nodes[c_idx].simhash);
+                item["simhash"] = common::u64_to_hex(dom.nodes[c_idx].simhash);
                 item["html"] = render_candidate_html(dom, c, interner, cfg, cap);
                 arr.push_back(std::move(item));
             }
@@ -280,7 +275,7 @@ std::string distill_dom(
                 item["classes"] = collect_clean_classes(dom, droot, interner, cfg.ignore_hashed_classes);
                 item["stride"] = 1;
                 item["instance_count"] = 1;
-                item["simhash"] = u64_to_hex(dom.nodes[droot].simhash);
+                item["simhash"] = common::u64_to_hex(dom.nodes[droot].simhash);
                 item["html"] = std::move(snippet);
                 arr.push_back(std::move(item));
             }

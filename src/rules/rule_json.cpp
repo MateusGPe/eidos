@@ -1,12 +1,11 @@
 #include "rule_compiler.hpp"
+#include "common/hex_utils.hpp"
 #include "fingerprint.hpp"
 
 #include <jsoncons/json.hpp>
 
-#include <cstdio>
-#include <sstream>
-#include <unordered_map>
-#include <unordered_set>
+#include <string>
+#include <string_view>
 
 namespace eidos {
 namespace {
@@ -55,9 +54,10 @@ jsoncons::json serialize_schema_node(const SchemaNode &n) {
     return obj;
 }
 
-bool deserialize_schema_node(const jsoncons::json &obj,
-                             size_t slot_count,
-                             SchemaNode &out) {
+bool deserialize_schema_node(
+    const jsoncons::json &obj,
+    size_t slot_count,
+    SchemaNode &out) {
     if (!obj.is_object() || !obj.contains("tag_name") || !obj["tag_name"].is_string()) {
         return false;
     }
@@ -123,132 +123,6 @@ bool deserialize_schema_node(const jsoncons::json &obj,
         }
     }
     return true;
-}
-
-std::string escape_dsl_string(std::string_view s) {
-    std::string out;
-    out.reserve(s.size() + 4);
-    for (char c : s) {
-        switch (c) {
-            case '\\': out.append("\\\\"); break;
-            case '"':  out.append("\\\""); break;
-            case '\n': out.append("\\n"); break;
-            case '\r': out.append("\\r"); break;
-            case '\t': out.append("\\t"); break;
-            default:   out.push_back(c); break;
-        }
-    }
-    return out;
-}
-
-std::string build_css_selector(std::string_view tag,
-                               const std::vector<std::string> &classes) {
-    std::string sel(tag);
-    for (const auto &cls : classes) {
-        sel.push_back('.');
-        sel.append(cls);
-    }
-    return sel;
-}
-
-void collect_dsl_steps(
-    const CompiledModel &model,
-    const SchemaNode &node,
-    const std::string &rel_path,
-    int sibling_nth,
-    bool needs_nth,
-    std::vector<std::string> &steps) {
-    if (node.is_virtual_record) {
-        for (size_t i = 0; i < node.children.size(); ++i) {
-            const auto &ch = node.children[i];
-            std::string child_sel = build_css_selector(ch.tag_name, ch.static_classes);
-            collect_dsl_steps(model, ch, child_sel, static_cast<int>(i + 1), false, steps);
-        }
-        return;
-    }
-
-    std::string my_sel = rel_path;
-    if (!my_sel.empty() && needs_nth && node.static_classes.empty()) {
-        my_sel += ":nth-of-type(" + std::to_string(sibling_nth) + ")";
-    }
-
-    if (my_sel.empty()) {
-        if (node.class_slot_id >= 0) {
-            const auto &name = model.slots[static_cast<size_t>(node.class_slot_id)].name;
-            steps.push_back("classes() -> \"" + escape_dsl_string(name) + "\"");
-        }
-        if (node.text_slot_id >= 0) {
-            const auto &name = model.slots[static_cast<size_t>(node.text_slot_id)].name;
-            steps.push_back("text | squish -> \"" + escape_dsl_string(name) + "\"");
-        }
-        for (const auto &[attr, sid] : node.dynamic_attrs) {
-            if (sid >= 0) {
-                const auto &name = model.slots[static_cast<size_t>(sid)].name;
-                steps.push_back("@\"" + escape_dsl_string(attr) + "\" -> \"" +
-                                escape_dsl_string(name) + "\"");
-            }
-        }
-    } else if (node.is_repeating) {
-        if (node.text_slot_id >= 0) {
-            const auto &name = model.slots[static_cast<size_t>(node.text_slot_id)].name;
-            steps.push_back("find_all(\"" + escape_dsl_string(my_sel) +
-                            "\", Value.Text) | squish -> \"" + escape_dsl_string(name) + "\"");
-        }
-        for (const auto &[attr, sid] : node.dynamic_attrs) {
-            if (sid >= 0) {
-                const auto &name = model.slots[static_cast<size_t>(sid)].name;
-                steps.push_back("find_all(\"" + escape_dsl_string(my_sel) +
-                                "\", Value.Attribute, \"" + escape_dsl_string(attr) +
-                                "\") -> \"" + escape_dsl_string(name) + "\"");
-            }
-        }
-        if (node.text_slot_id < 0 && node.dynamic_attrs.empty() && !node.children.empty()) {
-            // Repeating container with sub-fields
-            for (const auto &ch : node.children) {
-                const std::string sub_sel = my_sel + " > " + build_css_selector(ch.tag_name, ch.static_classes);
-                if (ch.text_slot_id >= 0) {
-                    const auto &name = model.slots[static_cast<size_t>(ch.text_slot_id)].name;
-                    steps.push_back("find_all(\"" + escape_dsl_string(sub_sel) +
-                                    "\", Value.Text) | squish -> \"" + escape_dsl_string(name) + "\"");
-                }
-            }
-        }
-        return;
-    } else {
-        if (node.text_slot_id >= 0) {
-            const auto &name = model.slots[static_cast<size_t>(node.text_slot_id)].name;
-            steps.push_back("find(\"" + escape_dsl_string(my_sel) +
-                            "\", Value.Text) | squish -> \"" + escape_dsl_string(name) + "\"");
-        }
-        for (const auto &[attr, sid] : node.dynamic_attrs) {
-            if (sid >= 0) {
-                const auto &name = model.slots[static_cast<size_t>(sid)].name;
-                steps.push_back("find(\"" + escape_dsl_string(my_sel) +
-                                "\", Value.Attribute, \"" + escape_dsl_string(attr) +
-                                "\") -> \"" + escape_dsl_string(name) + "\"");
-            }
-        }
-    }
-
-    // Count tag occurrences among children to emit :nth-of-type only when unclassed siblings collide
-    std::unordered_map<std::string, int> tag_totals;
-    for (const auto &ch : node.children) {
-        tag_totals[ch.tag_name] += 1;
-    }
-    std::unordered_map<std::string, int> tag_seen;
-    for (const auto &ch : node.children) {
-        const int nth = ++tag_seen[ch.tag_name];
-        const bool ambiguous = (tag_totals[ch.tag_name] > 1) && ch.static_classes.empty() && !ch.is_repeating;
-        const std::string child_css = build_css_selector(ch.tag_name, ch.static_classes);
-        const std::string next_path = my_sel.empty() ? child_css : (my_sel + " > " + child_css);
-        collect_dsl_steps(model, ch, next_path, nth, ambiguous, steps);
-    }
-}
-
-std::string u64_to_hex(uint64_t val) {
-    char buf[17];
-    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(val));
-    return std::string(buf, 16);
 }
 
 bool hex_to_u64(std::string_view hex, uint64_t &out) noexcept {
@@ -346,7 +220,7 @@ std::string compute_model_version_hash(const CompiledModel &model) {
     const jsoncons::json canonical = build_canonical_rules_json(model);
     std::string serialized;
     canonical.dump(serialized);
-    return u64_to_hex(fnv1a_64(serialized));
+    return common::u64_to_hex(fnv1a_64(serialized));
 }
 
 std::string save_rules_json(const CompiledModel &model) {
@@ -354,7 +228,7 @@ std::string save_rules_json(const CompiledModel &model) {
 
     if (model.baseline.has_baseline) {
         jsoncons::json base(jsoncons::json_object_arg);
-        base["centroid_simhash"] = u64_to_hex(model.baseline.centroid_simhash);
+        base["centroid_simhash"] = common::u64_to_hex(model.baseline.centroid_simhash);
         base["train_doc_count"] = model.baseline.train_doc_count;
         base["train_record_count_min"] = model.baseline.train_record_count_min;
         base["train_record_count_max"] = model.baseline.train_record_count_max;
@@ -569,161 +443,6 @@ std::unique_ptr<CompiledModel> load_rules_json(std::string_view rules_json) {
     } catch (...) {
         return nullptr;
     }
-}
-
-std::unique_ptr<CompiledModel> bind_slots(const CompiledModel &model, std::string_view mapping_json) {
-    if (mapping_json.empty()) {
-        return nullptr;
-    }
-    try {
-        const jsoncons::json doc = jsoncons::json::parse(mapping_json);
-        if (!doc.is_object()) {
-            return nullptr;
-        }
-
-        auto cloned = std::make_unique<CompiledModel>(model);
-        const std::string orig_version = model.metadata.version_hash.empty()
-            ? compute_model_version_hash(model)
-            : model.metadata.version_hash;
-
-        auto find_slot_index = [&](std::string_view key) -> size_t {
-            std::string_view cur = key;
-            for (size_t hop = 0; hop <= cloned->metadata.slot_aliases.size(); ++hop) {
-                for (size_t i = 0; i < cloned->slots.size(); ++i) {
-                    if (cloned->slots[i].name == cur) {
-                        return i;
-                    }
-                }
-                bool advanced = false;
-                for (const auto &[orig, bound] : cloned->metadata.slot_aliases) {
-                    if (orig == cur) {
-                        cur = bound;
-                        advanced = true;
-                        break;
-                    }
-                }
-                if (!advanced) {
-                    break;
-                }
-            }
-            return cloned->slots.size();
-        };
-
-        std::unordered_map<size_t, std::string> pending_renames;
-        if (doc.contains("rename")) {
-            const auto &ren = doc["rename"];
-            if (!ren.is_object()) {
-                return nullptr;
-            }
-            for (const auto &kv : ren.object_range()) {
-                if (!kv.value().is_string()) {
-                    return nullptr;
-                }
-                const std::string target = kv.value().as<std::string>();
-                if (target.empty()) {
-                    return nullptr;
-                }
-                const size_t idx = find_slot_index(kv.key());
-                if (idx >= cloned->slots.size()) {
-                    return nullptr;
-                }
-                pending_renames[idx] = target;
-            }
-        }
-
-        // Verify post-rename slot names are unique
-        std::unordered_set<std::string> final_names;
-        final_names.reserve(cloned->slots.size());
-        for (size_t i = 0; i < cloned->slots.size(); ++i) {
-            auto it = pending_renames.find(i);
-            const std::string &effective = (it != pending_renames.end()) ? it->second : cloned->slots[i].name;
-            if (!final_names.insert(effective).second) {
-                return nullptr;
-            }
-        }
-
-        std::vector<std::pair<size_t, bool>> pending_flags;
-        auto collect_required_flag = [&](const char *field, bool flag_val) -> bool {
-            if (!doc.contains(field)) {
-                return true;
-            }
-            const auto &arr = doc[field];
-            if (!arr.is_array()) {
-                return false;
-            }
-            for (const auto &el : arr.array_range()) {
-                if (!el.is_string()) {
-                    return false;
-                }
-                const std::string key = el.as<std::string>();
-                size_t idx = find_slot_index(key);
-                if (idx >= cloned->slots.size()) {
-                    for (const auto &[r_idx, r_target] : pending_renames) {
-                        if (r_target == key) {
-                            idx = r_idx;
-                            break;
-                        }
-                    }
-                }
-                if (idx >= cloned->slots.size()) {
-                    return false;
-                }
-                pending_flags.emplace_back(idx, flag_val);
-            }
-            return true;
-        };
-
-        if (!collect_required_flag("required", true) || !collect_required_flag("optional", false)) {
-            return nullptr;
-        }
-
-        for (const auto &[idx, target] : pending_renames) {
-            const std::string old_name = cloned->slots[idx].name;
-            if (old_name != target) {
-                cloned->slots[idx].name = target;
-                cloned->metadata.slot_aliases.emplace_back(old_name, target);
-            }
-        }
-
-        for (const auto &[idx, flag_val] : pending_flags) {
-            cloned->slots[idx].required = flag_val;
-        }
-
-        cloned->metadata.parent_version = orig_version;
-        cloned->metadata.version_hash = compute_model_version_hash(*cloned);
-        return cloned;
-    } catch (...) {
-        return nullptr;
-    }
-}
-
-std::string export_xsel2_spec(const CompiledModel &model) {
-    std::string container_sel = build_css_selector(model.container.tag_name, model.container.static_classes);
-    std::string root_sel;
-    if (model.is_doc_root_fallback || model.record_schema.is_virtual_record) {
-        root_sel = container_sel;
-    } else {
-        const std::string rec_sel = build_css_selector(
-            model.record_schema.tag_name, model.record_schema.static_classes);
-        if (container_sel == "body" || container_sel == "html" || container_sel.empty()) {
-            root_sel = rec_sel;
-        } else {
-            root_sel = container_sel + " > " + rec_sel;
-        }
-    }
-
-    std::vector<std::string> steps;
-    collect_dsl_steps(model, model.record_schema, "", 1, false, steps);
-
-    std::ostringstream out;
-    out << "// Generated by eidos\n";
-    out << "eidos_scraper = Scraper()\n";
-    out << "  | $(\"" << escape_dsl_string(root_sel) << "\", \"records\") {\n";
-    for (size_t i = 0; i < steps.size(); ++i) {
-        out << "      " << (i == 0 ? "  " : "| ") << steps[i] << "\n";
-    }
-    out << "    }\n";
-    return out.str();
 }
 
 } // namespace eidos

@@ -1,8 +1,9 @@
 #include "eidos.h"
 #include "eidos_lxq.hpp"
 #include "aligner_stm.hpp"
+#include "api/api_helpers.hpp"
 #include "classifier.hpp"
-#include "distiller.hpp"
+#include "common/c_str_utils.hpp"
 #include "evaluator.hpp"
 #include "fingerprint.hpp"
 #include "flat_dom.hpp"
@@ -14,9 +15,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
-#include <cstdlib>
-#include <cstring>
 #include <limits>
 #include <memory>
 #include <string>
@@ -25,26 +23,8 @@
 
 namespace {
 
-bool is_ascii_blank(std::string_view s) noexcept {
-    for (unsigned char c : s) {
-        if (!std::isspace(c)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-char *alloc_c_string(std::string_view s) noexcept {
-    char *buf = static_cast<char *>(std::malloc(s.size() + 1));
-    if (buf == nullptr) {
-        return nullptr;
-    }
-    if (!s.empty()) {
-        std::memcpy(buf, s.data(), s.size());
-    }
-    buf[s.size()] = '\0';
-    return buf;
-}
+using eidos::api::is_ascii_blank;
+using eidos::common::dup_cstr;
 
 eidos::ModelBaseline compute_baseline(
     const std::vector<eidos::FlatDom> &doms,
@@ -195,8 +175,7 @@ eidos_model_t *fit_from_flat_doms(
     compiled->metadata.slot_aliases = std::move(aliases);
     compiled->metadata.version_hash = eidos::compute_model_version_hash(*compiled);
 
-    auto *model = new eidos_model{std::move(compiled)};
-    return model;
+    return new eidos_model{std::move(compiled)};
 }
 
 eidos::DiagConfig to_cpp_diag_cfg(const eidos_diag_config_t *diag_cfg) noexcept {
@@ -207,18 +186,6 @@ eidos::DiagConfig to_cpp_diag_cfg(const eidos_diag_config_t *diag_cfg) noexcept 
     out.max_simhash_hamming = eff.max_simhash_hamming;
     out.min_record_count = eff.min_record_count;
     out.max_cardinality_drop_ratio = eff.max_cardinality_drop_ratio;
-    return out;
-}
-
-eidos::DistillConfig to_cpp_distill_cfg(const eidos_distill_config_t *cfg) noexcept {
-    const eidos_distill_config_t eff = (cfg != nullptr) ? *cfg : eidos_default_distill_config();
-    eidos::DistillConfig out;
-    out.top_k_containers = eff.top_k_containers;
-    out.max_instances_per_container = eff.max_instances_per_container;
-    out.max_text_chars = eff.max_text_chars;
-    out.max_output_bytes = eff.max_output_bytes;
-    out.ignore_hashed_classes = eff.ignore_hashed_classes;
-    out.format = (eff.format == EIDOS_DISTILL_JSON) ? eidos::DistillFormat::JSON : eidos::DistillFormat::HTML;
     return out;
 }
 
@@ -245,35 +212,6 @@ eidos_config_t eidos_default_config(void) {
     cfg.enable_landmark_anchoring = true;
     cfg.enable_context_propagation = true;
     return cfg;
-}
-
-lq_document_t *eidos_doc_parse_html(const char *html, size_t len) {
-    if (html == nullptr || len == 0) {
-        return nullptr;
-    }
-    try {
-        std::string_view sv(html, len);
-        if (is_ascii_blank(sv)) {
-            return nullptr;
-        }
-        auto doc = std::make_unique<Document>();
-        if (!doc->parseMemory(sv) || !doc->isValid()) {
-            return nullptr;
-        }
-        return new lq_document{doc.release(), true};
-    } catch (...) {
-        return nullptr;
-    }
-}
-
-void eidos_doc_free(lq_document_t *doc) {
-    if (doc == nullptr) {
-        return;
-    }
-    if (doc->owned && doc->doc != nullptr) {
-        delete doc->doc;
-    }
-    delete doc;
 }
 
 eidos_model_t *eidos_fit_html(
@@ -348,19 +286,18 @@ char *eidos_extract_html_json(const eidos_model_t *model, const char *html, size
     try {
         const std::string_view sv(html, len);
         if (is_ascii_blank(sv)) {
-            return alloc_c_string("{\"records\":[]}");
+            return dup_cstr("{\"records\":[]}");
         }
         Document doc;
         if (!doc.parseMemory(sv) || !doc.isValid()) {
-            return alloc_c_string("{\"records\":[]}");
+            return dup_cstr("{\"records\":[]}");
         }
         eidos::StringInterner interner;
         eidos::FlatDom flat;
         if (!eidos::ingest_document(doc, interner, flat)) {
-            return alloc_c_string("{\"records\":[]}");
+            return dup_cstr("{\"records\":[]}");
         }
-        const std::string json = eidos::extract_to_json(*model->compiled, flat, interner);
-        return alloc_c_string(json);
+        return dup_cstr(eidos::extract_to_json(*model->compiled, flat, interner));
     } catch (...) {
         return nullptr;
     }
@@ -375,10 +312,9 @@ char *eidos_extract_tree_json(const eidos_model_t *model, const lq_document_t *d
         eidos::StringInterner interner;
         eidos::FlatDom flat;
         if (!eidos::ingest_document(*doc->doc, interner, flat)) {
-            return alloc_c_string("{\"records\":[]}");
+            return dup_cstr("{\"records\":[]}");
         }
-        const std::string json = eidos::extract_to_json(*model->compiled, flat, interner);
-        return alloc_c_string(json);
+        return dup_cstr(eidos::extract_to_json(*model->compiled, flat, interner));
     } catch (...) {
         return nullptr;
     }
@@ -405,20 +341,19 @@ char *eidos_extract_html_with_diag(
     try {
         const std::string_view sv(html, len);
         if (is_ascii_blank(sv)) {
-            return alloc_c_string(eidos::build_unhealthy_diag_json(*model->compiled, "blank_html"));
+            return dup_cstr(eidos::build_unhealthy_diag_json(*model->compiled, "blank_html"));
         }
         Document doc;
         if (!doc.parseMemory(sv) || !doc.isValid()) {
-            return alloc_c_string(eidos::build_unhealthy_diag_json(*model->compiled, "invalid_html"));
+            return dup_cstr(eidos::build_unhealthy_diag_json(*model->compiled, "invalid_html"));
         }
         eidos::StringInterner interner;
         eidos::FlatDom flat;
         if (!eidos::ingest_document(doc, interner, flat)) {
-            return alloc_c_string(eidos::build_unhealthy_diag_json(*model->compiled, "ingest_failed"));
+            return dup_cstr(eidos::build_unhealthy_diag_json(*model->compiled, "ingest_failed"));
         }
-        const std::string json = eidos::extract_with_diagnostics_json(
-            *model->compiled, flat, interner, to_cpp_diag_cfg(diag_cfg));
-        return alloc_c_string(json);
+        return dup_cstr(eidos::extract_with_diagnostics_json(
+            *model->compiled, flat, interner, to_cpp_diag_cfg(diag_cfg)));
     } catch (...) {
         return nullptr;
     }
@@ -436,11 +371,10 @@ char *eidos_extract_tree_with_diag(
         eidos::StringInterner interner;
         eidos::FlatDom flat;
         if (!eidos::ingest_document(*doc->doc, interner, flat)) {
-            return alloc_c_string(eidos::build_unhealthy_diag_json(*model->compiled, "ingest_failed"));
+            return dup_cstr(eidos::build_unhealthy_diag_json(*model->compiled, "ingest_failed"));
         }
-        const std::string json = eidos::extract_with_diagnostics_json(
-            *model->compiled, flat, interner, to_cpp_diag_cfg(diag_cfg));
-        return alloc_c_string(json);
+        return dup_cstr(eidos::extract_with_diagnostics_json(
+            *model->compiled, flat, interner, to_cpp_diag_cfg(diag_cfg)));
     } catch (...) {
         return nullptr;
     }
@@ -454,7 +388,7 @@ char *eidos_emit_template(const eidos_model_t *model, eidos_template_dialect_t d
         return nullptr;
     }
     try {
-        return alloc_c_string(eidos::emit_template(*model->compiled, dialect));
+        return dup_cstr(eidos::emit_template(*model->compiled, dialect));
     } catch (...) {
         return nullptr;
     }
@@ -465,7 +399,7 @@ char *eidos_save_rules_json(const eidos_model_t *model) {
         return nullptr;
     }
     try {
-        return alloc_c_string(eidos::save_rules_json(*model->compiled));
+        return dup_cstr(eidos::save_rules_json(*model->compiled));
     } catch (...) {
         return nullptr;
     }
@@ -476,7 +410,7 @@ char *eidos_export_xsel2_spec(const eidos_model_t *model) {
         return nullptr;
     }
     try {
-        return alloc_c_string(eidos::export_xsel2_spec(*model->compiled));
+        return dup_cstr(eidos::export_xsel2_spec(*model->compiled));
     } catch (...) {
         return nullptr;
     }
@@ -513,65 +447,6 @@ eidos_model_t *eidos_bind_slots(
     } catch (...) {
         return nullptr;
     }
-}
-
-eidos_distill_config_t eidos_default_distill_config(void) {
-    eidos_distill_config_t cfg{};
-    cfg.top_k_containers = 3;
-    cfg.max_instances_per_container = 2;
-    cfg.max_text_chars = 120;
-    cfg.max_output_bytes = 16384;
-    cfg.ignore_hashed_classes = true;
-    cfg.format = EIDOS_DISTILL_HTML;
-    return cfg;
-}
-
-char *eidos_distill_html(const char *html, size_t len, const eidos_distill_config_t *cfg) {
-    if (html == nullptr || len == 0) {
-        return nullptr;
-    }
-    try {
-        const std::string_view sv(html, len);
-        if (is_ascii_blank(sv)) {
-            return nullptr;
-        }
-        Document doc;
-        if (!doc.parseMemory(sv) || !doc.isValid()) {
-            return nullptr;
-        }
-        eidos::StringInterner interner;
-        eidos::FlatDom flat;
-        if (!eidos::ingest_document(doc, interner, flat)) {
-            return nullptr;
-        }
-        return alloc_c_string(eidos::distill_dom(flat, interner, to_cpp_distill_cfg(cfg)));
-    } catch (...) {
-        return nullptr;
-    }
-}
-
-char *eidos_distill_tree(const lq_document_t *doc, const eidos_distill_config_t *cfg) {
-    if (doc == nullptr || doc->doc == nullptr || !doc->doc->isValid()) {
-        return nullptr;
-    }
-    try {
-        eidos::StringInterner interner;
-        eidos::FlatDom flat;
-        if (!eidos::ingest_document(*doc->doc, interner, flat)) {
-            return nullptr;
-        }
-        return alloc_c_string(eidos::distill_dom(flat, interner, to_cpp_distill_cfg(cfg)));
-    } catch (...) {
-        return nullptr;
-    }
-}
-
-void eidos_free_model(eidos_model_t *model) {
-    delete model;
-}
-
-void eidos_free_string(char *str) {
-    std::free(str);
 }
 
 } // extern "C"

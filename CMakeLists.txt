@@ -30,16 +30,28 @@ include(CompilerFlags)
 include(Dependencies)
 
 set(EIDOS_CORE_SOURCES
-  src/eidos_api.cpp
+  src/api/eidos_distill_api.cpp
+  src/api/eidos_doc_api.cpp
+  src/api/eidos_model_api.cpp
+  src/common/dom_text.cpp
+  src/css/class_classifier.cpp
   src/flat_dom.cpp
   src/fingerprint.cpp
-  src/mdr_cluster.cpp
-  src/aligner_stm.cpp
-  src/classifier.cpp
-  src/evaluator.cpp
+  src/induction/aligner_stm.cpp
+  src/induction/classifier.cpp
+  src/induction/mdr_cluster.cpp
+  src/induction/schema_ops.cpp
+  src/induction/slot_naming.cpp
+  src/induction/slot_type_inference.cpp
+  src/induction/suffix_array.cpp
+  src/eval/anchor_locator.cpp
+  src/eval/diagnostics.cpp
+  src/eval/record_extractor.cpp
   src/distiller.cpp
-  src/rule_compiler.cpp
-  src/template_emitter.cpp
+  src/rules/rule_json.cpp
+  src/rules/slot_binder.cpp
+  src/rules/template_emitter.cpp
+  src/rules/xsel2_exporter.cpp
 )
 
 add_library(eidos STATIC ${EIDOS_CORE_SOURCES})
@@ -64,8 +76,11 @@ endif()
 
 if(EIDOS_ENABLE_CSS_SIGNATURES)
   set(EIDOS_CSS_SOURCES
+    src/css/css_c_api.cpp
+    src/css/css_clustering.cpp
+    src/css/css_json.cpp
     src/css/css_parser.cpp
-    src/css/css_signatures.cpp
+    src/css/css_usage.cpp
   )
   add_library(eidos_css STATIC ${EIDOS_CSS_SOURCES})
   add_library(eidos::css ALIAS eidos_css)

@@ -1,4 +1,4 @@
-﻿#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include "ahocorasick.hpp"
 
@@ -373,7 +373,7 @@ TEST_CASE("AhoCorasick handles NUL and high-bit bytes in patterns and text", "[a
   REQUIRE(id_hi == 1u);
   ac.Compile();
 
-  const std::string text("xx a\0b yy \xFF\xFE zz \xFF", 20);
+  const std::string text("xx a\0b yy \xFF\xFE zz \xFF", 17);
   AhoCorasick::MatchList m;
   REQUIRE(ac.Find(text, m));
   REQUIRE(m.size() == 2u);

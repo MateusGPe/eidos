@@ -1,0 +1,41 @@
+#pragma once
+
+#include "eval/anchor_locator.hpp"
+#include "flat_dom.hpp"
+#include "interner.hpp"
+#include "model.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace eidos::eval {
+
+/// Optional observer interface for decoupling record extraction from diagnostics collection.
+struct EvalObserver {
+    virtual ~EvalObserver() = default;
+    virtual void begin_record(uint32_t rec_idx) noexcept = 0;
+    virtual void record_value(
+        int32_t slot_id,
+        std::string_view val,
+        std::string_view attr_name = "") noexcept = 0;
+    virtual void record_simhash(uint64_t sig) noexcept = 0;
+};
+
+struct EvalWorkspace {
+    std::vector<uint32_t> child_buf;
+    std::string text_scratch;
+    std::string json_out;
+    EvalObserver *diag = nullptr;
+};
+
+[[nodiscard]] size_t extract_records_core(
+    const CompiledModel &model,
+    const FlatDom &dom,
+    const StringInterner &interner,
+    const ContainerLocateResult &loc,
+    EvalWorkspace &ws);
+
+} // namespace eidos::eval

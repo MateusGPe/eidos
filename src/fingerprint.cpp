@@ -1,5 +1,5 @@
 #include "fingerprint.hpp"
-#include "class_classifier.hpp"
+#include "css/class_classifier.hpp"
 
 #include <array>
 #include <limits>
