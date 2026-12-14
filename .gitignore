@@ -1,0 +1,335 @@
+# ==============================================================================
+# Build Directories & CMake / Ninja / Make / CTest / CPack
+# ==============================================================================
+build/
+build-*/
+cmake-build-*/
+out/
+_skbuild/
+
+CMakeCache.txt
+CMakeFiles/
+CMakeScripts/
+Testing/
+CTestTestfile.cmake
+DartConfiguration.tcl
+Makefile
+cmake_install.cmake
+install_manifest.txt
+compile_commands.json
+CPackConfig.cmake
+CPackSourceConfig.cmake
+_CPack_Packages/
+_deps/
+cpm-package-lock.cmake
+.cmake/
+
+# Ninja
+build.ninja
+rules.ninja
+.ninja_deps
+.ninja_log
+
+# Meson / Bazel / Premake
+meson-info/
+meson-logs/
+meson-private/
+bazel-*
+
+# ==============================================================================
+# C / C++ Compiled Binaries, Objects, Libraries & Debug Symbols
+# ==============================================================================
+# Prerequisites / Dependencies
+*.d
+
+# Object files
+*.o
+*.obj
+*.lo
+*.slo
+*.ko
+
+# Precompiled Headers
+*.gch
+*.pch
+*.pch.d
+
+# Static & Shared Libraries
+*.a
+*.la
+*.lai
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.mod
+*.smod
+
+# Executables
+*.exe
+*.out
+*.app
+*.i*86
+*.x86_64
+*.hex
+
+# Debug Symbols & Linker Artifacts (Windows / MSVC / GCC / Clang)
+*.pdb
+*.ilk
+*.exp
+*.idb
+*.ipdb
+*.iobj
+*.map
+*.dSYM/
+*.su
+*.idb
+*.rsp
+
+# ==============================================================================
+# C++ Package Managers (vcpkg, Conan, CPM)
+# ==============================================================================
+vcpkg_installed/
+.vcpkg/
+conanbuildinfo.*
+conaninfo.txt
+graph_info.json
+.conan/
+.cpmcache/
+cpm_modules/
+
+# ==============================================================================
+# WebAssembly / Emscripten / Node.js
+# ==============================================================================
+*.wasm
+*.wast
+*.wat
+*.wasm.map
+*.js.mem
+*.asm.js
+*.worker.js
+*.aw.js
+*.fetch.js
+*.symbols
+eidos_wasm.js
+
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+.npm/
+.yarn/
+.pnpm-store/
+dist/
+*.tgz
+
+# ==============================================================================
+# Python / nanobind / Packaging / Virtual Environments
+# ==============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+.Python
+
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Packaging & distribution
+*.egg-info/
+.eggs/
+*.egg
+*.whl
+wheels/
+pip-wheel-metadata/
+sdist/
+develop-eggs/
+.installed.cfg
+MANIFEST
+
+# Testing, linting & type-checking caches
+.pytest_cache/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+.pytype/
+.ruff_cache/
+.tox/
+.nox/
+.hypothesis/
+cython_debug/
+
+# ==============================================================================
+# Code Coverage, Profiling, Sanitizers & Crash Dumps
+# ==============================================================================
+*.gcno
+*.gcda
+*.gcov
+*.profraw
+*.profdata
+*.prof
+coverage/
+coverage.info
+coverage.xml
+lcov.info
+htmlcov/
+.coverage
+.coverage.*
+nosetests.xml
+
+# Valgrind / Perf / Sanitizers / Core Dumps
+core
+core.*
+vgcore.*
+callgrind.out.*
+cachegrind.out.*
+massif.out.*
+helgrind.out.*
+perf.data
+perf.data.old
+*.dmp
+*.mdmp
+*.stackdump
+*.asan.*
+*.tsan.*
+*.ubsan.*
+flamegraph*.svg
+
+# ==============================================================================
+# Language Servers & Static Analysis Caches
+# ==============================================================================
+.cache/
+.clangd/
+.ccls-cache/
+.cquery_cached_index/
+.sonar/
+.scannerwork/
+
+# ==============================================================================
+# IDEs & Editors
+# ==============================================================================
+# VS Code / Cursor / Antigravity
+.vscode/
+.cursor/
+*.code-workspace
+
+# Visual Studio / MSVC
+.vs/
+*.sln
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+*.vcproj
+*.vcproj.*
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.VC.opendb
+Browse.VC.db*
+*.aps
+*.ncb
+*.tlog
+ipch/
+x64/
+x86/
+Win32/
+Debug/
+Release/
+RelWithDebInfo/
+MinSizeRel/
+
+# JetBrains / CLion
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Xcode
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+
+# Vim / Neovim / Emacs / Sublime / Kate
+*.swp
+*.swo
+*.swn
+*~
+\#*\#
+.\#*
+.netrwhist
+*.sublime-workspace
+*.sublime-project
+.kate-swp
+
+# ==============================================================================
+# Documentation Builds
+# ==============================================================================
+docs/html/
+docs/latex/
+docs/_build/
+site/
+doxygen_sqlite3.db
+*.doxyfile.bak
+
+# ==============================================================================
+# OS-Specific Files
+# ==============================================================================
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+desktop.ini
+$RECYCLE.BIN/
+*.lnk
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+
+# Linux
+.directory
+.Trash-*
+.nfs*
+
+# ==============================================================================
+# Logs, Temp Files, Archives & Local Secrets
+# ==============================================================================
+*.log
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+*.tar.gz
+*.tar.bz2
+*.tar.xz
+*.zip
+*.7z
+*.rar
+
+.env
+.env.*
+!.env.example
+!.env.template

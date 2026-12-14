@@ -1,0 +1,160 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "eidos.h"
+#include "eidos_lxq.hpp"
+#include <Document.h>
+#include <jsoncons/json.hpp>
+
+#include <string>
+#include <vector>
+
+TEST_CASE("End-to-end fit and extract produces exact JSON across optional, dynamic class, nested list, and injected ad", "[evaluator]") {
+    const std::string train_html =
+        "<html><body>"
+        "<section class=\"products\">"
+        "  <article class=\"card css-1a2b3c4\">"
+        "    <h2 class=\"title\">Keyboard</h2>"
+        "    <ul class=\"tags\"><li>Mechanical</li><li>RGB</li></ul>"
+        "    <span class=\"price\">$99.00</span>"
+        "    <a class=\"buy\" href=\"/p/1\">Add to Cart</a>"
+        "  </article>"
+        "  <article class=\"card css-9z8y7x6 featured\">"
+        "    <h2 class=\"title\">Mouse</h2>"
+        "    <span class=\"badge\">Sale</span>"
+        "    <ul class=\"tags\"><li>Wireless</li></ul>"
+        "    <span class=\"price\">$49.00</span>"
+        "    <a class=\"buy\" href=\"/p/2\">Add to Cart</a>"
+        "  </article>"
+        "  <div class=\"ad-banner\"><a href=\"/promo\">Buy Ads</a></div>"
+        "  <article class=\"card css-4f5e6d7 sold-out\">"
+        "    <h2 class=\"title\">Monitor</h2>"
+        "    <ul class=\"tags\"><li>4K</li><li>IPS</li><li>USB-C</li></ul>"
+        "    <span class=\"price\">$299.00</span>"
+        "    <a class=\"buy\" href=\"/p/3\">Add to Cart</a>"
+        "  </article>"
+        "</section>"
+        "</body></html>";
+
+    const char *docs[] = {train_html.data()};
+    const size_t lens[] = {train_html.size()};
+    const eidos_config_t cfg = eidos_default_config();
+
+    eidos_model_t *model = eidos_fit_html(docs, lens, 1, &cfg);
+    REQUIRE(model != nullptr);
+
+    // Unseen test HTML with shifted wrapper depth and an injected ad
+    const std::string test_html =
+        "<html><body><div class=\"outer\"><div class=\"inner\">"
+        "<section class=\"products\">"
+        "  <div class=\"ad-banner\"><a href=\"/ad\">Promo</a></div>"
+        "  <article class=\"card css-0000000 featured\">"
+        "    <h2 class=\"title\">Dock</h2>"
+        "    <span class=\"badge\">Sale</span>"
+        "    <ul class=\"tags\"><li>Thunderbolt</li><li>PD</li></ul>"
+        "    <span class=\"price\">$149.00</span>"
+        "    <a class=\"buy\" href=\"/p/4\">Add to Cart</a>"
+        "  </article>"
+        "  <article class=\"card css-1111111\">"
+        "    <h2 class=\"title\">Cable</h2>"
+        "    <ul class=\"tags\"><li>Braided</li></ul>"
+        "    <span class=\"price\">$15.00</span>"
+        "    <a class=\"buy\" href=\"/p/5\">Add to Cart</a>"
+        "  </article>"
+        "</section>"
+        "</div></div></body></html>";
+
+    char *raw_json = eidos_extract_html_json(model, test_html.data(), test_html.size());
+    REQUIRE(raw_json != nullptr);
+    const jsoncons::json parsed = jsoncons::json::parse(raw_json);
+    eidos_free_string(raw_json);
+
+    REQUIRE(parsed.contains("records"));
+    REQUIRE(parsed["records"].is_array());
+    REQUIRE(parsed["records"].size() == 2);
+
+    const auto &r0 = parsed["records"][0];
+    REQUIRE(r0["title"].as<std::string>() == "Dock");
+    REQUIRE(r0["badge"].as<std::string>() == "Sale");
+    REQUIRE(r0["price"].as<std::string>() == "$149.00");
+    REQUIRE(r0["buy_href"].as<std::string>() == "/p/4");
+    REQUIRE(r0["card_classes"].as<std::string>() == "featured");
+    REQUIRE(r0["tags"].is_array());
+    REQUIRE(r0["tags"].size() == 2);
+    REQUIRE(r0["tags"][0].as<std::string>() == "Thunderbolt");
+    REQUIRE(r0["tags"][1].as<std::string>() == "PD");
+    // Static boilerplate "Add to Cart" was pruned
+    REQUIRE_FALSE(r0.contains("buy"));
+
+    const auto &r1 = parsed["records"][1];
+    REQUIRE(r1["title"].as<std::string>() == "Cable");
+    REQUIRE_FALSE(r1.contains("badge"));
+    REQUIRE_FALSE(r1.contains("card_classes"));
+    REQUIRE(r1["price"].as<std::string>() == "$15.00");
+    REQUIRE(r1["buy_href"].as<std::string>() == "/p/5");
+    REQUIRE(r1["tags"].size() == 1);
+    REQUIRE(r1["tags"][0].as<std::string>() == "Braided");
+
+    // Empty / unmatched HTML returns empty records array
+    char *unmatched = eidos_extract_html_json(model, "<div>nothing</div>", 18);
+    REQUIRE(unmatched != nullptr);
+    const auto ujson = jsoncons::json::parse(unmatched);
+    eidos_free_string(unmatched);
+    REQUIRE(ujson["records"].is_array());
+    REQUIRE(ujson["records"].empty());
+
+    eidos_free_model(model);
+}
+
+TEST_CASE("Evaluator handles multi-element dl records and pre-parsed Document trees", "[evaluator]") {
+    const std::string dl_html =
+        "<dl class=\"specs\">"
+        "  <dt>Weight</dt><dd>850g</dd>"
+        "  <dt>Layout</dt><dd>75%</dd>"
+        "</dl>";
+
+    Document doc;
+    REQUIRE(doc.parseMemory(dl_html));
+    eidos::LxqDocumentRef ref(doc);
+    const lq_document_t *docs[] = {ref.get()};
+    const eidos_config_t cfg = eidos_default_config();
+
+    eidos_model_t *model = eidos_fit_trees(docs, 1, &cfg);
+    REQUIRE(model != nullptr);
+
+    char *out = eidos_extract_tree_json(model, ref.get());
+    REQUIRE(out != nullptr);
+    const auto parsed = jsoncons::json::parse(out);
+    eidos_free_string(out);
+
+    REQUIRE(parsed["records"].size() == 2);
+    REQUIRE(parsed["records"][0]["term"].as<std::string>() == "Weight");
+    REQUIRE(parsed["records"][0]["detail"].as<std::string>() == "850g");
+    REQUIRE(parsed["records"][1]["term"].as<std::string>() == "Layout");
+    REQUIRE(parsed["records"][1]["detail"].as<std::string>() == "75%");
+
+    eidos_free_model(model);
+}
+
+TEST_CASE("Evaluator supports multi-page detail alignment fallback", "[evaluator]") {
+    const std::string p1 = "<html><body><main><h1 class=\"name\">Keyboard</h1><span class=\"price\">$99</span></main></body></html>";
+    const std::string p2 = "<html><body><main><h1 class=\"name\">Mouse</h1><span class=\"price\">$49</span></main></body></html>";
+    const std::string p3 = "<html><body><main><h1 class=\"name\">Headset</h1><span class=\"price\">$79</span></main></body></html>";
+
+    const char *docs[] = {p1.data(), p2.data()};
+    const size_t lens[] = {p1.size(), p2.size()};
+    const eidos_config_t cfg = eidos_default_config();
+
+    eidos_model_t *model = eidos_fit_html(docs, lens, 2, &cfg);
+    REQUIRE(model != nullptr);
+
+    char *out = eidos_extract_html_json(model, p3.data(), p3.size());
+    REQUIRE(out != nullptr);
+    const auto parsed = jsoncons::json::parse(out);
+    eidos_free_string(out);
+
+    REQUIRE(parsed["records"].size() == 1);
+    REQUIRE(parsed["records"][0]["name"].as<std::string>() == "Headset");
+    REQUIRE(parsed["records"][0]["price"].as<std::string>() == "$79");
+
+    eidos_free_model(model);
+}

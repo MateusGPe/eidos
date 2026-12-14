@@ -1,0 +1,48 @@
+#pragma once
+
+#include "flat_dom.hpp"
+#include "interner.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace eidos {
+
+struct MdrConfig {
+    float similarity_threshold = 0.65f;
+    uint8_t simhash_max_hamming = 12;
+    bool ignore_hashed_classes = true;
+    std::vector<std::string> wanted_seeds;
+};
+
+struct RecordInstance {
+    size_t doc_idx = 0;
+    uint32_t container_idx = EIDOS_NO_NODE;
+    std::vector<uint32_t> root_node_indices;
+};
+
+struct ContainerCandidate {
+    uint32_t stride = 1;
+    std::vector<RecordInstance> instances;
+    double score = 0.0;
+    bool is_doc_root_fallback = false;
+    std::vector<uint32_t> container_node_per_doc;
+};
+
+/// Builds a Suffix Array over a uint32_t symbol stream in O(M log M).
+[[nodiscard]] std::vector<uint32_t> build_suffix_array(std::span<const uint32_t> seq);
+
+/// Builds Kasai's LCP array in O(M) given the sequence and its Suffix Array.
+[[nodiscard]] std::vector<uint32_t> build_lcp_array(std::span<const uint32_t> seq,
+                                                    std::span<const uint32_t> sa);
+
+/// Discovers the highest-scoring repeating record container (or multi-doc root fallback).
+[[nodiscard]] std::optional<ContainerCandidate> discover_records(
+    const std::vector<FlatDom> &doms,
+    const StringInterner &interner,
+    const MdrConfig &cfg);
+
+} // namespace eidos

@@ -1,0 +1,547 @@
+#include "mdr_cluster.hpp"
+#include "fingerprint.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <numeric>
+#include <unordered_map>
+#include <utility>
+
+namespace eidos {
+namespace {
+
+bool has_non_hashed_classes(const FlatDom &dom, uint32_t node_idx,
+                            const StringInterner &interner, bool ignore_hashed) {
+    const FlatNode &n = dom.nodes[node_idx];
+    for (uint16_t i = 0; i < n.class_span_len; ++i) {
+        const uint32_t cid = dom.class_token_ids[n.class_span_offset + i];
+        if (!ignore_hashed || !is_hashed_class(interner.resolve(cid))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool share_any_non_hashed_class(const FlatDom &dom, uint32_t a_idx, uint32_t b_idx,
+                                const StringInterner &interner, bool ignore_hashed) {
+    const FlatNode &a = dom.nodes[a_idx];
+    const FlatNode &b = dom.nodes[b_idx];
+    for (uint16_t i = 0; i < a.class_span_len; ++i) {
+        const uint32_t ca = dom.class_token_ids[a.class_span_offset + i];
+        if (ignore_hashed && is_hashed_class(interner.resolve(ca))) {
+            continue;
+        }
+        for (uint16_t j = 0; j < b.class_span_len; ++j) {
+            if (dom.class_token_ids[b.class_span_offset + j] == ca) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool are_siblings_compatible(const FlatDom &dom, uint32_t a_idx, uint32_t b_idx,
+                             const StringInterner &interner, const MdrConfig &cfg) {
+    const FlatNode &a = dom.nodes[a_idx];
+    const FlatNode &b = dom.nodes[b_idx];
+    if (a.tag_id != b.tag_id) {
+        return false;
+    }
+    if (a.merkle_hash == b.merkle_hash &&
+        (!has_non_hashed_classes(dom, a_idx, interner, cfg.ignore_hashed_classes) &&
+         !has_non_hashed_classes(dom, b_idx, interner, cfg.ignore_hashed_classes))) {
+        return true;
+    }
+
+    const bool a_has_cls = has_non_hashed_classes(dom, a_idx, interner, cfg.ignore_hashed_classes);
+    const bool b_has_cls = has_non_hashed_classes(dom, b_idx, interner, cfg.ignore_hashed_classes);
+    if (a_has_cls && b_has_cls &&
+        !share_any_non_hashed_class(dom, a_idx, b_idx, interner, cfg.ignore_hashed_classes)) {
+        return false;
+    }
+
+    if (hamming_distance(a.simhash, b.simhash) > cfg.simhash_max_hamming) {
+        return false;
+    }
+
+    const uint32_t min_sz = std::min(a.subtree_size, b.subtree_size);
+    const uint32_t max_sz = std::max(a.subtree_size, b.subtree_size);
+    if (max_sz <= 4) {
+        return true;
+    }
+    const double ratio = static_cast<double>(min_sz) / static_cast<double>(max_sz);
+    if (a_has_cls && b_has_cls) {
+        return ratio >= std::max(0.25, 0.5 * static_cast<double>(cfg.similarity_threshold));
+    }
+    return ratio >= static_cast<double>(cfg.similarity_threshold);
+}
+
+bool is_primitive_motif(std::span<const uint32_t> motif) noexcept {
+    const size_t k = motif.size();
+    for (size_t p = 1; p < k; ++p) {
+        if (k % p != 0) {
+            continue;
+        }
+        bool repeats = true;
+        for (size_t i = p; i < k; ++i) {
+            if (motif[i] != motif[i % p]) {
+                repeats = false;
+                break;
+            }
+        }
+        if (repeats) {
+            return false;
+        }
+    }
+    return true;
+}
+
+struct ParentMatch {
+    size_t doc_idx = 0;
+    uint32_t container_idx = EIDOS_NO_NODE;
+    uint32_t stride = 1;
+    std::vector<RecordInstance> instances;
+    double richness = 0.0;
+    bool inside_nav_chrome = false;
+    std::string group_key;
+};
+
+double compute_record_richness(const FlatDom &dom, const RecordInstance &inst) noexcept {
+    uint32_t text_nodes = 0;
+    uint32_t attr_signals = 0;
+    for (uint32_t root_idx : inst.root_node_indices) {
+        const uint32_t end = root_idx + dom.nodes[root_idx].subtree_size;
+        for (uint32_t i = root_idx; i < end && i < dom.nodes.size(); ++i) {
+            const FlatNode &n = dom.nodes[i];
+            if (n.kind == FlatNodeKind::TEXT && n.text_len > 0) {
+                ++text_nodes;
+            } else if (n.kind == FlatNodeKind::ELEMENT && n.attr_span_len > 0) {
+                ++attr_signals;
+            }
+        }
+    }
+    return static_cast<double>(text_nodes) + 0.5 * static_cast<double>(attr_signals);
+}
+
+bool has_nav_chrome_ancestor(const FlatDom &dom, uint32_t node_idx,
+                             const StringInterner &interner) noexcept {
+    for (uint32_t cur = node_idx; cur != EIDOS_NO_NODE; cur = dom.nodes[cur].parent_idx) {
+        const std::string_view tag = interner.resolve(dom.nodes[cur].tag_id);
+        if (tag == "nav" || tag == "header" || tag == "footer" || tag == "aside" || tag == "head") {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string build_container_group_key(const FlatDom &dom, uint32_t container_idx,
+                                      std::span<const uint32_t> first_record_roots,
+                                      const StringInterner &interner, bool ignore_hashed) {
+    std::string key;
+    key.append(interner.resolve(dom.nodes[container_idx].tag_id));
+    const FlatNode &c = dom.nodes[container_idx];
+    std::vector<std::string_view> cls;
+    for (uint16_t i = 0; i < c.class_span_len; ++i) {
+        const std::string_view tok = interner.resolve(dom.class_token_ids[c.class_span_offset + i]);
+        if (!ignore_hashed || !is_hashed_class(tok)) {
+            cls.push_back(tok);
+        }
+    }
+    std::sort(cls.begin(), cls.end());
+    for (std::string_view t : cls) {
+        key.push_back('.');
+        key.append(t);
+    }
+    key.push_back('>');
+    for (size_t i = 0; i < first_record_roots.size(); ++i) {
+        if (i > 0) key.push_back('+');
+        key.append(interner.resolve(dom.nodes[first_record_roots[i]].tag_id));
+    }
+    return key;
+}
+
+uint32_t find_body_or_root(const FlatDom &dom, const StringInterner &interner) noexcept {
+    const uint32_t body_id = interner.find("body");
+    if (body_id != 0) {
+        for (uint32_t i = 0; i < dom.nodes.size(); ++i) {
+            if (dom.nodes[i].kind == FlatNodeKind::ELEMENT && dom.nodes[i].tag_id == body_id) {
+                return i;
+            }
+        }
+    }
+    return dom.nodes.empty() ? EIDOS_NO_NODE : 0;
+}
+
+size_t count_seed_matches(const std::vector<FlatDom> &doms,
+                          const std::vector<RecordInstance> &instances,
+                          const std::vector<std::string> &seeds) {
+    if (seeds.empty()) {
+        return 0;
+    }
+    std::vector<uint8_t> matched(seeds.size(), 0);
+    for (const auto &inst : instances) {
+        const FlatDom &dom = doms[inst.doc_idx];
+        for (uint32_t root_idx : inst.root_node_indices) {
+            const uint32_t end = root_idx + dom.nodes[root_idx].subtree_size;
+            for (uint32_t i = root_idx; i < end && i < dom.nodes.size(); ++i) {
+                const FlatNode &n = dom.nodes[i];
+                if (n.kind == FlatNodeKind::TEXT && n.text_len > 0) {
+                    const std::string_view tv = dom.text_view(n);
+                    for (size_t s = 0; s < seeds.size(); ++s) {
+                        if (!matched[s] && !seeds[s].empty() &&
+                            tv.find(seeds[s]) != std::string_view::npos) {
+                            matched[s] = 1;
+                        }
+                    }
+                } else if (n.kind == FlatNodeKind::ELEMENT) {
+                    for (uint16_t a = 0; a < n.attr_span_len; ++a) {
+                        const std::string_view av = dom.attr_value_view(dom.attrs[n.attr_span_offset + a]);
+                        for (size_t s = 0; s < seeds.size(); ++s) {
+                            if (!matched[s] && !seeds[s].empty() &&
+                                av.find(seeds[s]) != std::string_view::npos) {
+                                matched[s] = 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    size_t total = 0;
+    for (uint8_t m : matched) {
+        total += m;
+    }
+    return total;
+}
+
+std::optional<ParentMatch> analyze_parent_node(
+    size_t doc_idx, const FlatDom &dom, uint32_t parent_idx,
+    const StringInterner &interner, const MdrConfig &cfg) {
+    std::vector<uint32_t> children;
+    for (uint32_t c = dom.nodes[parent_idx].first_child_idx;
+         c != EIDOS_NO_NODE;
+         c = dom.nodes[c].next_sibling_idx) {
+        if (dom.nodes[c].kind == FlatNodeKind::ELEMENT) {
+            children.push_back(c);
+        }
+    }
+    const size_t m = children.size();
+    if (m < 2) {
+        return std::nullopt;
+    }
+
+    // 1. Cluster element children by exact Merkle hash first, then merge fuzzy siblings
+    std::vector<uint32_t> cluster_ids(m, 0);
+    std::vector<uint32_t> cluster_reps;
+    std::unordered_map<uint64_t, uint32_t> exact_map;
+    for (size_t i = 0; i < m; ++i) {
+        const uint32_t node_idx = children[i];
+        const uint64_t mh = dom.nodes[node_idx].merkle_hash;
+        auto [it, inserted] = exact_map.emplace(mh, static_cast<uint32_t>(cluster_reps.size()));
+        if (inserted) {
+            cluster_reps.push_back(node_idx);
+            cluster_ids[i] = it->second;
+        } else {
+            // Confirm class compatibility before sharing exact Merkle cluster
+            if (are_siblings_compatible(dom, node_idx, cluster_reps[it->second], interner, cfg)) {
+                cluster_ids[i] = it->second;
+            } else {
+                const uint32_t cid = static_cast<uint32_t>(cluster_reps.size());
+                cluster_reps.push_back(node_idx);
+                cluster_ids[i] = cid;
+            }
+        }
+    }
+
+    // Merge fuzzy-compatible distinct exact clusters via Disjoint-Set Union
+    std::vector<uint32_t> parent(cluster_reps.size());
+    std::iota(parent.begin(), parent.end(), 0);
+    auto find_root = [&](uint32_t x) {
+        while (parent[x] != x) {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        return x;
+    };
+    const size_t max_b_window = (cluster_reps.size() <= 128) ? cluster_reps.size() : 32;
+    for (uint32_t a = 0; a < cluster_reps.size(); ++a) {
+        const size_t end_b = std::min(cluster_reps.size(), static_cast<size_t>(a) + 1 + max_b_window);
+        for (uint32_t b = a + 1; b < end_b; ++b) {
+            const uint32_t ra = find_root(a);
+            const uint32_t rb = find_root(b);
+            if (ra != rb && are_siblings_compatible(dom, cluster_reps[a], cluster_reps[b], interner, cfg)) {
+                parent[rb] = ra;
+            }
+        }
+    }
+    for (size_t i = 0; i < m; ++i) {
+        cluster_ids[i] = find_root(cluster_ids[i]);
+    }
+
+    // 2. Suffix Array + LCP repeating motif search (stride 1..4)
+    const std::vector<uint32_t> sa = build_suffix_array(cluster_ids);
+    const std::vector<uint32_t> lcp = build_lcp_array(cluster_ids, sa);
+
+    const uint32_t max_stride = static_cast<uint32_t>(std::min<size_t>(4, m / 2));
+    uint64_t best_coverage = 0;
+    uint32_t best_stride = 1;
+    std::vector<RecordInstance> best_instances;
+
+    std::vector<std::vector<uint32_t>> tried_motifs;
+    for (uint32_t k = 1; k <= max_stride; ++k) {
+        for (size_t idx = 1; idx < sa.size(); ++idx) {
+            if (lcp[idx] < k) {
+                continue;
+            }
+            const uint32_t start = sa[idx];
+            if (start + k > m) {
+                continue;
+            }
+            std::vector<uint32_t> motif(cluster_ids.begin() + start, cluster_ids.begin() + start + k);
+            if (!is_primitive_motif(motif)) {
+                continue;
+            }
+            if (std::find(tried_motifs.begin(), tried_motifs.end(), motif) != tried_motifs.end()) {
+                continue;
+            }
+            tried_motifs.push_back(motif);
+
+            std::vector<RecordInstance> matches;
+            uint64_t coverage = 0;
+            size_t pos = 0;
+            while (pos < m) {
+                if (pos + k <= m &&
+                    std::equal(motif.begin(), motif.end(), cluster_ids.begin() + static_cast<std::ptrdiff_t>(pos))) {
+                    RecordInstance inst;
+                    inst.doc_idx = doc_idx;
+                    inst.container_idx = parent_idx;
+                    for (uint32_t j = 0; j < k; ++j) {
+                        const uint32_t r_idx = children[pos + j];
+                        inst.root_node_indices.push_back(r_idx);
+                        coverage += dom.nodes[r_idx].subtree_size;
+                    }
+                    matches.push_back(std::move(inst));
+                    pos += k;
+                } else {
+                    ++pos;
+                }
+            }
+
+            if (matches.size() >= 2 &&
+                (coverage > best_coverage || (coverage == best_coverage && k < best_stride))) {
+                best_coverage = coverage;
+                best_stride = k;
+                best_instances = std::move(matches);
+            }
+        }
+    }
+
+    if (best_instances.size() < 2) {
+        return std::nullopt;
+    }
+
+    ParentMatch pm;
+    pm.doc_idx = doc_idx;
+    pm.container_idx = parent_idx;
+    pm.stride = best_stride;
+    pm.instances = std::move(best_instances);
+    double sum_richness = 0.0;
+    for (const auto &inst : pm.instances) {
+        sum_richness += compute_record_richness(dom, inst);
+    }
+    pm.richness = sum_richness / static_cast<double>(pm.instances.size());
+    pm.inside_nav_chrome = has_nav_chrome_ancestor(dom, parent_idx, interner);
+    pm.group_key = build_container_group_key(
+        dom, parent_idx, pm.instances.front().root_node_indices, interner, cfg.ignore_hashed_classes);
+    return pm;
+}
+
+} // namespace
+
+std::vector<uint32_t> build_suffix_array(std::span<const uint32_t> seq) {
+    const size_t n = seq.size();
+    std::vector<uint32_t> sa(n);
+    if (n == 0) {
+        return sa;
+    }
+    std::iota(sa.begin(), sa.end(), 0);
+    if (n == 1) {
+        return sa;
+    }
+
+    std::vector<int64_t> rk(n);
+    std::vector<int64_t> tmp(n);
+    for (size_t i = 0; i < n; ++i) {
+        rk[i] = static_cast<int64_t>(seq[i]);
+    }
+
+    for (size_t k = 1; k < n; k <<= 1) {
+        auto cmp = [&](uint32_t a, uint32_t b) {
+            if (rk[a] != rk[b]) {
+                return rk[a] < rk[b];
+            }
+            const int64_t ra = (a + k < n) ? rk[a + k] : -1;
+            const int64_t rb = (b + k < n) ? rk[b + k] : -1;
+            return ra < rb;
+        };
+        std::sort(sa.begin(), sa.end(), cmp);
+
+        tmp[sa[0]] = 0;
+        for (size_t i = 1; i < n; ++i) {
+            tmp[sa[i]] = tmp[sa[i - 1]] + (cmp(sa[i - 1], sa[i]) ? 1 : 0);
+        }
+        rk.swap(tmp);
+        if (rk[sa[n - 1]] == static_cast<int64_t>(n - 1)) {
+            break;
+        }
+    }
+    return sa;
+}
+
+std::vector<uint32_t> build_lcp_array(std::span<const uint32_t> seq,
+                                      std::span<const uint32_t> sa) {
+    const size_t n = seq.size();
+    std::vector<uint32_t> lcp(n, 0);
+    if (n <= 1 || sa.size() != n) {
+        return lcp;
+    }
+
+    std::vector<uint32_t> rank(n, 0);
+    for (size_t i = 0; i < n; ++i) {
+        rank[sa[i]] = static_cast<uint32_t>(i);
+    }
+
+    uint32_t k = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const uint32_t r = rank[i];
+        if (r == 0) {
+            k = 0;
+            continue;
+        }
+        const uint32_t j = sa[r - 1];
+        while (i + k < n && j + k < n && seq[i + k] == seq[j + k]) {
+            ++k;
+        }
+        lcp[r] = k;
+        if (k > 0) {
+            --k;
+        }
+    }
+    return lcp;
+}
+
+std::optional<ContainerCandidate> discover_records(
+    const std::vector<FlatDom> &doms,
+    const StringInterner &interner,
+    const MdrConfig &cfg) {
+    if (doms.empty()) {
+        return std::nullopt;
+    }
+
+    struct GroupedCandidate {
+        uint32_t stride = 1;
+        std::vector<RecordInstance> instances;
+        std::vector<uint32_t> container_node_per_doc;
+        double richness_sum = 0.0;
+        size_t match_count = 0;
+        size_t nav_count = 0;
+        std::vector<uint8_t> docs_covered;
+    };
+
+    std::map<std::string, GroupedCandidate> groups;
+
+    for (size_t doc_idx = 0; doc_idx < doms.size(); ++doc_idx) {
+        const FlatDom &dom = doms[doc_idx];
+        for (uint32_t u = 0; u < dom.nodes.size(); ++u) {
+            if (dom.nodes[u].kind != FlatNodeKind::ELEMENT) {
+                continue;
+            }
+            auto pm = analyze_parent_node(doc_idx, dom, u, interner, cfg);
+            if (!pm.has_value()) {
+                continue;
+            }
+            std::string key = pm->group_key + "#" + std::to_string(pm->stride);
+            auto &grp = groups[key];
+            if (grp.docs_covered.empty()) {
+                grp.stride = pm->stride;
+                grp.docs_covered.assign(doms.size(), 0);
+                grp.container_node_per_doc.assign(doms.size(), EIDOS_NO_NODE);
+            }
+            if (grp.container_node_per_doc[doc_idx] == EIDOS_NO_NODE) {
+                grp.container_node_per_doc[doc_idx] = pm->container_idx;
+            }
+            grp.docs_covered[doc_idx] = 1;
+            grp.richness_sum += pm->richness;
+            grp.match_count += 1;
+            if (pm->inside_nav_chrome) {
+                grp.nav_count += 1;
+            }
+            grp.instances.insert(
+                grp.instances.end(),
+                std::make_move_iterator(pm->instances.begin()),
+                std::make_move_iterator(pm->instances.end()));
+        }
+    }
+
+    std::optional<ContainerCandidate> best;
+    for (auto &[key, grp] : groups) {
+        if (grp.instances.size() < 2) {
+            continue;
+        }
+        const double mean_richness = grp.richness_sum / static_cast<double>(grp.match_count);
+        size_t doc_hits = 0;
+        for (uint8_t d : grp.docs_covered) doc_hits += d;
+        const double doc_coverage = static_cast<double>(doc_hits) / static_cast<double>(doms.size());
+        const double count_factor = std::log2(1.0 + static_cast<double>(grp.instances.size()));
+        const double stride_bonus = (grp.stride > 1) ? 1.15 : 1.0;
+
+        double score = (0.5 + mean_richness) * count_factor * (0.5 + doc_coverage) * stride_bonus;
+        const size_t seed_hits = count_seed_matches(doms, grp.instances, cfg.wanted_seeds);
+        if (seed_hits > 0) {
+            score += static_cast<double>(seed_hits) * 1000.0;
+        } else if (grp.nav_count == grp.match_count) {
+            score *= 0.25;
+        }
+
+        if (!best.has_value() || score > best->score) {
+            ContainerCandidate cand;
+            cand.stride = grp.stride;
+            cand.instances = std::move(grp.instances);
+            cand.score = score;
+            cand.is_doc_root_fallback = false;
+            cand.container_node_per_doc = std::move(grp.container_node_per_doc);
+            best = std::move(cand);
+        }
+    }
+
+    if (best.has_value()) {
+        return best;
+    }
+
+    // Multi-document root alignment fallback for detail pages (2+ docs, no repeating list)
+    if (doms.size() >= 2) {
+        ContainerCandidate fallback;
+        fallback.stride = 1;
+        fallback.is_doc_root_fallback = true;
+        fallback.score = 1.0;
+        fallback.container_node_per_doc.assign(doms.size(), EIDOS_NO_NODE);
+        for (size_t doc_idx = 0; doc_idx < doms.size(); ++doc_idx) {
+            const uint32_t root_idx = find_body_or_root(doms[doc_idx], interner);
+            if (root_idx == EIDOS_NO_NODE) {
+                return std::nullopt;
+            }
+            fallback.container_node_per_doc[doc_idx] = root_idx;
+            RecordInstance inst;
+            inst.doc_idx = doc_idx;
+            inst.container_idx = root_idx;
+            inst.root_node_indices = {root_idx};
+            fallback.instances.push_back(std::move(inst));
+        }
+        return fallback;
+    }
+
+    return std::nullopt;
+}
+
+} // namespace eidos

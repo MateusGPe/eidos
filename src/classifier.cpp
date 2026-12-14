@@ -1,0 +1,516 @@
+#include "classifier.hpp"
+#include "fingerprint.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <map>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace eidos {
+namespace {
+
+std::string_view trim_ascii(std::string_view s) noexcept {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
+        s.remove_suffix(1);
+    }
+    return s;
+}
+
+bool is_digit(unsigned char c) noexcept {
+    return c >= '0' && c <= '9';
+}
+
+bool is_iso_date_val(std::string_view raw) noexcept {
+    const std::string_view s = trim_ascii(raw);
+    if (s.size() < 10) {
+        return false;
+    }
+    for (size_t i : {0, 1, 2, 3, 5, 6, 8, 9}) {
+        if (!is_digit(static_cast<unsigned char>(s[i]))) {
+            return false;
+        }
+    }
+    if (s[4] != '-' || s[7] != '-') {
+        return false;
+    }
+    if (s.size() == 10) {
+        return true;
+    }
+    return s[10] == 'T' || s[10] == 't' || s[10] == ' ';
+}
+
+bool is_url_val(std::string_view raw, std::string_view attr_name) noexcept {
+    const std::string_view s = trim_ascii(raw);
+    if (s.empty()) {
+        return false;
+    }
+    if (attr_name == "href" || attr_name == "src" || attr_name == "srcset" || attr_name == "action") {
+        return true;
+    }
+    return s.starts_with("http://") || s.starts_with("https://") ||
+           s.starts_with("//") || s.starts_with("/") ||
+           s.starts_with("./") || s.starts_with("../") ||
+           s.starts_with("mailto:") || s.starts_with("tel:");
+}
+
+bool is_currency_val(std::string_view raw) noexcept {
+    std::string_view s = trim_ascii(raw);
+    if (s.empty()) {
+        return false;
+    }
+    bool has_currency_marker = false;
+    constexpr std::array<std::string_view, 12> kPrefixes{
+        "R$", "$", "\xE2\x82\xAC", "\xC2\xA3", "\xC2\xA5", "\xE2\x82\xB9",
+        "USD", "EUR", "GBP", "BRL", "JPY", "CAD"
+    };
+    for (std::string_view p : kPrefixes) {
+        if (s.starts_with(p)) {
+            s.remove_prefix(p.size());
+            has_currency_marker = true;
+            break;
+        }
+    }
+    s = trim_ascii(s);
+    if (!has_currency_marker) {
+        for (std::string_view p : kPrefixes) {
+            if (s.ends_with(p)) {
+                s.remove_suffix(p.size());
+                has_currency_marker = true;
+                break;
+            }
+        }
+        s = trim_ascii(s);
+    }
+    if (!has_currency_marker || s.empty()) {
+        return false;
+    }
+    bool has_digit = false;
+    for (unsigned char c : s) {
+        if (is_digit(c)) {
+            has_digit = true;
+        } else if (c != '.' && c != ',' && c != '-' && c != '+' && c != ' ') {
+            return false;
+        }
+    }
+    return has_digit;
+}
+
+bool is_number_val(std::string_view raw) noexcept {
+    std::string_view s = trim_ascii(raw);
+    if (s.empty()) {
+        return false;
+    }
+    if (s.front() == '+' || s.front() == '-') {
+        s.remove_prefix(1);
+    }
+    if (!s.empty() && s.back() == '%') {
+        s.remove_suffix(1);
+    }
+    if (s.empty()) {
+        return false;
+    }
+    bool has_digit = false;
+    for (unsigned char c : s) {
+        if (is_digit(c)) {
+            has_digit = true;
+        } else if (c != '.' && c != ',') {
+            return false;
+        }
+    }
+    return has_digit;
+}
+
+bool matches_any_seed(std::span<const std::string> values,
+                      std::span<const std::string> seeds) noexcept {
+    if (seeds.empty()) {
+        return false;
+    }
+    for (const auto &v : values) {
+        for (const auto &seed : seeds) {
+            if (!seed.empty() && v.find(seed) != std::string::npos) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool is_generic_or_utility_class(std::string_view cls) noexcept {
+    constexpr std::array<std::string_view, 22> kGeneric{
+        "card", "item", "row", "col", "wrapper", "container", "box", "inner",
+        "flex", "grid", "block", "inline", "list", "entry", "post", "product",
+        "rounded", "shadow", "border", "relative", "absolute", "hidden"
+    };
+    for (std::string_view g : kGeneric) {
+        if (cls == g) {
+            return true;
+        }
+    }
+    // Common Tailwind spacing / sizing / color utility prefixes
+    constexpr std::array<std::string_view, 18> kUtilityPrefixes{
+        "p-", "px-", "py-", "pt-", "pb-", "pl-", "pr-",
+        "m-", "mx-", "my-", "mt-", "mb-", "ml-", "mr-",
+        "w-", "h-", "gap-", "bg-"
+    };
+    for (std::string_view p : kUtilityPrefixes) {
+        if (cls.starts_with(p)) {
+            return true;
+        }
+    }
+    if (cls.starts_with("text-")) {
+        const std::string_view rest = cls.substr(5);
+        if (rest == "xs" || rest == "sm" || rest == "base" || rest == "lg" ||
+            rest == "xl" || rest == "2xl" || rest == "3xl" || rest == "center" ||
+            rest == "left" || rest == "right" || rest.find('-') != std::string_view::npos) {
+            return true;
+        }
+    }
+    if (cls.starts_with("font-") || cls.starts_with("items-") ||
+        cls.starts_with("justify-") || cls.starts_with("flex-") ||
+        cls.starts_with("grid-") || cls.starts_with("col-") ||
+        cls.starts_with("leading-") || cls.starts_with("rounded-") ||
+        cls.starts_with("border-") || cls.starts_with("shadow-")) {
+        return true;
+    }
+    return false;
+}
+
+std::string sanitize_identifier(std::string_view raw) {
+    std::string out;
+    out.reserve(raw.size());
+    bool prev_underscore = false;
+    for (unsigned char c : raw) {
+        if (c >= 'A' && c <= 'Z') {
+            out.push_back(static_cast<char>(c + 32));
+            prev_underscore = false;
+        } else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+            out.push_back(static_cast<char>(c));
+            prev_underscore = false;
+        } else if (!prev_underscore && !out.empty()) {
+            out.push_back('_');
+            prev_underscore = true;
+        }
+    }
+    while (!out.empty() && out.back() == '_') {
+        out.pop_back();
+    }
+    if (out.empty()) {
+        return "slot";
+    }
+    if (out.front() >= '0' && out.front() <= '9') {
+        out.insert(out.begin(), 's');
+        out.insert(out.begin() + 1, '_');
+    }
+    return out;
+}
+
+std::string semantic_base_name(const SchemaNode &node,
+                               const SchemaNode *parent,
+                               SlotType inferred_type) {
+    // 1. Most specific non-generic invariant class
+    for (auto it = node.static_classes.rbegin(); it != node.static_classes.rend(); ++it) {
+        if (!is_generic_or_utility_class(*it)) {
+            return sanitize_identifier(*it);
+        }
+    }
+
+    // 1b. If repeating child has no specific class (e.g. <ul class="tags"><li>...</li></ul>),
+    // inherit parent's specific class name.
+    if (node.is_repeating && parent != nullptr) {
+        for (auto it = parent->static_classes.rbegin(); it != parent->static_classes.rend(); ++it) {
+            if (!is_generic_or_utility_class(*it)) {
+                return sanitize_identifier(*it);
+            }
+        }
+    }
+
+    // 2. Semantic HTML tag
+    const std::string_view tag = node.tag_name;
+    if (tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6") {
+        return "heading";
+    }
+    if (tag == "a") return "link";
+    if (tag == "img") return "image";
+    if (tag == "time") return "date";
+    if (tag == "dt") return "term";
+    if (tag == "dd") return "detail";
+    if (tag == "th" || tag == "td") return "cell";
+    if (tag == "li") return "item";
+    if (tag == "p") return "description";
+
+    // 3. Inferred type
+    switch (inferred_type) {
+        case SlotType::CURRENCY: return "price";
+        case SlotType::URL: return "url";
+        case SlotType::ISO_DATE: return "date";
+        case SlotType::NUMBER: return "number";
+        default: break;
+    }
+
+    // 4. Fallback to first static class or tag name
+    if (!node.static_classes.empty()) {
+        return sanitize_identifier(node.static_classes.front());
+    }
+    if (!node.tag_name.empty() && node.tag_name != "span" && node.tag_name != "div") {
+        return sanitize_identifier(node.tag_name);
+    }
+    return "slot";
+}
+
+std::string allocate_unique_name(std::string base, std::unordered_set<std::string> &used) {
+    base = sanitize_identifier(base);
+    if (used.insert(base).second) {
+        return base;
+    }
+    for (uint32_t idx = 2;; ++idx) {
+        std::string cand = base + "_" + std::to_string(idx);
+        if (used.insert(cand).second) {
+            return cand;
+        }
+    }
+}
+
+void classify_node_recursive(
+    SchemaNode &node,
+    const SchemaNode *parent,
+    const StringInterner &interner,
+    const ClassifierConfig &cfg,
+    uint32_t total_records,
+    std::vector<SlotMetrics> &slots,
+    std::unordered_set<std::string> &used_names) {
+    if (node.is_virtual_record) {
+        for (auto &ch : node.children) {
+            classify_node_recursive(ch, &node, interner, cfg, total_records, slots, used_names);
+        }
+        return;
+    }
+
+    const uint32_t hits = node.obs.instance_hits;
+    const float coverage = (total_records > 0)
+        ? std::min(1.0f, static_cast<float>(hits) / static_cast<float>(total_records))
+        : 0.0f;
+
+    // 1. CSS class token DF analysis
+    node.static_classes.clear();
+    node.has_dynamic_classes = false;
+    node.class_slot_id = -1;
+
+    if (hits > 0 && !node.obs.observed_class_sets.empty()) {
+        std::vector<uint32_t> ordered_tokens;
+        std::unordered_map<uint32_t, uint32_t> token_df;
+        for (const auto &cset : node.obs.observed_class_sets) {
+            std::unordered_set<uint32_t> uniq_in_instance;
+            for (uint32_t cid : cset) {
+                const std::string_view tok = interner.resolve(cid);
+                if (tok.empty()) continue;
+                if (cfg.ignore_hashed_classes && is_hashed_class(tok)) continue;
+                if (uniq_in_instance.insert(cid).second) {
+                    if (token_df.find(cid) == token_df.end()) {
+                        ordered_tokens.push_back(cid);
+                    }
+                    token_df[cid] += 1;
+                }
+            }
+        }
+
+        std::unordered_set<uint32_t> static_ids;
+        for (uint32_t cid : ordered_tokens) {
+            const uint32_t df = token_df[cid];
+            if (df == hits) {
+                node.static_classes.emplace_back(interner.resolve(cid));
+                static_ids.insert(cid);
+            } else if (df > 0) {
+                node.has_dynamic_classes = true;
+            }
+        }
+
+        if (node.has_dynamic_classes) {
+            std::vector<std::string> dyn_diffs;
+            dyn_diffs.reserve(node.obs.observed_class_sets.size());
+            for (const auto &cset : node.obs.observed_class_sets) {
+                std::string diff;
+                for (uint32_t cid : cset) {
+                    const std::string_view tok = interner.resolve(cid);
+                    if (tok.empty()) continue;
+                    if (cfg.ignore_hashed_classes && is_hashed_class(tok)) continue;
+                    if (static_ids.find(cid) != static_ids.end()) continue;
+                    if (!diff.empty()) diff.push_back(' ');
+                    diff.append(tok);
+                }
+                dyn_diffs.push_back(std::move(diff));
+            }
+            const float cls_entropy = compute_normalized_entropy(dyn_diffs);
+            if (cls_entropy >= cfg.min_slot_entropy || dyn_diffs.size() > 1) {
+                const uint32_t sid = static_cast<uint32_t>(slots.size());
+                std::string base = semantic_base_name(node, parent, SlotType::CLASS_LIST);
+                if (base == "slot" && !node.tag_name.empty()) {
+                    base = node.tag_name;
+                }
+                SlotMetrics sm;
+                sm.slot_id = sid;
+                sm.name = allocate_unique_name(base + "_classes", used_names);
+                sm.coverage = coverage;
+                sm.shannon_entropy = cls_entropy;
+                sm.inferred_type = SlotType::CLASS_LIST;
+                slots.push_back(std::move(sm));
+                node.class_slot_id = static_cast<int32_t>(sid);
+            }
+        }
+    }
+
+    // 2. Text slot classification & Shannon entropy pruning
+    node.text_slot_id = -1;
+    node.static_text.clear();
+    if (!node.obs.observed_texts.empty()) {
+        const float txt_entropy = compute_normalized_entropy(node.obs.observed_texts);
+        const bool seed_hit = matches_any_seed(node.obs.observed_texts, cfg.wanted_seeds);
+        const bool low_entropy = (txt_entropy < cfg.min_slot_entropy);
+
+        if (low_entropy && !seed_hit && !node.is_optional) {
+            // Zero/low-entropy mandatory boilerplate -> prune slot, keep static_text
+            node.static_text = node.obs.observed_texts.front();
+        } else {
+            if (low_entropy) {
+                // Optional fixed badge/label: preserve static_text AND capture slot when present
+                node.static_text = node.obs.observed_texts.front();
+            }
+            const SlotType st = infer_slot_type(node.obs.observed_texts, "");
+            const uint32_t sid = static_cast<uint32_t>(slots.size());
+            SlotMetrics sm;
+            sm.slot_id = sid;
+            sm.name = allocate_unique_name(semantic_base_name(node, parent, st), used_names);
+            sm.coverage = coverage;
+            sm.shannon_entropy = txt_entropy;
+            sm.inferred_type = st;
+            slots.push_back(std::move(sm));
+            node.text_slot_id = static_cast<int32_t>(sid);
+        }
+    }
+
+    // 3. Attribute classification (sorted keys for determinism)
+    node.static_attrs.clear();
+    node.dynamic_attrs.clear();
+    std::vector<std::string> attr_keys;
+    attr_keys.reserve(node.obs.observed_attrs.size());
+    for (const auto &[k, _] : node.obs.observed_attrs) {
+        attr_keys.push_back(k);
+    }
+    std::sort(attr_keys.begin(), attr_keys.end());
+
+    for (const std::string &attr_name : attr_keys) {
+        const auto &vals = node.obs.observed_attrs.at(attr_name);
+        if (vals.empty()) {
+            continue;
+        }
+        const uint32_t presence = node.obs.attr_presence_counts.at(attr_name);
+        const float attr_entropy = compute_normalized_entropy(vals);
+        const bool seed_hit = matches_any_seed(vals, cfg.wanted_seeds);
+
+        if (presence == hits && !node.is_optional &&
+            attr_entropy < cfg.min_slot_entropy && !seed_hit) {
+            node.static_attrs.emplace_back(attr_name, vals.front());
+        } else {
+            const SlotType st = infer_slot_type(vals, attr_name);
+            const uint32_t sid = static_cast<uint32_t>(slots.size());
+            const std::string base = semantic_base_name(node, parent, st) + "_" + attr_name;
+            SlotMetrics sm;
+            sm.slot_id = sid;
+            sm.name = allocate_unique_name(base, used_names);
+            sm.coverage = (total_records > 0)
+                ? std::min(1.0f, static_cast<float>(presence) / static_cast<float>(total_records))
+                : 0.0f;
+            sm.shannon_entropy = attr_entropy;
+            sm.inferred_type = st;
+            slots.push_back(std::move(sm));
+            node.dynamic_attrs.emplace_back(attr_name, static_cast<int32_t>(sid));
+        }
+    }
+
+    for (auto &ch : node.children) {
+        classify_node_recursive(ch, &node, interner, cfg, total_records, slots, used_names);
+    }
+}
+
+} // namespace
+
+float compute_normalized_entropy(std::span<const std::string> values) {
+    const size_t n = values.size();
+    if (n <= 1) {
+        return 0.0f;
+    }
+    std::unordered_map<std::string_view, size_t> counts;
+    counts.reserve(n);
+    for (const auto &v : values) {
+        counts[v] += 1;
+    }
+    if (counts.size() <= 1) {
+        return 0.0f;
+    }
+    double h = 0.0;
+    const double dn = static_cast<double>(n);
+    for (const auto &[_, c] : counts) {
+        const double p = static_cast<double>(c) / dn;
+        h -= p * std::log2(p);
+    }
+    const double max_h = std::log2(dn);
+    if (max_h <= 0.0) {
+        return 0.0f;
+    }
+    return static_cast<float>(std::clamp(h / max_h, 0.0, 1.0));
+}
+
+SlotType infer_slot_type(std::span<const std::string> values, std::string_view attr_name) {
+    size_t non_empty = 0;
+    size_t currency_cnt = 0;
+    size_t date_cnt = 0;
+    size_t url_cnt = 0;
+    size_t num_cnt = 0;
+
+    for (const auto &v : values) {
+        const std::string_view t = trim_ascii(v);
+        if (t.empty()) {
+            continue;
+        }
+        ++non_empty;
+        if (is_url_val(t, attr_name)) {
+            ++url_cnt;
+        } else if (is_iso_date_val(t)) {
+            ++date_cnt;
+        } else if (is_currency_val(t)) {
+            ++currency_cnt;
+        } else if (is_number_val(t)) {
+            ++num_cnt;
+        }
+    }
+
+    if (non_empty == 0) {
+        return SlotType::TEXT;
+    }
+    auto meets = [&](size_t cnt) noexcept {
+        return (cnt * 10) >= (non_empty * 7);
+    };
+    if (meets(url_cnt)) return SlotType::URL;
+    if (meets(date_cnt)) return SlotType::ISO_DATE;
+    if (meets(currency_cnt)) return SlotType::CURRENCY;
+    if (meets(num_cnt)) return SlotType::NUMBER;
+    return SlotType::TEXT;
+}
+
+std::vector<SlotMetrics> classify_schema(
+    SchemaNode &root,
+    const StringInterner &interner,
+    const ClassifierConfig &cfg,
+    uint32_t total_records) {
+    std::vector<SlotMetrics> slots;
+    std::unordered_set<std::string> used_names;
+    classify_node_recursive(root, nullptr, interner, cfg, total_records, slots, used_names);
+    return slots;
+}
+
+} // namespace eidos

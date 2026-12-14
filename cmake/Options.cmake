@@ -1,0 +1,25 @@
+# ── Project Options ──────────────────────────────────────────────────────────
+option(EIDOS_BUILD_CLI "Build standalone eidos CLI" ON)
+option(EIDOS_BUILD_TESTS "Build eidos unit and integration tests" ON)
+option(EIDOS_BUILD_BENCHMARKS "Build eidos performance benchmarks" ON)
+option(EIDOS_BUILD_WASM "Build eidos WebAssembly module (requires Emscripten)" OFF)
+option(EIDOS_BUILD_PYTHON "Build eidos Python bindings via nanobind" OFF)
+option(EIDOS_SANITIZE "Enable Address and Undefined Behavior Sanitizers" OFF)
+option(EIDOS_SUPPRESS_THIRD_PARTY_WARNINGS "Suppress compiler warnings on third-party dependencies" ON)
+
+set(LXML2_QUERY_BACKEND "LEXBOR" CACHE STRING "DOM parser backend for lxml2-query: LEXBOR or LIBXML2")
+set_property(CACHE LXML2_QUERY_BACKEND PROPERTY STRINGS LEXBOR LIBXML2)
+string(TOUPPER "${LXML2_QUERY_BACKEND}" LXML2_QUERY_BACKEND)
+if(NOT LXML2_QUERY_BACKEND STREQUAL "LEXBOR" AND NOT LXML2_QUERY_BACKEND STREQUAL "LIBXML2")
+  message(FATAL_ERROR "Invalid LXML2_QUERY_BACKEND='${LXML2_QUERY_BACKEND}'. Expected LEXBOR or LIBXML2.")
+endif()
+
+if(CMAKE_VERSION VERSION_GREATER_EQUAL "4.0" AND NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
+  set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
+endif()
+
+if(EMSCRIPTEN)
+  set(EIDOS_BUILD_WASM ON)
+  add_compile_options(-fexceptions)
+  add_link_options(-fexceptions)
+endif()
