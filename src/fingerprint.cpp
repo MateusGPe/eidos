@@ -1,4 +1,5 @@
 #include "fingerprint.hpp"
+#include "class_classifier.hpp"
 
 #include <array>
 #include <limits>
@@ -6,58 +7,6 @@
 
 namespace eidos {
 namespace {
-
-constexpr bool is_ascii_digit(unsigned char c) noexcept {
-    return c >= '0' && c <= '9';
-}
-
-constexpr bool is_ascii_lower(unsigned char c) noexcept {
-    return c >= 'a' && c <= 'z';
-}
-
-constexpr bool is_ascii_upper(unsigned char c) noexcept {
-    return c >= 'A' && c <= 'Z';
-}
-
-constexpr bool is_hex_lower(unsigned char c) noexcept {
-    return is_ascii_digit(c) || (c >= 'a' && c <= 'f');
-}
-
-constexpr bool is_base36_or_64_char(unsigned char c) noexcept {
-    return is_ascii_digit(c) || is_ascii_lower(c) || is_ascii_upper(c) || c == '_' || c == '-';
-}
-
-bool looks_like_hash_suffix(std::string_view s, size_t min_len) noexcept {
-    if (s.size() < min_len) {
-        return false;
-    }
-    bool has_digit = false;
-    bool has_lower = false;
-    bool has_upper = false;
-    for (unsigned char c : s) {
-        if (!is_base36_or_64_char(c)) {
-            return false;
-        }
-        has_digit |= is_ascii_digit(c);
-        has_lower |= is_ascii_lower(c);
-        has_upper |= is_ascii_upper(c);
-    }
-    return has_digit || (has_lower && has_upper);
-}
-
-bool is_lowercase_word_with_trailing_digits(std::string_view s) noexcept {
-    size_t i = 0;
-    while (i < s.size() && is_ascii_lower(static_cast<unsigned char>(s[i]))) {
-        ++i;
-    }
-    if (i == 0 || i == s.size()) {
-        return false;
-    }
-    while (i < s.size() && is_ascii_digit(static_cast<unsigned char>(s[i]))) {
-        ++i;
-    }
-    return i == s.size();
-}
 
 void add_simhash_feature(std::array<int32_t, 64> &acc, uint64_t feature_hash, int32_t weight) noexcept {
     for (size_t b = 0; b < 64; ++b) {
@@ -72,72 +21,7 @@ void add_simhash_feature(std::array<int32_t, 64> &acc, uint64_t feature_hash, in
 } // namespace
 
 bool is_hashed_class(std::string_view token) noexcept {
-    if (token.empty()) {
-        return false;
-    }
-
-    // Tailwind arbitrary value syntax e.g. w-[120px], bg-[#1a2b3c]
-    if (token.find('[') != std::string_view::npos && token.find(']') != std::string_view::npos) {
-        return true;
-    }
-
-    // Well-known CSS-in-JS prefixes (Emotion, Styled-Components, Next/JSX)
-    constexpr std::array<std::string_view, 5> kPrefixes{
-        "css-", "sc-", "jsx-", "emotion-", "styled-"
-    };
-    for (std::string_view prefix : kPrefixes) {
-        if (token.starts_with(prefix)) {
-            const std::string_view suffix = token.substr(prefix.size());
-            if (looks_like_hash_suffix(suffix, 4)) {
-                return true;
-            }
-        }
-    }
-
-    // CSS Modules double-underscore hash suffix e.g. Card_root__a7B2c
-    // Ignore numbered BEM elements like card__item2 or menu__link1.
-    const size_t dunder = token.rfind("__");
-    if (dunder != std::string_view::npos && dunder > 0) {
-        const std::string_view suffix = token.substr(dunder + 2);
-        if (looks_like_hash_suffix(suffix, 4) &&
-            !is_lowercase_word_with_trailing_digits(suffix)) {
-            return true;
-        }
-    }
-
-    // Leading underscore hash token e.g. _1x9a2bc, _3xK9zQ
-    if (token[0] == '_' && looks_like_hash_suffix(token.substr(1), 5)) {
-        return true;
-    }
-
-    // Standalone unhyphenated high-entropy random token (mixed upper+lower+digit, len >= 6)
-    if (token.find('-') == std::string_view::npos && token.size() >= 6) {
-        bool has_digit = false;
-        bool has_lower = false;
-        bool has_upper = false;
-        bool all_hex_or_alnum = true;
-        bool all_hex = true;
-        for (unsigned char c : token) {
-            if (!is_ascii_digit(c) && !is_ascii_lower(c) && !is_ascii_upper(c)) {
-                all_hex_or_alnum = false;
-                break;
-            }
-            has_digit |= is_ascii_digit(c);
-            has_lower |= is_ascii_lower(c);
-            has_upper |= is_ascii_upper(c);
-            all_hex &= is_hex_lower(c);
-        }
-        if (all_hex_or_alnum) {
-            if (has_digit && has_lower && has_upper) {
-                return true;
-            }
-            if (token.size() >= 8 && all_hex && has_digit && has_lower) {
-                return true;
-            }
-        }
-    }
-
-    return false;
+    return css_heuristics::classify_class_name(token).is_obfuscated;
 }
 
 void compute_merkle_hashes(FlatDom &dom) noexcept {
@@ -170,9 +54,19 @@ void compute_simhashes(FlatDom &dom, const StringInterner &interner, bool ignore
 
     std::vector<uint8_t> token_is_hashed;
     if (ignore_hashed_classes) {
+        std::vector<uint32_t> token_counts(interner.size(), 0);
+        for (uint32_t cid : dom.class_token_ids) {
+            if (cid < token_counts.size()) {
+                ++token_counts[cid];
+            }
+        }
         token_is_hashed.assign(interner.size(), 0);
         for (size_t id = 1; id < interner.size(); ++id) {
-            if (is_hashed_class(interner.resolve(static_cast<uint32_t>(id)))) {
+            if (css_heuristics::classify_class_name(
+                    interner.resolve(static_cast<uint32_t>(id)),
+                    {},
+                    token_counts[id])
+                    .is_obfuscated) {
                 token_is_hashed[id] = 1;
             }
         }

@@ -476,6 +476,14 @@ TEST_CASE("is_hashed_class: human-readable words sharing a CSS-in-JS prefix are 
     REQUIRE_FALSE(eidos::is_hashed_class("styled-table"));
     REQUIRE_FALSE(eidos::is_hashed_class("css-grid"));
     REQUIRE_FALSE(eidos::is_hashed_class("sc-header"));
+    REQUIRE_FALSE(eidos::is_hashed_class("svelte-header"));
+    REQUIRE_FALSE(eidos::is_hashed_class("astro-grid"));
+    REQUIRE_FALSE(eidos::is_hashed_class("data-v-header"));
+    // StyleX/Griffel lookalike English words (no digits) must not be flagged
+    REQUIRE_FALSE(eidos::is_hashed_class("function"));
+    REQUIRE_FALSE(eidos::is_hashed_class("floating"));
+    REQUIRE_FALSE(eidos::is_hashed_class("flexible"));
+    REQUIRE_FALSE(eidos::is_hashed_class("features"));
 }
 
 TEST_CASE("Merkle hash: identical subtrees equal, different structure/order differ", "[adv][fingerprint]") {

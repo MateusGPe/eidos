@@ -160,6 +160,35 @@ TEST_CASE("is_hashed_class boundary tokens and BEM / utility classes", "[fingerp
     REQUIRE_FALSE(eidos::is_hashed_class("h-100"));
 }
 
+TEST_CASE("is_hashed_class detects modern bundlers and statistical hashes while sparing semantic classes", "[fingerprint][hardening]") {
+    // Modern CSS-in-JS / bundler signatures
+    REQUIRE(eidos::is_hashed_class("svelte-1a2b3c"));
+    REQUIRE(eidos::is_hashed_class("astro-XYZ123"));
+    REQUIRE(eidos::is_hashed_class("data-v-7ba5bd90"));
+    REQUIRE(eidos::is_hashed_class("jss1234"));
+    REQUIRE(eidos::is_hashed_class("makeStyles-a1b2c3"));
+    REQUIRE(eidos::is_hashed_class("Button-sc-1q142cx-0"));
+    REQUIRE(eidos::is_hashed_class("Button___2xK9z"));
+    REQUIRE(eidos::is_hashed_class("x1lliihq"));
+    REQUIRE(eidos::is_hashed_class("f1ofq0jl"));
+    REQUIRE(eidos::is_hashed_class("sxrb1g9"));
+
+    // Statistical & normalized-entropy hashes (including 7-char and consonant-starved tokens)
+    REQUIRE(eidos::is_hashed_class("xKp9Lm2"));
+    REQUIRE(eidos::is_hashed_class("a8f92c1b"));
+    REQUIRE(eidos::is_hashed_class("xzqwkjpt"));
+
+    // Semantic, camelCase, snake_case, and Tailwind variant classes must NOT be flagged
+    REQUIRE_FALSE(eidos::is_hashed_class("hover:flex"));
+    REQUIRE_FALSE(eidos::is_hashed_class("sm:text-lg"));
+    REQUIRE_FALSE(eidos::is_hashed_class("dark:bg-slate-800"));
+    REQUIRE_FALSE(eidos::is_hashed_class("product-card-header"));
+    REQUIRE_FALSE(eidos::is_hashed_class("btn-primary-lg"));
+    REQUIRE_FALSE(eidos::is_hashed_class("navBarItem"));
+    REQUIRE_FALSE(eidos::is_hashed_class("productCardHeader"));
+    REQUIRE_FALSE(eidos::is_hashed_class("user_id_map"));
+}
+
 TEST_CASE("Merkle hash is order-sensitive, deterministic, never zero and ignores text content", "[fingerprint][hardening]") {
     eidos::StringInterner interner;
     eidos::FlatDom dom;

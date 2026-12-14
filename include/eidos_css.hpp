@@ -87,6 +87,19 @@ struct CssSignatureStore {
     const std::vector<CssDeclaration> &a,
     const std::vector<CssDeclaration> &b) noexcept;
 
+struct ClassClassification {
+    float score = 0.0f;
+    bool is_obfuscated = false;
+    const char *reason = "semantic";
+};
+
+/// Classify a CSS class token using structural, bundler, statistical, and optional DOM frequency signals.
+[[nodiscard]] ClassClassification classify_class_token(
+    std::string_view token,
+    uint32_t dom_occurrence_count = 0,
+    bool detect_minified = true,
+    bool stylesheet_looks_minified = false) noexcept;
+
 /// Detect whether a class token is random/hashed or minified.
 [[nodiscard]] bool is_random_or_minified_class(
     std::string_view token,

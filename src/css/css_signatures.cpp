@@ -2,6 +2,7 @@
 #include "eidos_css.hpp"
 
 #include "css_parser.hpp"
+#include "class_classifier.hpp"
 #include "eidos.h"
 #include "eidos_lxq.hpp"
 #include "fingerprint.hpp"
@@ -26,21 +27,6 @@
 namespace eidos::css {
 
 namespace {
-
-constexpr std::array<std::string_view, 24> kCommonShortSemanticTokens{
-    "row", "col", "btn", "nav", "box", "img", "hdr", "ftr",
-    "tag", "tab", "bar", "top", "sub", "cta", "ico", "svg",
-    "msg", "err", "ok", "id", "ui", "hd", "bd", "ft"
-};
-
-bool is_common_short_semantic(std::string_view token) noexcept {
-    for (std::string_view s : kCommonShortSemanticTokens) {
-        if (token == s) {
-            return true;
-        }
-    }
-    return false;
-}
 
 std::string hex64(uint64_t v) {
     char buf[17];
@@ -363,48 +349,23 @@ float compute_property_jaccard(
     return std::min(1.0f, intersection / static_cast<float>(union_size));
 }
 
+ClassClassification classify_class_token(
+    std::string_view token,
+    uint32_t dom_occurrence_count,
+    bool detect_minified,
+    bool stylesheet_looks_minified) noexcept {
+    css_heuristics::ClassifierConfig cfg;
+    cfg.detect_minified = detect_minified;
+    cfg.stylesheet_looks_minified = stylesheet_looks_minified;
+    const auto res = css_heuristics::classify_class_name(token, cfg, dom_occurrence_count);
+    return {res.score, res.is_obfuscated, res.reason};
+}
+
 bool is_random_or_minified_class(
     std::string_view token,
     bool detect_minified,
     bool stylesheet_looks_minified) noexcept {
-    if (token.empty()) {
-        return false;
-    }
-    if (eidos::is_hashed_class(token)) {
-        return true;
-    }
-    if (!detect_minified) {
-        return false;
-    }
-
-    // 1-char class names (e.g. .a, .b, .Z) are almost always minified.
-    if (token.size() == 1) {
-        return std::isalnum(static_cast<unsigned char>(token[0])) != 0;
-    }
-
-    // 2-3 char tokens: check for minified patterns (leading '_', digits, mixed case, or
-    // dense minified stylesheet) while sparing common short semantic tokens.
-    if (token.size() <= 3) {
-        if (is_common_short_semantic(token)) {
-            return false;
-        }
-        bool has_digit = false;
-        bool has_upper = false;
-        bool has_lower = false;
-        for (unsigned char c : token) {
-            if (std::isdigit(c) != 0) has_digit = true;
-            else if (std::isupper(c) != 0) has_upper = true;
-            else if (std::islower(c) != 0) has_lower = true;
-        }
-        if (token[0] == '_' || has_digit || (has_upper && has_lower)) {
-            return true;
-        }
-        if (stylesheet_looks_minified && token.size() == 2 && has_lower && !has_upper) {
-            return true;
-        }
-    }
-
-    return false;
+    return classify_class_token(token, 0, detect_minified, stylesheet_looks_minified).is_obfuscated;
 }
 
 CssSignatureStore analyze_css_and_html(
@@ -444,10 +405,17 @@ CssSignatureStore analyze_css_and_html(
         compute_merkle_hashes(dom);
         // Temporarily mask random/minified class tokens as hashed so compute_simhashes
         // produces a structural SimHash invariant to both CSS-in-JS and minified names.
+        std::vector<uint32_t> dom_counts(interner.size(), 0);
+        for (uint32_t cid : dom.class_token_ids) {
+            if (cid < dom_counts.size()) {
+                ++dom_counts[cid];
+            }
+        }
         auto saved_class_ids = dom.class_token_ids;
         const uint32_t masked_id = interner.intern("css-000000");
         for (uint32_t &cid : dom.class_token_ids) {
-            if (is_random_or_minified_class(interner.resolve(cid), cfg.detect_minified, true)) {
+            const uint32_t occ = (cid < dom_counts.size()) ? dom_counts[cid] : 0;
+            if (classify_class_token(interner.resolve(cid), occ, cfg.detect_minified, true).is_obfuscated) {
                 cid = masked_id;
             }
         }
@@ -512,7 +480,7 @@ CssSignatureStore analyze_css_and_html(
     // Estimate whether stylesheet looks minified (>= 30% short <=3 char tokens or >= 4 short tokens)
     size_t short_count = 0;
     for (const auto &[cls, _] : class_decls) {
-        if (cls.size() <= 3 && !is_common_short_semantic(cls)) {
+        if (cls.size() <= 3 && !css_heuristics::detail::is_common_short_semantic(cls)) {
             ++short_count;
         }
     }
@@ -537,10 +505,13 @@ CssSignatureStore analyze_css_and_html(
         sig.class_name = cls;
         sig.declarations = decls;
         sig.prop_hash = compute_property_signature_hash(sig.declarations);
-        if (eidos::is_hashed_class(cls)) {
+        const auto it_usage = store.class_usage.find(cls);
+        const uint32_t dom_count =
+            (it_usage != store.class_usage.end()) ? it_usage->second.occurrence_count : 0;
+        if (classify_class_token(cls, dom_count, /*detect_minified=*/false, false).is_obfuscated) {
             sig.is_random_or_minified = true;
             sig.token_kind = "hashed";
-        } else if (is_random_or_minified_class(cls, cfg.detect_minified, looks_minified)) {
+        } else if (classify_class_token(cls, dom_count, cfg.detect_minified, looks_minified).is_obfuscated) {
             sig.is_random_or_minified = true;
             sig.token_kind = "minified";
         } else {

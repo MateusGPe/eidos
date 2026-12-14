@@ -255,4 +255,26 @@ TEST_CASE("C11 ABI eidos_css_* lifecycle and round-trip", "[css]") {
     eidos_css_store_free(store);
 }
 
+TEST_CASE("classify_class_token exposes scores, reasons, and DOM frequency adjustment", "[css]") {
+    const auto bundler = classify_class_token("svelte-1a2b3c", 0, true, false);
+    CHECK(bundler.is_obfuscated);
+    CHECK(bundler.score >= 0.90f);
+    CHECK(std::string(bundler.reason) == "known_bundler_signature");
+
+    const auto minified = classify_class_token("a", 0, true, false);
+    CHECK(minified.is_obfuscated);
+    CHECK(std::string(minified.reason) == "minified_short");
+
+    const auto semantic = classify_class_token("product-card-header", 0, true, false);
+    CHECK_FALSE(semantic.is_obfuscated);
+    CHECK(semantic.score < 0.50f);
+
+    // Borderline statistical token: singleton DOM occurrence boosts, repeated (>= 5) suppresses
+    const auto singleton = classify_class_token("q7z9k2", 1, false, false);
+    const auto repeated = classify_class_token("q7z9k2", 5, false, false);
+    CHECK(singleton.score > repeated.score);
+    CHECK(singleton.is_obfuscated);
+    CHECK_FALSE(repeated.is_obfuscated);
+}
+
 #endif // EIDOS_HAS_CSS_SIGNATURES
