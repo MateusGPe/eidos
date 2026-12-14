@@ -188,27 +188,35 @@ MinHashSig compute_subtree_minhash(
         if (pn.kind != FlatNodeKind::ELEMENT) {
             continue;
         }
+        const uint64_t pn_tag_h = fnv1a_64(interner.resolve(pn.tag_id));
         if (u == root_idx && pn.first_child_idx == EIDOS_NO_NODE) {
-            feed_shingle(mix64(0x13579bdfULL ^ pn.tag_id));
+            feed_shingle(mix64(0x13579bdfULL ^ pn_tag_h));
         }
-        uint32_t prev_child_tag = 0;
+        bool has_prev_child = false;
+        uint64_t prev_child_tag_h = 0;
         for (uint32_t c = pn.first_child_idx; c != EIDOS_NO_NODE; c = dom.nodes[c].next_sibling_idx) {
             const FlatNode &cn = dom.nodes[c];
             if (cn.kind != FlatNodeKind::ELEMENT) {
                 continue;
             }
-            feed_shingle(mix64((static_cast<uint64_t>(pn.tag_id) << 32) | cn.tag_id));
+            const uint64_t cn_tag_h = fnv1a_64(interner.resolve(cn.tag_id));
+            feed_shingle(mix64((pn_tag_h * 0x9e3779b185ebca87ULL) ^ cn_tag_h));
             for (uint16_t ci = 0; ci < cn.class_span_len; ++ci) {
                 const uint32_t tok_id = dom.class_token_ids[cn.class_span_offset + ci];
-                if (!ignore_hashed_classes || !is_hashed_class(interner.resolve(tok_id))) {
-                    feed_shingle(mix64((static_cast<uint64_t>(cn.tag_id) << 32) ^
-                                       (static_cast<uint64_t>(tok_id) * 0x9e3779b185ebca87ULL)));
+                const std::string_view tok_sv = interner.resolve(tok_id);
+                if (!ignore_hashed_classes || !is_hashed_class(tok_sv)) {
+                    const uint64_t tok_h = fnv1a_64(tok_sv);
+                    feed_shingle(mix64((cn_tag_h * 0x9e3779b185ebca87ULL) ^
+                                       (tok_h * 0xbf58476d1ce4e5b9ULL)));
                 }
             }
-            if (prev_child_tag != 0) {
-                feed_shingle(mix64(0xfeedfaceULL ^ (static_cast<uint64_t>(prev_child_tag) << 32) ^ cn.tag_id));
+            if (has_prev_child) {
+                feed_shingle(mix64(0xfeedfaceULL ^
+                                   (prev_child_tag_h * 0x9e3779b185ebca87ULL) ^
+                                   cn_tag_h));
             }
-            prev_child_tag = cn.tag_id;
+            prev_child_tag_h = cn_tag_h;
+            has_prev_child = true;
         }
     }
     return sig;

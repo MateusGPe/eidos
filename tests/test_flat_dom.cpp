@@ -136,7 +136,12 @@ TEST_CASE("FlatDom handles invalid documents and deep nesting without stack over
     REQUIRE(dom.nodes.empty());
 
     std::string deep_html;
+#if defined(LXQ_BACKEND_LIBXML2) && !defined(LXQ_HAS_HTML5)
+    // libxml2's HTML parser caps element nesting at 256 without HTML_PARSE_HUGE.
+    constexpr int kDepth = 250;
+#else
     constexpr int kDepth = 500;
+#endif
     for (int i = 0; i < kDepth; ++i) {
         deep_html += "<div>";
     }

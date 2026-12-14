@@ -279,3 +279,20 @@ TEST_CASE("MinHash: identical subtrees give Jaccard 1, disjoint give ~0, invalid
     for (size_t i = 0; i < 8; ++i) { y[i] ^= 0xFFFFu; }
     REQUIRE(eidos::minhash_jaccard(x, y) == 0.75);
 }
+
+TEST_CASE("MinHash: signature is invariant to prior unrelated tags in StringInterner", "[fingerprint]") {
+    const std::string card_html =
+        "<article class=\"card\"><h2>Alpha</h2><span class=\"price\">$10</span></article>";
+
+    eidos::StringInterner i1;
+    eidos::FlatDom d1;
+    REQUIRE(fp_ingest("<html><body>" + card_html + "</body></html>", i1, d1));
+    const auto s1 = eidos::compute_subtree_minhash(d1, fp_find(d1, i1, "article"), i1, true);
+
+    eidos::StringInterner i2;
+    eidos::FlatDom d2;
+    REQUIRE(fp_ingest("<html><head><title>X</title><meta name=\"a\"></head><body>" + card_html + "</body></html>", i2, d2));
+    const auto s2 = eidos::compute_subtree_minhash(d2, fp_find(d2, i2, "article"), i2, true);
+
+    REQUIRE(s1 == s2);
+}

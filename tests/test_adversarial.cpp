@@ -412,7 +412,12 @@ TEST_CASE("FlatDom: class tokens are case-sensitive (HTML class matching)", "[ad
 
 TEST_CASE("FlatDom: deep nesting keeps correct depth and subtree_size", "[adv][flat_dom]") {
     std::string html = "<html><body>";
+#if defined(LXQ_BACKEND_LIBXML2) && !defined(LXQ_HAS_HTML5)
+    // libxml2's HTML parser caps element nesting at 256 without HTML_PARSE_HUGE.
+    constexpr int D = 250;
+#else
     constexpr int D = 400;
+#endif
     for (int i = 0; i < D; ++i) html += "<div>";
     html += "leaf";
     for (int i = 0; i < D; ++i) html += "</div>";
