@@ -1,4 +1,5 @@
 #include "induction/pattern_detectors.hpp"
+#include "common/html_attrs.hpp"
 #include "common/utf8_text.hpp"
 
 #include <array>
@@ -56,7 +57,7 @@ bool is_url_val(
     if (s.empty()) {
         return false;
     }
-    if (attr_name == "href" || attr_name == "src" || attr_name == "srcset" || attr_name == "action") {
+    if (common::is_url_attr(attr_name)) {
         return true;
     }
     return s.starts_with("http://") || s.starts_with("https://") ||

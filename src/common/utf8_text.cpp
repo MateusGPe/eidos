@@ -10,10 +10,6 @@
 namespace eidos::common {
 namespace {
 
-constexpr bool is_ascii_ws(unsigned char c) noexcept {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
-}
-
 constexpr bool is_ascii_alnum(unsigned char c) noexcept {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
 }
@@ -29,7 +25,7 @@ void ascii_lower_into(std::string_view s, std::string &out) {
 #if EIDOS_HAS_UTF8PROC
 bool is_unicode_ws_cp(utf8proc_int32_t cp) noexcept {
     if (cp < 0x80) {
-        return is_ascii_ws(static_cast<unsigned char>(cp));
+        return ascii_isspace(static_cast<unsigned char>(cp));
     }
     if (cp == 0x0085 || cp == 0x2028 || cp == 0x2029) {
         return true;
@@ -120,10 +116,10 @@ bool contains_word_icase_ascii(std::string_view hay, std::string_view needle) no
 } // namespace
 
 std::string_view trim_ws(std::string_view s) noexcept {
-    while (!s.empty() && is_ascii_ws(static_cast<unsigned char>(s.front()))) {
+    while (!s.empty() && ascii_isspace(static_cast<unsigned char>(s.front()))) {
         s.remove_prefix(1);
     }
-    while (!s.empty() && is_ascii_ws(static_cast<unsigned char>(s.back()))) {
+    while (!s.empty() && ascii_isspace(static_cast<unsigned char>(s.back()))) {
         s.remove_suffix(1);
     }
 #if EIDOS_HAS_UTF8PROC
@@ -137,7 +133,7 @@ std::string_view trim_ws(std::string_view s) noexcept {
             break;
         }
         s.remove_prefix(static_cast<size_t>(n));
-        while (!s.empty() && is_ascii_ws(static_cast<unsigned char>(s.front()))) {
+        while (!s.empty() && ascii_isspace(static_cast<unsigned char>(s.front()))) {
             s.remove_prefix(1);
         }
     }
@@ -162,7 +158,7 @@ std::string_view trim_ws(std::string_view s) noexcept {
             break;
         }
         s.remove_suffix(static_cast<size_t>(n));
-        while (!s.empty() && is_ascii_ws(static_cast<unsigned char>(s.back()))) {
+        while (!s.empty() && ascii_isspace(static_cast<unsigned char>(s.back()))) {
             s.remove_suffix(1);
         }
     }

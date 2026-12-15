@@ -43,8 +43,8 @@ flowchart TD
 | `src/common/` | Low-level string/hex/JSON escaping, UTF-8 normalization (`utf8_text.cpp`), Aho-Corasick + RE2 `FilterMatcher`, DOM text primitives |
 | `src/context/` | Thread-safe `RuntimeContext` and `CompiledContext` arena + JSON serialization |
 | `src/induction/` | Suffix array, MDR clustering, STM alignment, slot classification, pattern detectors, slot naming & type inference, schema ops |
-| `src/eval/` | Anchor locator, record extractor, Exam Gate diagnostics |
-| `src/rules/` | Versioned `rules.json` serialization, immutable slot binder, Jinja2/Mustache template emitter, `xsel2` exporter |
+| `src/eval/` | Anchor locator, record extractor, value normalizer, Exam Gate diagnostics, visual HTML inspector |
+| `src/rules/` | Versioned `rules.json` serialization, immutable slot binder, Jinja2/Mustache template emitter, JSON Schema/Pydantic/TypeScript exporter, `xsel2` exporter |
 | `src/css/` | Lexbor CSS parser, class obfuscation classifier, property-signature clustering, HTML usage profiler, CSS C ABI |
 | `src/api/` | C ABI boundary wrappers (`eidos_doc_api.cpp`, `eidos_model_api.cpp`, `eidos_distill_api.cpp`) |
 
@@ -77,8 +77,8 @@ flowchart TD
 - Assigns unique, human-readable slot names, honoring `labeled_seeds` and `RuntimeContext` naming maps/filters.
 
 ### 6. Native Evaluation, Persistence, Export & Distillation
-- **Native Evaluator (`src/eval/anchor_locator.cpp`, `src/eval/record_extractor.cpp`, `src/eval/diagnostics.cpp`, `src/ahocorasick.hpp`)**: Locates the container via `ContainerSpec` (tag, static classes/attrs, `AnchorStep` chain, and optional bottom-up landmark anchoring with Aho-Corasick) and walks the `SchemaNode` tree to emit `{"records": [...]}`. `eidos_extract_*_with_diag` also computes container health, SimHash drift, per-slot fill rate/type conformance, cardinality delta, and deterministic Exam Gate verdicts (`healthy`, `failed_gates`).
-- **Rule Compiler (`src/rules/rule_json.cpp`, `src/rules/slot_binder.cpp`, `src/rules/xsel2_exporter.cpp`)**: Serializes/deserializes `CompiledModel` to versioned `rules.json` (`version_hash`, `parent_version`), supports immutable slot rebinding (`eidos_bind_slots`), and exports runnable `xsel2` DSL pipelines.
+- **Native Evaluator (`src/eval/anchor_locator.cpp`, `src/eval/record_extractor.cpp`, `src/eval/value_normalizer.cpp`, `src/eval/diagnostics.cpp`, `src/eval/inspector.cpp`, `src/ahocorasick.hpp`)**: Locates the container via `ContainerSpec` (tag, static classes/attrs, `AnchorStep` chain, and optional bottom-up landmark anchoring with Aho-Corasick) and walks the `SchemaNode` tree to emit `{"records": [...]}` (with optional typed value and URL normalization via `value_normalizer.cpp`). `eidos_extract_*_with_diag` computes container health, SimHash drift, per-slot fill rate/type conformance, cardinality delta, and deterministic Exam Gate verdicts (`healthy`, `failed_gates`), while `eidos_inspect_*` renders a visual HTML debug overlay.
+- **Rule Compiler (`src/rules/rule_json.cpp`, `src/rules/slot_binder.cpp`, `src/rules/schema_exporter.cpp`, `src/rules/xsel2_exporter.cpp`)**: Serializes/deserializes `CompiledModel` to versioned `rules.json` (`version_hash`, `parent_version`), supports immutable slot rebinding (`eidos_bind_slots`), compiles schemas to JSON Schema / Pydantic / TypeScript (`eidos_export_schema`), and exports runnable `xsel2` DSL pipelines.
 - **Template Emitter (`src/rules/template_emitter.cpp`)**: Renders the `SchemaNode` AST as a reduced Jinja2 or Mustache HTML template (splicing `regions.<name>` loops in-place for `region_ref` nodes when `enable_iterative_full_page` is enabled).
 - **DOM Distiller (`src/distiller.hpp`, `src/distiller.cpp`)**: Strips `<script>`, `<style>`, `<svg>`, comments, and hashed classes, collapsing repeating containers into a compact HTML or JSON candidate digest (`eidos_distill_html` / `eidos_distill_tree`).
 - **CSS Canonicalization (`src/css/`)**: Optional Lexbor-backed pipeline that groups obfuscated/minified classes by CSS property signature + HTML usage and maps them to stable `eidos-css:<group_id>` tokens prior to fingerprinting (see [CSS Signatures & Canonicalization](css.md)).
@@ -99,4 +99,5 @@ flowchart TD
 | `context` | `NULL` | Pass a custom `eidos_context_t` (`--context <file>`) to override currency prefixes, purchase cues, slot naming maps, or attribute/class filters at runtime. |
 | `enable_css_canonicalization` | `false` | Enable CSS property-signature canonicalization (`--css-canonicalize` / `--css` / `--css-store`) to stabilize extraction when CSS-in-JS or minified class names rotate. |
 | `enable_iterative_full_page` | `false` | Enable `--iterative-full-page` mode to preserve `<head>`/`<meta>` and page chrome while splicing discovered repeating regions into a full-page template. |
+| `deduplicate_text_mirror_attrs` | `true` | Skip attribute slots (e.g., `title`, `aria-label`) whose observed values are 100% identical to the element's own text content. |
 | `enable_*` flags | `true` | Feature gates on `eidos_config_t` (`enable_wrapper_contraction`, `enable_dbscan_clustering`, `enable_token_lcs`, `enable_partial_tree_alignment`, `enable_minhash_lsh`, `enable_weighted_stm`, `enable_landmark_anchoring`, `enable_context_propagation`) can be set to `false` to disable individual pipeline stages. |

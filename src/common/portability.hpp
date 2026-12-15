@@ -194,6 +194,15 @@ namespace common {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
 }
 
+[[nodiscard]] constexpr bool is_ascii_blank(std::string_view s) noexcept {
+    for (unsigned char c : s) {
+        if (!ascii_isspace(c)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 [[nodiscard]] constexpr unsigned char ascii_tolower(unsigned char c) noexcept {
     return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + ('a' - 'A')) : c;
 }

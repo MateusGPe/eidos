@@ -28,7 +28,7 @@ Display general help or detailed help for a specific subcommand.
 
 ```bash
 eidos help
-eidos help <fit|extract|bind|distill|template|export-xsel2|css>
+eidos help <fit|extract|bind|distill|template|export-xsel2|export-schema|inspect|css>
 ```
 
 ---
@@ -102,6 +102,8 @@ eidos extract --model <rules.json> <html_file|->
 | `-m`, `--model <rules.json>` | *(required)* | Path to the induced rules JSON file. |
 | `--diagnostics` | `false` | Include drift/health telemetry in JSON output and exit `2` on Exam Gate failure. |
 | `--strict` | `false` | Enforce Exam Gates (exit `2` on failure) while keeping `{"records":[...]}` stdout. |
+| `--normalize` | `false` | Normalize extracted values into typed JSON (numbers, currency objects, ISO dates, resolved URLs). |
+| `--base-url <url>` | *(none)* | Base URL used to resolve relative links when `--normalize` is enabled. |
 | `--css-canonicalize` | `false` | Enable CSS property-signature canonicalization during extraction (Lexbor builds only). |
 | `--css <file>` | *(none)* | External `.css` file for canonicalization (repeatable; implies `--css-canonicalize`). |
 | `--css-store <file>` | *(none)* | Reference CSS signatures JSON store (implies `--css-canonicalize`). |
@@ -211,7 +213,7 @@ eidos distill <html_file|-> [options]
 | Argument / Option | Default | Description |
 | --- | --- | --- |
 | `<html_file\|->` | *(required)* | Input HTML file path, or `-` to read HTML from `stdin`. |
-| `--format <html\|json>` | `html` | Output format (`html` or `json`). |
+| `--format <html\|json\|overlay-html>` | `html` | Output format (`html`, `json`, or `overlay-html`). |
 | `--top-k <n>` | `3` | Maximum candidate containers to keep. |
 | `--max-instances <n>` | `2` | Sample instances per repeating container. |
 | `--max-text <n>` | `120` | Maximum characters per text node. |
@@ -279,6 +281,56 @@ eidos export-xsel2 --model <rules.json>
 
 ```bash
 eidos export-xsel2 --model rules.json > scraper.xsel2
+```
+
+---
+
+### `export-schema`
+
+Compile the induced model schema into a JSON Schema (Draft 2020-12), Pydantic v2 `BaseModel`, or TypeScript interface.
+
+```text
+eidos export-schema --model <rules.json> [--format json-schema|pydantic|typescript]
+```
+
+#### Options
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `-m`, `--model <rules.json>` | *(required)* | Path to the induced rules JSON file. |
+| `--format <name>` | `json-schema` | Output schema format: `json-schema`, `pydantic`, or `typescript` (alias: `ts`). |
+| `-h`, `--help` | — | Show `export-schema`-specific help and exit with `0`. |
+
+#### Examples
+
+```bash
+eidos export-schema --model rules.json --format json-schema > schema.json
+eidos export-schema --model rules.json --format pydantic > models.py
+eidos export-schema --model rules.json --format typescript > types.ts
+```
+
+---
+
+### `inspect`
+
+Render a visual HTML debug overlay highlighting the located container, record boundaries, SimHash outliers, and extracted slots for an HTML document.
+
+```text
+eidos inspect --model <rules.json> <html_file|->
+```
+
+#### Arguments & Options
+
+| Argument / Option | Default | Description |
+| --- | --- | --- |
+| `-m`, `--model <rules.json>` | *(required)* | Path to the induced rules JSON file. |
+| `<html_file\|->` | *(required)* | Input HTML file path, or `-` to read HTML from `stdin`. |
+| `-h`, `--help` | — | Show `inspect`-specific help and exit with `0`. |
+
+#### Example
+
+```bash
+eidos inspect --model rules.json page.html > overlay.html
 ```
 
 ---

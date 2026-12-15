@@ -1,4 +1,7 @@
 #include "aligner_stm.hpp"
+#include "common/html_attrs.hpp"
+#include "common/html_tags.hpp"
+#include "common/portability.hpp"
 #include "fingerprint.hpp"
 #include "induction/schema_ops.hpp"
 
@@ -12,8 +15,8 @@ namespace {
 
 using induction::build_prototype_recursive;
 using induction::collect_stable_classes;
-using induction::is_ascii_blank_sv;
-using induction::is_semantic_attr_name;
+using common::is_ascii_blank;
+using common::is_semantic_attr_name;
 using induction::maybe_unwrap;
 using induction::nodes_can_align;
 using induction::prototype_children_compatible;
@@ -113,19 +116,16 @@ int32_t node_match_weight(const SchemaNode &schema, const FlatDom &dom,
     }
     const std::string_view tag = schema.tag_name;
     int32_t w = 1024;
-    if (tag == "a" || tag == "img" || tag == "time" ||
-        tag == "h1" || tag == "h2" || tag == "h3" ||
-        tag == "h4" || tag == "h5" || tag == "h6" ||
-        tag == "data" || tag == "price" || tag == "strong" || tag == "em") {
+    if (common::is_stm_high_weight_tag(tag)) {
         w = 1536;
-    } else if (tag == "div" || tag == "span") {
+    } else if (common::is_stm_low_weight_tag(tag)) {
         w = 512;
     }
     if (interner != nullptr) {
         const FlatNode &fn = dom.nodes[node_idx];
         for (uint16_t a = 0; a < fn.attr_span_len; ++a) {
             const std::string_view an = interner->resolve(dom.attrs[fn.attr_span_offset + a].name_id);
-            if (an == "href" || an == "src" || an == "itemprop" || an == "datetime") {
+            if (common::is_stm_weight_attr(an)) {
                 w += 256;
                 break;
             }
@@ -472,7 +472,7 @@ bool is_transparent_wrapper(
         return false;
     }
     const std::string_view tag = interner.resolve(fn.tag_id);
-    if (tag != "div" && tag != "span") {
+    if (!common::is_stm_low_weight_tag(tag)) {
         return false;
     }
     for (uint16_t a = 0; a < fn.attr_span_len; ++a) {
@@ -490,7 +490,7 @@ bool is_transparent_wrapper(
                 return false;
             }
         } else if (ch.kind == FlatNodeKind::TEXT && ch.text_len > 0) {
-            if (!is_ascii_blank_sv(dom.text_view(ch))) {
+            if (!is_ascii_blank(dom.text_view(ch))) {
                 return false;
             }
         }

@@ -4,8 +4,9 @@
 
 Eidos is a C++20 library (with a C ABI, standalone CLI, Python bindings, and WebAssembly bindings) that automatically discovers repeating or page-level data structures from raw HTML examples, induces a deterministic extraction schema, and compiles it into:
 
-- **Fast native extraction** returning `{"records": [...]}` JSON
+- **Fast native extraction** returning `{"records": [...]}` JSON (with optional typed value & URL normalization)
 - **Reduced HTML templates** in **Jinja2** or **Mustache** syntax
+- **Schema compilation** to **JSON Schema** (Draft 2020-12), **Pydantic v2**, or **TypeScript** interfaces
 - **Runnable `xsel2` DSL pipelines**
 - **Portable `rules.json` models** that can be saved and reloaded without re-fitting
 
@@ -21,8 +22,8 @@ Eidos is a C++20 library (with a C ABI, standalone CLI, Python bindings, and Web
 - **Iterative full-page template & metadata mode** (`--iterative-full-page`, `enable_iterative_full_page`) that iteratively discovers repeating regions, preserves `<head>` (`<title>`, `<meta>`) and page chrome, and emits composed full-page Jinja2/Mustache templates with spliced `regions.*` loops.
 - **Optional seed guidance & slot binding** (`--seed` / `wanted_seeds`, `--labeled-seed` / `labeled_seeds`, and `eidos bind`) to steer container discovery and bind semantic slot names and `required` flags.
 - **Deterministic drift diagnostics & Exam Gates** (`--diagnostics` / `--strict`, `eidos_extract_*_with_diag`) to detect missing containers, SimHash drift, and slot fill/type violations.
-- **Token-minimized DOM distillation** (`eidos distill`, `eidos_distill_*`) to collapse repeating structures into compact HTML or JSON digests.
-- **Multiple integration surfaces**: standalone `eidos` CLI, C11/C++20 static library (`eidos`), Python (`eidos_py` via `nanobind`), and WebAssembly (`eidos_wasm` via Emscripten).
+- **Token-minimized DOM distillation & visual inspection** (`eidos distill`, `eidos inspect`, `eidos_distill_*`, `eidos_inspect_*`) to collapse repeating structures into compact HTML/JSON digests or render debug overlays.
+- **Multiple integration surfaces**: standalone `eidos` CLI, C11/C++20 static library (`eidos`), Python (`eidos-html` via `nanobind`, with self-healing pipeline and `eidos-mcp` server), and WebAssembly (`eidos_wasm` via Emscripten).
 
 ---
 
@@ -56,6 +57,20 @@ ctest --test-dir build --output-on-failure
 
 # 6. Export a runnable xsel2 DSL pipeline
 ./build/bin/eidos export-xsel2 --model rules.json
+
+# 7. Export a JSON Schema, Pydantic v2 model, or TypeScript interface
+./build/bin/eidos export-schema --model rules.json --format pydantic
+
+# 8. Render a visual HTML debug overlay for container/slot/outlier inspection
+./build/bin/eidos inspect --model rules.json tests/fixtures/01_ecommerce_cards_test.html > overlay.html
+```
+
+Or install the Python package directly from PyPI:
+
+```bash
+pip install eidos-html
+# With optional MCP server support:
+pip install "eidos-html[mcp]"
 ```
 
 Get built-in help anytime:
@@ -103,8 +118,8 @@ cmake --build build --target eidos_bench --parallel
 
 ## Documentation
 
-- **[CLI Reference](docs/cli.md)** — Subcommands (`fit`, `extract`, `bind`, `distill`, `template`, `export-xsel2`, `css`), flags, defaults, JSON payloads, and exit codes.
+- **[CLI Reference](docs/cli.md)** — Subcommands (`fit`, `extract`, `bind`, `distill`, `template`, `export-xsel2`, `export-schema`, `inspect`, `css`), flags, defaults, JSON payloads, and exit codes.
 - **[C & C++ API Reference](docs/api.md)** — `eidos.h` C ABI, `RuntimeContext` (`eidos_context_t`), `eidos_lxq.hpp` zero-copy `Document` adapter, memory ownership, and extraction options.
 - **[CSS Signatures & Canonicalization](docs/css.md)** — `eidos_css.h` / `eidos_css.hpp` API, `eidos css` CLI, property-signature grouping, and HTML class canonicalization.
-- **[Python & WebAssembly Bindings](docs/bindings.md)** — Building and using `eidos_py` and `eidos_wasm` (including `Context` and CSS canonicalization).
+- **[Python & WebAssembly Bindings](docs/bindings.md)** — `eidos-html` Python API, URL/Playwright integrations, tiered LLM self-healing pipeline, MCP server (`eidos-mcp`), and `eidos_wasm` Emscripten bindings.
 - **[Architecture & Algorithms](docs/architecture.md)** — Modular `src/` layout, FlatDOM arena, Merkle/SimHash fingerprinting, MDR clustering, STM alignment, slot classification, and tuning guide.

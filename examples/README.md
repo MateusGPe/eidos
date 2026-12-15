@@ -46,3 +46,11 @@ Self-contained offline example (no network required) showing how to override Eid
 $env:PYTHONPATH = "build-py/python"
 python examples/context_and_tuning.py --out-dir examples/output_config
 ```
+
+## `self_healing_pipeline.py`
+
+Offline demonstration of `eidos.self_healing.SelfHealingPipeline` handling structural site drift (`V1_HTML` -> `V2_DRIFTED_HTML`) using deterministic fallback and a stubbed `LLMToolCaller` (`eidos_distill`, `eidos_fit`, `eidos_bind_slots`, `eidos_extract`).
+
+```bash
+python examples/self_healing_pipeline.py
+```

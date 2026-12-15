@@ -118,21 +118,6 @@ void record_observations(
     }
 }
 
-bool is_semantic_attr_name(std::string_view name) noexcept {
-    return name == "id" || name == "href" || name == "src" || name == "itemprop" ||
-           name == "data-testid" || name == "aria-label" || name == "role" ||
-           name == "name" || name == "datetime" || name == "content";
-}
-
-bool is_ascii_blank_sv(std::string_view s) noexcept {
-    for (unsigned char c : s) {
-        if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f' && c != '\v') {
-            return false;
-        }
-    }
-    return true;
-}
-
 uint32_t maybe_unwrap(
     const FlatDom &dom,
     uint32_t node_idx,

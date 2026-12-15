@@ -1,4 +1,6 @@
 #include "flat_dom.hpp"
+#include "common/html_tags.hpp"
+#include "common/portability.hpp"
 #include "common/utf8_text.hpp"
 
 #include <algorithm>
@@ -10,15 +12,6 @@
 
 namespace eidos {
 namespace {
-
-constexpr bool is_ascii_space(unsigned char c) noexcept {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
-}
-
-bool is_ignored_tag(std::string_view tag_lower) noexcept {
-    return tag_lower == "script" || tag_lower == "style" ||
-           tag_lower == "noscript" || tag_lower == "template";
-}
 
 bool iequals_ascii(std::string_view a, std::string_view b) noexcept {
     if (a.size() != b.size()) {
@@ -73,7 +66,7 @@ void append_normalized_text(std::string_view raw, std::string &arena,
     out_off = static_cast<uint32_t>(arena.size());
     bool in_space = true; // Trim leading whitespace
     for (unsigned char c : raw) {
-        if (is_ascii_space(c)) {
+        if (common::ascii_isspace(c)) {
             if (!in_space) {
                 arena.push_back(' ');
                 in_space = true;
@@ -96,14 +89,14 @@ void tokenize_classes(std::string_view class_val, StringInterner &interner,
     size_t i = 0;
     const size_t n = class_val.size();
     while (i < n) {
-        while (i < n && is_ascii_space(static_cast<unsigned char>(class_val[i]))) {
+        while (i < n && common::ascii_isspace(static_cast<unsigned char>(class_val[i]))) {
             ++i;
         }
         if (i >= n) {
             break;
         }
         const size_t start = i;
-        while (i < n && !is_ascii_space(static_cast<unsigned char>(class_val[i]))) {
+        while (i < n && !common::ascii_isspace(static_cast<unsigned char>(class_val[i]))) {
             ++i;
         }
         const std::string_view tok = class_val.substr(start, i - start);
@@ -196,7 +189,7 @@ bool ingest_document(const Document &doc, StringInterner &interner, FlatDom &out
             }
             const uint32_t tag_id = interner.intern_lower(raw_tag);
             const std::string_view tag_lower = interner.resolve(tag_id);
-            if (is_ignored_tag(tag_lower)) {
+            if (common::is_ignored_tag(tag_lower)) {
                 continue;
             }
 

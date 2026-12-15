@@ -4,6 +4,7 @@
 #include "api/api_helpers.hpp"
 #include "classifier.hpp"
 #include "common/c_str_utils.hpp"
+#include "common/html_tags.hpp"
 #include "context/runtime_context.hpp"
 #include "evaluator.hpp"
 #include "fingerprint.hpp"
@@ -26,8 +27,8 @@
 
 namespace {
 
-using eidos::api::is_ascii_blank;
 using eidos::common::dup_cstr;
+using eidos::common::is_ascii_blank;
 
 eidos::ModelBaseline compute_baseline(
     const std::vector<eidos::FlatDom> &doms,
@@ -150,13 +151,10 @@ bool is_page_boilerplate_node(
         return false;
     }
     const std::string_view tag = interner.resolve(n.tag_id);
-    if (tag == "script" || tag == "style" ||
-        tag == "noscript" || tag == "template") {
+    if (eidos::common::is_ignored_tag(tag)) {
         return true;
     }
-    if (!preserve_page_chrome &&
-        (tag == "head" || tag == "nav" || tag == "footer" ||
-         tag == "header" || tag == "svg")) {
+    if (!preserve_page_chrome && eidos::common::is_page_chrome_tag(tag)) {
         return true;
     }
     for (uint16_t i = 0; i < n.attr_span_len; ++i) {

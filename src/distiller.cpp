@@ -1,6 +1,8 @@
 #include "distiller.hpp"
 #include "common/hex_utils.hpp"
+#include "common/html_attrs.hpp"
 #include "common/html_overlay.hpp"
+#include "common/html_tags.hpp"
 #include "fingerprint.hpp"
 #include "mdr_cluster.hpp"
 
@@ -14,33 +16,6 @@
 
 namespace eidos {
 namespace {
-
-bool is_void_tag(std::string_view tag) noexcept {
-    constexpr std::array<std::string_view, 14> kVoid{
-        "area", "base", "br", "col", "embed", "hr", "img",
-        "input", "link", "meta", "param", "source", "track", "wbr"
-    };
-    for (std::string_view v : kVoid) {
-        if (tag == v) return true;
-    }
-    return false;
-}
-
-bool is_pruned_subtree_tag(std::string_view tag) noexcept {
-    return tag == "svg" || tag == "head" || tag == "meta" ||
-           tag == "link" || tag == "iframe" || tag == "path" ||
-           tag == "script" || tag == "style" || tag == "noscript" ||
-           tag == "template";
-}
-
-bool is_kept_attr(std::string_view name, std::string_view val) noexcept {
-    if (name == "id" || name == "href" || name == "src" || name == "alt" ||
-        name == "title" || name == "datetime" || name == "name" ||
-        name == "role" || name == "aria-label" || name == "itemprop") {
-        return !val.empty();
-    }
-    return name.starts_with("data-") && !val.empty() && val.size() <= 64;
-}
 
 void append_html_escaped(std::string &out, std::string_view s) {
     for (char c : s) {
@@ -102,7 +77,7 @@ void append_open_tag(
         const FlatAttr &fa = dom.attrs[fn.attr_span_offset + i];
         const std::string_view aname = interner.resolve(fa.name_id);
         const std::string_view aval = dom.attr_value_view(fa);
-        if (is_kept_attr(aname, aval)) {
+        if (common::is_distill_kept_attr(aname, aval)) {
             out.push_back(' ');
             out.append(aname);
             out.append("=\"");
@@ -139,12 +114,12 @@ void render_subtree_html(
     }
 
     const std::string_view tag = interner.resolve(fn.tag_id);
-    if (tag.empty() || is_pruned_subtree_tag(tag)) {
+    if (tag.empty() || common::is_pruned_subtree_tag(tag)) {
         return;
     }
 
     append_open_tag(out, dom, node_idx, interner, cfg);
-    if (is_void_tag(tag)) {
+    if (common::is_void_tag(tag)) {
         return;
     }
 

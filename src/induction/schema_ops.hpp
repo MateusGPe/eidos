@@ -31,10 +31,6 @@ void record_observations(
     const StringInterner &interner,
     bool ignore_hashed);
 
-[[nodiscard]] bool is_semantic_attr_name(std::string_view name) noexcept;
-
-[[nodiscard]] bool is_ascii_blank_sv(std::string_view s) noexcept;
-
 [[nodiscard]] uint32_t maybe_unwrap(
     const FlatDom &dom,
     uint32_t node_idx,

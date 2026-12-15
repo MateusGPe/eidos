@@ -17,15 +17,6 @@
 
 namespace eidos::api {
 
-[[nodiscard]] inline bool is_ascii_blank(std::string_view s) noexcept {
-    for (unsigned char c : s) {
-        if (!common::ascii_isspace(c)) {
-            return false;
-        }
-    }
-    return true;
-}
-
 /// Per-thread reusable scratch buffers for stateless C ABI extract/distill calls.
 /// Eliminates per-call heap allocations while preserving thread safety with zero locking.
 struct ExtractScratch {

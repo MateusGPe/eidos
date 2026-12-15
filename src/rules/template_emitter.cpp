@@ -1,24 +1,12 @@
 #include "template_emitter.hpp"
 
-#include <array>
+#include "common/html_tags.hpp"
+
 #include <sstream>
 #include <string_view>
 
 namespace eidos {
 namespace {
-
-bool is_void_element(std::string_view tag) noexcept {
-    constexpr std::array<std::string_view, 14> kVoidTags{
-        "area", "base", "br", "col", "embed", "hr", "img",
-        "input", "link", "meta", "param", "source", "track", "wbr"
-    };
-    for (std::string_view v : kVoidTags) {
-        if (tag == v) {
-            return true;
-        }
-    }
-    return false;
-}
 
 std::string escape_html(std::string_view s) {
     std::string out;
@@ -208,7 +196,7 @@ void emit_node_element(
     write_indent(out, indent);
     emit_open_tag(out, model, node, var_prefix, is_jinja2, scalar_attr_var);
 
-    if (is_void_element(node.tag_name)) {
+    if (common::is_void_tag(node.tag_name)) {
         out << "\n";
         return;
     }
@@ -403,10 +391,7 @@ std::string emit_template(
         return out.str();
     }
 
-    const bool wrap_table =
-        (model.container.tag_name == "tbody" ||
-         model.container.tag_name == "thead" ||
-         model.container.tag_name == "tfoot");
+    const bool wrap_table = common::is_table_section_tag(model.container.tag_name);
 
     int base_indent = 0;
     if (wrap_table) {

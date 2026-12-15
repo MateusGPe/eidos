@@ -13,10 +13,6 @@ namespace {
 
 using common::append_json_escaped;
 
-constexpr bool is_ascii_ws(char c) noexcept {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
-}
-
 constexpr bool is_ascii_digit(char c) noexcept {
     return c >= '0' && c <= '9';
 }
@@ -26,8 +22,12 @@ constexpr bool is_ascii_upper(char c) noexcept {
 }
 
 std::string_view trim_ascii_view(std::string_view s) noexcept {
-    while (!s.empty() && is_ascii_ws(s.front())) s.remove_prefix(1);
-    while (!s.empty() && is_ascii_ws(s.back())) s.remove_suffix(1);
+    while (!s.empty() && common::ascii_isspace(static_cast<unsigned char>(s.front()))) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && common::ascii_isspace(static_cast<unsigned char>(s.back()))) {
+        s.remove_suffix(1);
+    }
     return s;
 }
 
@@ -104,12 +104,12 @@ bool try_parse_currency(std::string_view raw, std::string &clean_num, std::strin
     if (iso_code.empty()) {
         // Check leading 3-letter uppercase ISO code (e.g. "USD 199.00")
         if (s.size() >= 4 && is_ascii_upper(s[0]) && is_ascii_upper(s[1]) &&
-            is_ascii_upper(s[2]) && is_ascii_ws(s[3])) {
+            is_ascii_upper(s[2]) && common::ascii_isspace(static_cast<unsigned char>(s[3]))) {
             iso_code = s.substr(0, 3);
             s.remove_prefix(4);
         } else if (s.size() >= 4 && is_ascii_upper(s[s.size() - 3]) &&
                    is_ascii_upper(s[s.size() - 2]) && is_ascii_upper(s[s.size() - 1]) &&
-                   is_ascii_ws(s[s.size() - 4])) {
+                   common::ascii_isspace(static_cast<unsigned char>(s[s.size() - 4]))) {
             iso_code = s.substr(s.size() - 3);
             s.remove_suffix(4);
         }
@@ -249,9 +249,9 @@ void append_normalized_json_value(
         bool first = true;
         size_t i = 0;
         while (i < raw.size()) {
-            while (i < raw.size() && is_ascii_ws(raw[i])) ++i;
+            while (i < raw.size() && common::ascii_isspace(static_cast<unsigned char>(raw[i]))) ++i;
             const size_t start = i;
-            while (i < raw.size() && !is_ascii_ws(raw[i])) ++i;
+            while (i < raw.size() && !common::ascii_isspace(static_cast<unsigned char>(raw[i]))) ++i;
             if (i > start) {
                 if (!first) out.push_back(',');
                 first = false;

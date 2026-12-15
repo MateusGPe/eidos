@@ -1,4 +1,5 @@
 #include "mdr_cluster.hpp"
+#include "common/html_tags.hpp"
 #include "fingerprint.hpp"
 
 #include <algorithm>
@@ -125,7 +126,7 @@ double compute_record_richness(const FlatDom &dom, const RecordInstance &inst,
                     ++attr_signals;
                 }
                 const std::string_view tag = interner.resolve(n.tag_id);
-                if (tag == "a" || tag == "img" || tag == "picture" || tag == "video") {
+                if (common::is_media_or_link_tag(tag)) {
                     ++media_link_nodes;
                 }
             }
@@ -140,7 +141,7 @@ bool has_nav_chrome_ancestor(const FlatDom &dom, uint32_t node_idx,
                              const StringInterner &interner) noexcept {
     for (uint32_t cur = node_idx; cur != EIDOS_NO_NODE; cur = dom.nodes[cur].parent_idx) {
         const std::string_view tag = interner.resolve(dom.nodes[cur].tag_id);
-        if (tag == "nav" || tag == "header" || tag == "footer" || tag == "aside" || tag == "head") {
+        if (common::is_nav_chrome_tag(tag)) {
             return true;
         }
     }
@@ -720,11 +721,7 @@ uint32_t find_seed_subtree_root(
     // If the tightest match is a heading or leaf/inline tag, step up 1 parent
     // so sibling detail fields (e.g. views, author, date) are included.
     const std::string_view tag = interner.resolve(dom.nodes[best_u].tag_id);
-    const bool is_leaf_or_heading =
-        tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" ||
-        tag == "h5" || tag == "h6" || tag == "span" || tag == "p" ||
-        tag == "a" || tag == "em" || tag == "strong" || tag == "time";
-    if (is_leaf_or_heading) {
+    if (common::is_leaf_or_heading_tag(tag)) {
         const uint32_t parent = dom.nodes[best_u].parent_idx;
         if (parent != EIDOS_NO_NODE && parent != body_idx &&
             interner.resolve(dom.nodes[parent].tag_id) != "html") {

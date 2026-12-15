@@ -66,6 +66,7 @@ typedef struct {
     const eidos_css_store_t *css_store;/* Optional pre-analyzed reference store */
     const eidos_css_config_t *css_config; /* Optional CSS config (NULL => defaults) */
     bool enable_iterative_full_page;   /* Default: false (iterative region + head/meta full-page mode) */
+    bool deduplicate_text_mirror_attrs;/* Default: true (skip attrs 100% identical to node text) */
 } eidos_config_t;
 
 eidos_config_t eidos_default_config(void);
@@ -84,7 +85,7 @@ All heap-allocated objects returned by Eidos must be freed with their matching d
 | `eidos_fit_html`, `eidos_fit_trees`, `eidos_load_rules_json`, `eidos_bind_slots` | `eidos_model_t *` | `eidos_free_model(model)` |
 | `eidos_context_create` *(not `eidos_global_context()`)* | `eidos_context_t *` | `eidos_context_free(ctx)` |
 | `eidos_doc_parse_html` | `lq_document_t *` | `eidos_doc_free(doc)` |
-| `eidos_extract_html_json`, `eidos_extract_tree_json`, `eidos_extract_html_with_diag`, `eidos_extract_tree_with_diag`, `eidos_extract_*_with_options`, `eidos_extract_*_with_diag_options`, `eidos_distill_html`, `eidos_distill_tree`, `eidos_emit_template`, `eidos_save_rules_json`, `eidos_export_xsel2_spec`, `eidos_context_save_json` | `char *` | `eidos_free_string(str)` |
+| `eidos_extract_html_json`, `eidos_extract_tree_json`, `eidos_extract_html_with_diag`, `eidos_extract_tree_with_diag`, `eidos_extract_*_with_options`, `eidos_extract_*_with_diag_options`, `eidos_distill_html`, `eidos_distill_tree`, `eidos_inspect_html`, `eidos_inspect_tree`, `eidos_emit_template`, `eidos_save_rules_json`, `eidos_export_xsel2_spec`, `eidos_export_schema`, `eidos_context_save_json` | `char *` | `eidos_free_string(str)` |
 
 `eidos_free_model(NULL)`, `eidos_context_free(NULL)`, `eidos_context_free(eidos_global_context())`, `eidos_doc_free(NULL)`, and `eidos_free_string(NULL)` are safe no-ops.
 
@@ -150,6 +151,8 @@ typedef struct {
     const eidos_css_store_t *css_store;   /* Optional reference CSS store override */
     const eidos_css_config_t *css_config; /* Optional CSS config override */
     const eidos_diag_config_t *diag_cfg;  /* Optional diag config (for *_with_diag_options) */
+    bool normalize_values;                /* Default: false (emit typed JSON numbers/currency/dates/URLs) */
+    const char *base_url;                 /* Default: NULL (resolve relative URLs when normalize_values=true) */
 } eidos_extract_options_t;
 
 eidos_extract_options_t eidos_default_extract_options(void);
@@ -166,14 +169,15 @@ char *eidos_extract_tree_with_diag_options(
 
 - `eidos_extract_*_json`: Returns `{"records":[...]}` (plus `"regions":[...]` when the model has multiple regions or `enable_iterative_full_page` is enabled).
 - `eidos_extract_*_with_diag`: Returns `{"records":[...],"diagnostics":{...}}` with container anchor health, SimHash drift, per-slot fill rate & type conformance, cardinality delta, and deterministic Exam Gate verdicts (`healthy`, `failed_gates`). Free with `eidos_free_string()`.
-- `eidos_extract_*_with_options` / `eidos_extract_*_with_diag_options`: Same extraction behavior with optional CSS canonicalization overrides (`css_buffers`, `css_store`, `css_config`) and `diag_cfg`.
+- `eidos_extract_*_with_options` / `eidos_extract_*_with_diag_options`: Same extraction behavior with optional CSS canonicalization overrides (`css_buffers`, `css_store`, `css_config`), `diag_cfg`, and typed value normalization (`normalize_values`, `base_url`).
 
 ### Semantic Slot Binding & DOM Distillation
 
 ```c
 typedef enum {
-    EIDOS_DISTILL_HTML = 0,
-    EIDOS_DISTILL_JSON = 1
+    EIDOS_DISTILL_HTML         = 0,
+    EIDOS_DISTILL_JSON         = 1,
+    EIDOS_DISTILL_OVERLAY_HTML = 2
 } eidos_distill_format_t;
 
 typedef struct {
@@ -215,17 +219,37 @@ char *eidos_emit_template(const eidos_model_t *model, eidos_template_dialect_t d
 
 Returns a newly allocated reduced HTML template in the requested dialect. When `enable_iterative_full_page` was enabled during `fit`, the template preserves `<head>` (`<title>`, `<meta>`) and page chrome with repeating regions spliced in-place as `{% for item in regions.<name> %}` (Jinja2) or `{{#regions.<name>}}` (Mustache) loops. Free with `eidos_free_string()`.
 
-### Persistence & `xsel2` Export
+### Persistence, Schema & `xsel2` Export
 
 ```c
 char *eidos_save_rules_json(const eidos_model_t *model);
 char *eidos_export_xsel2_spec(const eidos_model_t *model);
 eidos_model_t *eidos_load_rules_json(const char *rules_json, size_t len);
+
+typedef enum {
+    EIDOS_SCHEMA_JSON_SCHEMA = 0,
+    EIDOS_SCHEMA_PYDANTIC    = 1,
+    EIDOS_SCHEMA_TYPESCRIPT  = 2
+} eidos_schema_format_t;
+
+char *eidos_export_schema(const eidos_model_t *model, eidos_schema_format_t format);
 ```
 
 - `eidos_save_rules_json`: Serializes the compiled model to versioned JSON.
 - `eidos_load_rules_json`: Deserializes and validates a `rules.json` buffer; returns `NULL` on invalid JSON.
 - `eidos_export_xsel2_spec`: Exports a runnable `xsel2` DSL pipeline.
+- `eidos_export_schema`: Compiles the induced schema into JSON Schema (Draft 2020-12), a Pydantic v2 `BaseModel`, or a TypeScript interface. Free with `eidos_free_string()`.
+
+### Visual Inspection Overlay
+
+```c
+char *eidos_inspect_html(
+    const eidos_model_t *model, const char *html, size_t len, const eidos_extract_options_t *opts);
+char *eidos_inspect_tree(
+    const eidos_model_t *model, const lq_document_t *doc, const eidos_extract_options_t *opts);
+```
+
+Renders a visual HTML debug overlay highlighting the located container, record boundaries, SimHash outliers, and extracted slots. Free with `eidos_free_string()`.
 
 ---
 

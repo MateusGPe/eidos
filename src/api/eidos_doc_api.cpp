@@ -15,7 +15,7 @@ lq_document_t *eidos_doc_parse_html(const char *html, size_t len) {
     }
     try {
         std::string_view sv(html, len);
-        if (eidos::api::is_ascii_blank(sv)) {
+        if (eidos::common::is_ascii_blank(sv)) {
             return nullptr;
         }
         auto doc = std::make_unique<Document>();

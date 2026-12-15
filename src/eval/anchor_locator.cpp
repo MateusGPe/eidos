@@ -1,6 +1,7 @@
 #include "eval/anchor_locator.hpp"
 
 #include "ahocorasick.hpp"
+#include "common/html_tags.hpp"
 #include "evaluator.hpp"
 #include "fingerprint.hpp"
 
@@ -509,8 +510,7 @@ ContainerSpec build_container_spec(
         const std::string_view id_v = eval::find_attr_value(rdom, cand_node, interner, "id");
         const std::string_view tid_v = eval::find_attr_value(rdom, cand_node, interner, "data-testid");
         const std::string_view aria_v = eval::find_attr_value(rdom, cand_node, interner, "aria-label");
-        const bool is_heading = (tag == "h1" || tag == "h2" || tag == "h3" ||
-                                 tag == "h4" || tag == "h5" || tag == "h6");
+        const bool is_heading = eidos::common::is_heading_tag(tag);
         std::string direct_txt;
         if (is_heading) {
             direct_txt = collect_subtree_text(rdom, cand_node);

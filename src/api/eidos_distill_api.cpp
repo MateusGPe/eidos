@@ -83,7 +83,7 @@ char *eidos_distill_html(const char *html, size_t len, const eidos_distill_confi
     }
     try {
         const std::string_view sv(html, len);
-        if (eidos::api::is_ascii_blank(sv)) {
+        if (eidos::common::is_ascii_blank(sv)) {
             return nullptr;
         }
         Document doc;
