@@ -5,7 +5,7 @@ if(NOT TARGET lxml2-query AND NOT TARGET lxml2-query::core)
   CPMAddPackage(
     NAME lxml2_query
     GITHUB_REPOSITORY MateusGPe/lxml2-query
-    GIT_TAG lexbor
+    GIT_TAG 3ea24cbcd7623ca0ad9795ab8600508cbb865af8
     GIT_SHALLOW TRUE
     SYSTEM ON
     OPTIONS

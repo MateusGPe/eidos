@@ -4,20 +4,26 @@ Eidos provides optional language bindings in [`bindings/python/eidos_py.cpp`](..
 
 ---
 
-## Python (`eidos_py` via `nanobind`)
+## Python (`eidos` / `_eidos_py` via `nanobind`)
 
-### Building
+### Installing & Building
 
-Enable `EIDOS_BUILD_PYTHON=ON` when configuring CMake. CMake requires Python `Interpreter` and `Development.Module` components and fetches `nanobind` (`v2.5.0`) via CPM:
+Install from PyPI (or build from source with `scikit-build-core`):
+
+```bash
+pip install eidos-html
+```
+
+Or build the extension module directly with CMake (`EIDOS_BUILD_PYTHON=ON`, requiring Python `Interpreter` and `Development.Module` components; `nanobind` `v2.5.0` is fetched via CPM):
 
 ```bash
 cmake -S . -B build-py -DCMAKE_BUILD_TYPE=Release -DEIDOS_BUILD_PYTHON=ON
-cmake --build build-py --target eidos_py --parallel
+cmake --build build-py --target _eidos_py --parallel
 ```
 
 ### API Reference
 
-Module `eidos_py` exposes:
+Package `eidos` exposes:
 
 - **`Context()`**: Runtime heuristics context (`Context.global_context()` returns the process-wide global context).
   - `load_json(json: str, merge: bool = True) -> bool`
@@ -52,15 +58,15 @@ Module `eidos_py` exposes:
 ```python
 import json
 from pathlib import Path
-import eidos_py
+import eidos
 
-ctx = eidos_py.Context()
+ctx = eidos.Context()
 ctx.load_json(json.dumps({"currency_prefixes": ["R$", "$"]}))
 
 train_html = Path("train.html").read_text(encoding="utf-8")
 css = Path("styles.css").read_text(encoding="utf-8")
 
-model = eidos_py.fit_html(
+model = eidos.fit_html(
     [train_html],
     similarity_threshold=0.65,
     context=ctx,
@@ -72,7 +78,7 @@ result = json.loads(model.extract_html_json(Path("test.html").read_text(encoding
 print(result["records"])
 
 rules = model.save_rules_json()
-reloaded = eidos_py.load_rules_json(rules)
+reloaded = eidos.load_rules_json(rules)
 print(reloaded.emit_template("jinja2"))
 ```
 

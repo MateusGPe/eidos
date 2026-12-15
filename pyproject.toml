@@ -3,26 +3,54 @@ requires = ["scikit-build-core>=0.10"]
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "eidos"
+name = "eidos-html"
 version = "0.1.0"
 description = "Deterministic HTML Template Induction & Structured Extraction Engine"
+readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.10"
+authors = [{ name = "MateusGPe" }]
+keywords = ["html", "extraction", "scraping", "template-induction", "dom", "nanobind"]
 classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: C++",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Text Processing :: Markup :: HTML",
 ]
+
+[project.urls]
+Homepage = "https://github.com/MateusGPe/eidos"
+Repository = "https://github.com/MateusGPe/eidos"
+Issues = "https://github.com/MateusGPe/eidos/issues"
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
 cmake.build-type = "Release"
 cmake.args = [
-    "-GNinja",
     "-DEIDOS_BUILD_PYTHON=ON",
     "-DEIDOS_BUILD_CLI=OFF",
     "-DEIDOS_BUILD_TESTS=OFF",
     "-DEIDOS_BUILD_BENCHMARKS=OFF",
 ]
 wheel.packages = ["bindings/python/eidos"]
+sdist.exclude = [
+    "build",
+    "build-*",
+    ".venv",
+    ".cache",
+    ".pytest_cache",
+    "benchmarks",
+    "tests/fixtures",
+]
 
 [dependency-groups]
 dev = ["pytest>=8.0"]
@@ -30,4 +58,5 @@ dev = ["pytest>=8.0"]
 [tool.cibuildwheel]
 build = "cp310-* cp311-* cp312-* cp313-*"
 skip = "*-musllinux_* *-win32"
+test-requires = ["pytest>=8.0"]
 test-command = "pytest {project}/bindings/python/tests"

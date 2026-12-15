@@ -181,14 +181,16 @@ if(EIDOS_BUILD_PYTHON AND NOT EMSCRIPTEN AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}
       "${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/eidos/py.typed")
   add_custom_target(_eidos_py_pkg ALL
     DEPENDS "${_EIDOS_PY_PKG_DIR}/__init__.py" "${_EIDOS_PY_PKG_DIR}/py.typed")
-  nanobind_add_stub(
-    _eidos_py_stub
-    MODULE _eidos_py
-    OUTPUT "${_EIDOS_PY_PKG_DIR}/_eidos_py.pyi"
-    PYTHON_PATH "${_EIDOS_PY_PKG_DIR}"
-    DEPENDS _eidos_py)
+  if(NOT CMAKE_CROSSCOMPILING)
+    nanobind_add_stub(
+      _eidos_py_stub
+      MODULE _eidos_py
+      OUTPUT "${_EIDOS_PY_PKG_DIR}/_eidos_py.pyi"
+      PYTHON_PATH "${_EIDOS_PY_PKG_DIR}"
+      DEPENDS _eidos_py)
+    install(FILES "${_EIDOS_PY_PKG_DIR}/_eidos_py.pyi" DESTINATION eidos)
+  endif()
   install(TARGETS _eidos_py LIBRARY DESTINATION eidos)
-  install(FILES "${_EIDOS_PY_PKG_DIR}/_eidos_py.pyi" DESTINATION eidos)
 endif()
 
 if(EIDOS_BUILD_TESTS AND NOT EMSCRIPTEN)

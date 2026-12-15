@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+from importlib.metadata import PackageNotFoundError, version as _pkg_version
 import json
 from typing import Any
+
+try:
+    __version__ = _pkg_version("eidos-html")
+except PackageNotFoundError:  # pragma: no cover
+    __version__ = "0.1.0"
 
 from . import _eidos_py
 from ._eidos_py import (
@@ -282,7 +288,9 @@ __all__ = [
     "FitConfig",
     "FitMode",
     "Model",
+    "SchemaFormat",
     "TemplateDialect",
+    "__version__",
     "css_analyze",
     "distill_html",
     "distill_tree",
