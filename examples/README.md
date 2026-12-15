@@ -32,3 +32,17 @@ Same target (`books.toscrape.com`), but fits Eidos with `enable_iterative_full_p
 $env:PYTHONPATH = "build-py/python"
 python examples/scrape_books_full_page.py --out-dir examples/output_full_page --use-css
 ```
+
+## `context_and_tuning.py`
+
+Self-contained offline example (no network required) showing how to override Eidos's default runtime configuration and fine-tuning knobs:
+
+1. **Isolated `eidos.Context`**: programmatic `set_list`, `add_list_item`, `set_map_entry`, `set_float`, `set_uint`, and `load_json(..., merge=True)` / `save_json()`.
+2. **i18n & domain cues**: Portuguese (`pt-BR`: `R$`, `"Comprar agora"`, `"sem juros"`) and Japanese (`ja-JP`: `¥`/`円`, `"カートに入れる"`, `"ポイント"`) currencies, purchase cues (Aho-Corasick + RE2), and non-price number exclusions.
+3. **Custom class, attribute, & value regexes**: generic/utility/non-semantic/transient/hashed CSS classes, analytics/plumbing attributes, `type_pattern_regexes`, slot naming maps, and CSS classifier heuristics.
+4. **Pipeline tuning**: `FitConfig`, `DiagConfig`, and `DistillConfig` with a before-vs-after extraction comparison.
+
+```powershell
+$env:PYTHONPATH = "build-py/python"
+python examples/context_and_tuning.py --out-dir examples/output_config
+```
