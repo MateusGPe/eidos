@@ -28,7 +28,7 @@ Display general help or detailed help for a specific subcommand.
 
 ```bash
 eidos help
-eidos help <fit|extract|bind|distill|template|export-xsel2|export-schema|inspect|css>
+eidos help <fit|extract|bind|distill|template|export-xsel2|export-schema|inspect|context|css>
 ```
 
 ---
@@ -61,12 +61,28 @@ eidos fit <html1> [html2 ...] [options]
 | `--all-regions` | `false` | Emit all high-confidence repeating regions (`top-k = 16`). |
 | `--iterative-full-page`, `--full-page-refine` | `false` | Iteratively discover repeating regions while preserving `<head>` (`<title>`, `<meta>`) and page chrome, emitting a composed full-page template. |
 | `--keep-all-attrs` | `false` | Retain analytics/plumbing attributes as candidate slots. |
-| `--context <file>` | *(none)* | Load a `RuntimeContext` JSON override file for heuristics, cues, and filters. |
+| `--no-wrapper-contraction` | `false` | Disable pass-through wrapper contraction during fingerprinting. |
+| `--no-dbscan` | `false` | Disable SimHash Hamming DBSCAN clustering. |
+| `--no-token-lcs` | `false` | Disable intra-node micro-slot token LCS. |
+| `--no-pta` | `false` | Disable Partial Tree Alignment (PTA) growing seed tree. |
+| `--no-minhash-lsh` | `false` | Disable MinHash/LSH subtree shingling. |
+| `--no-weighted-stm` | `false` | Disable tag/attribute-weighted STM alignment costs. |
+| `--no-landmark-anchoring` | `false` | Disable bottom-up landmark + Aho-Corasick anchoring. |
+| `--no-context-propagation` | `false` | Disable sibling semantic context boost. |
+| `--no-dedup-mirror-attrs` | `false` | Keep attributes that are 100% identical to node text. |
+| `--context <file>` | *(none)* | Merge a [RuntimeContext](context.md) JSON overlay (`merge = true`; repeatable). |
+| `--context-replace <file>` | *(none)* | Replace `RuntimeContext` from a JSON file (`merge = false`; repeatable). |
+| `--context-set <k=v>` | *(none)* | Override a single `RuntimeContext` key (JSON value or scalar; repeatable). |
+| `--context-add <k=item>` | *(none)* | Append an item to a `RuntimeContext` list key (repeatable). |
 | `--css-canonicalize` | `false` | Enable CSS property-signature canonicalization (Lexbor builds only). |
 | `--css <file>` | *(none)* | External `.css` file for canonicalization (repeatable; implies `--css-canonicalize`). |
 | `--css-store <file>` | *(none)* | Pre-analyzed CSS signatures JSON store (implies `--css-canonicalize`). |
 | `--css-base-dir <dir>` | *(none)* | Base directory for local `<link rel="stylesheet">` resolution (implies `--css-canonicalize`). |
 | `--css-resolve-links` | `false` | Resolve local relative `<link rel="stylesheet">` under `--css-base-dir` (implies `--css-canonicalize`). |
+| `--css-min-jaccard <float>` | `0.75` | CSS property Jaccard similarity threshold in `[0.0, 1.0]` (implies `--css-canonicalize`). |
+| `--css-max-hamming <n>` | `14` | CSS HTML SimHash Hamming distance threshold in `[0, 64]` (implies `--css-canonicalize`). |
+| `--css-no-inline` | `false` | Ignore inline `style="..."` attributes during CSS analysis (implies `--css-canonicalize`). |
+| `--css-no-minified` | `false` | Disable minified short-class detection during CSS analysis (implies `--css-canonicalize`). |
 | `-h`, `--help` | — | Show `fit`-specific help and exit with `0`. |
 
 #### Examples
@@ -104,11 +120,20 @@ eidos extract --model <rules.json> <html_file|->
 | `--strict` | `false` | Enforce Exam Gates (exit `2` on failure) while keeping `{"records":[...]}` stdout. |
 | `--normalize` | `false` | Normalize extracted values into typed JSON (numbers, currency objects, ISO dates, resolved URLs). |
 | `--base-url <url>` | *(none)* | Base URL used to resolve relative links when `--normalize` is enabled. |
+| `--min-fill-rate <float>` | `0.90` | Exam Gate minimum required slot fill rate in `[0.0, 1.0]`. |
+| `--min-type-conformance <float>` | `0.80` | Exam Gate minimum slot type conformance in `[0.0, 1.0]`. |
+| `--max-simhash-hamming <n>` | `0` | Exam Gate max SimHash Hamming distance (`0` uses the model's `simhash_max_hamming`). |
+| `--min-records <n>` | `1` | Exam Gate minimum extracted record count. |
+| `--max-cardinality-drop <float>` | `0.0` | Exam Gate max cardinality drop ratio (`0.0` disables; e.g. `0.50` flags >50% drop). |
 | `--css-canonicalize` | `false` | Enable CSS property-signature canonicalization during extraction (Lexbor builds only). |
 | `--css <file>` | *(none)* | External `.css` file for canonicalization (repeatable; implies `--css-canonicalize`). |
 | `--css-store <file>` | *(none)* | Reference CSS signatures JSON store (implies `--css-canonicalize`). |
 | `--css-base-dir <dir>` | *(none)* | Base directory for local `<link rel="stylesheet">` resolution (implies `--css-canonicalize`). |
 | `--css-resolve-links` | `false` | Resolve local relative `<link rel="stylesheet">` under `--css-base-dir` (implies `--css-canonicalize`). |
+| `--css-min-jaccard <float>` | `0.75` | CSS property Jaccard similarity threshold in `[0.0, 1.0]` (implies `--css-canonicalize`). |
+| `--css-max-hamming <n>` | `14` | CSS HTML SimHash Hamming distance threshold in `[0, 64]` (implies `--css-canonicalize`). |
+| `--css-no-inline` | `false` | Ignore inline `style="..."` attributes during CSS analysis (implies `--css-canonicalize`). |
+| `--css-no-minified` | `false` | Disable minified short-class detection during CSS analysis (implies `--css-canonicalize`). |
 | `<html_file\|->` | *(required)* | Input HTML file path, or `-` to read HTML from `stdin`. |
 | `-h`, `--help` | — | Show `extract`-specific help and exit with `0`. |
 
@@ -219,12 +244,19 @@ eidos distill <html_file|-> [options]
 | `--max-text <n>` | `120` | Maximum characters per text node. |
 | `--max-bytes <n>` | `16384` | Maximum output size in bytes. |
 | `--keep-hashed-classes` | `false` | Retain CSS-in-JS / utility hash classes instead of filtering them out. |
-| `--context <file>` | *(none)* | Load a `RuntimeContext` JSON override file. |
+| `--context <file>` | *(none)* | Merge a [RuntimeContext](context.md) JSON overlay (`merge = true`; repeatable). |
+| `--context-replace <file>` | *(none)* | Replace `RuntimeContext` from a JSON file (`merge = false`; repeatable). |
+| `--context-set <k=v>` | *(none)* | Override a single `RuntimeContext` key (JSON value or scalar; repeatable). |
+| `--context-add <k=item>` | *(none)* | Append an item to a `RuntimeContext` list key (repeatable). |
 | `--css-canonicalize` | `false` | Enable CSS property-signature canonicalization (Lexbor builds only). |
 | `--css <file>` | *(none)* | External `.css` file for canonicalization (repeatable; implies `--css-canonicalize`). |
 | `--css-store <file>` | *(none)* | Pre-analyzed CSS signatures JSON store (implies `--css-canonicalize`). |
 | `--css-base-dir <dir>` | *(none)* | Base directory for local `<link rel="stylesheet">` resolution (implies `--css-canonicalize`). |
 | `--css-resolve-links` | `false` | Resolve local relative `<link rel="stylesheet">` under `--css-base-dir` (implies `--css-canonicalize`). |
+| `--css-min-jaccard <float>` | `0.75` | CSS property Jaccard similarity threshold in `[0.0, 1.0]` (implies `--css-canonicalize`). |
+| `--css-max-hamming <n>` | `14` | CSS HTML SimHash Hamming distance threshold in `[0, 64]` (implies `--css-canonicalize`). |
+| `--css-no-inline` | `false` | Ignore inline `style="..."` attributes during CSS analysis (implies `--css-canonicalize`). |
+| `--css-no-minified` | `false` | Disable minified short-class detection during CSS analysis (implies `--css-canonicalize`). |
 | `-h`, `--help` | — | Show `distill`-specific help and exit with `0`. |
 
 #### Examples
@@ -324,6 +356,15 @@ eidos inspect --model <rules.json> <html_file|->
 | Argument / Option | Default | Description |
 | --- | --- | --- |
 | `-m`, `--model <rules.json>` | *(required)* | Path to the induced rules JSON file. |
+| `--css-canonicalize` | `false` | Enable CSS property-signature canonicalization (Lexbor builds only). |
+| `--css <file>` | *(none)* | External `.css` file for canonicalization (repeatable; implies `--css-canonicalize`). |
+| `--css-store <file>` | *(none)* | Reference CSS signatures JSON store (implies `--css-canonicalize`). |
+| `--css-base-dir <dir>` | *(none)* | Base directory for local `<link rel="stylesheet">` resolution (implies `--css-canonicalize`). |
+| `--css-resolve-links` | `false` | Resolve local relative `<link rel="stylesheet">` under `--css-base-dir` (implies `--css-canonicalize`). |
+| `--css-min-jaccard <float>` | `0.75` | CSS property Jaccard similarity threshold in `[0.0, 1.0]` (implies `--css-canonicalize`). |
+| `--css-max-hamming <n>` | `14` | CSS HTML SimHash Hamming distance threshold in `[0, 64]` (implies `--css-canonicalize`). |
+| `--css-no-inline` | `false` | Ignore inline `style="..."` attributes during CSS analysis (implies `--css-canonicalize`). |
+| `--css-no-minified` | `false` | Disable minified short-class detection during CSS analysis (implies `--css-canonicalize`). |
 | `<html_file\|->` | *(required)* | Input HTML file path, or `-` to read HTML from `stdin`. |
 | `-h`, `--help` | — | Show `inspect`-specific help and exit with `0`. |
 
@@ -331,6 +372,42 @@ eidos inspect --model <rules.json> <html_file|->
 
 ```bash
 eidos inspect --model rules.json page.html > overlay.html
+```
+
+---
+
+### `context`
+
+Inspect built-in `RuntimeContext` defaults or merge JSON overlays and key/value overrides into a validated `RuntimeContext` JSON file. See the [RuntimeContext Reference](context.md) for all 30 schema keys, types, and defaults.
+
+```text
+eidos context defaults [-o <file>]
+eidos context merge [options] [-o <file>]
+```
+
+#### Options
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--context <file>` | *(none)* | Merge a `RuntimeContext` JSON overlay (`merge = true`; repeatable; `merge` only). |
+| `--context-replace <file>` | *(none)* | Replace `RuntimeContext` from a JSON file (`merge = false`; repeatable; `merge` only). |
+| `--context-set <k=v>` | *(none)* | Override a single `RuntimeContext` key (JSON value or scalar; repeatable; `merge` only). |
+| `--context-add <k=item>` | *(none)* | Append an item to a `RuntimeContext` list key (repeatable; `merge` only). |
+| `-o`, `--output <file>` | `stdout` | Write resulting JSON to `<file>` instead of `stdout`. |
+| `-h`, `--help` | — | Show `context`-specific help and exit with `0`. |
+
+#### Examples
+
+```bash
+# Export built-in defaults for inspection
+eidos context defaults -o context.default.json
+
+# Compose a custom context JSON from overlays and CLI overrides
+eidos context merge \
+  --context pt-br.json \
+  --context-add currency_prefixes=CHF \
+  --context-set type_inference_min_ratio=0.80 \
+  -o context.merged.json
 ```
 
 ---

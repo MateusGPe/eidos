@@ -332,4 +332,287 @@ if(HAS_CSS_SIGNATURES)
   file(REMOVE "${CSS_FILE}" "${SIGS_FILE}")
 endif()
 
-file(REMOVE "${RULES_FILE}" "${LABELED_RULES}" "${BOUND_RULES}" "${MAP_FILE}" "${DRIFT_HTML}")
+# 8. RuntimeContext CLI: `eidos context defaults|merge`, repeatable --context, --context-replace, --context-set, --context-add
+execute_process(
+  COMMAND "${EIDOS_BIN}" help context
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "defaults" OR NOT out MATCHES "merge")
+  message(FATAL_ERROR "eidos help context failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" context defaults
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"currency_prefixes\"" OR NOT out MATCHES "\"default_slot_name\":\"slot\"")
+  message(FATAL_ERROR "eidos context defaults failed (${rc}): ${out} ${err}")
+endif()
+
+set(CTX_OVERLAY1 "${WORK_DIR}/cli_ctx_ov1.json")
+set(CTX_OVERLAY2 "${WORK_DIR}/cli_ctx_ov2.json")
+set(CTX_MERGED "${WORK_DIR}/cli_ctx_merged.json")
+file(WRITE "${CTX_OVERLAY1}" "{\"currency_prefixes\":[\"CHF\"],\"tag_slot_names\":{\"h1\":\"titel\"}}")
+file(WRITE "${CTX_OVERLAY2}" "{\"default_slot_name\":\"feld\"}")
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" context merge
+          --context "${CTX_OVERLAY1}"
+          --context "${CTX_OVERLAY2}"
+          --context-set "type_inference_min_ratio=0.85"
+          --context-add "currency_prefixes=SEK"
+          -o "${CTX_MERGED}"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT EXISTS "${CTX_MERGED}")
+  message(FATAL_ERROR "eidos context merge failed (${rc}): ${err}")
+endif()
+file(READ "${CTX_MERGED}" merged_json)
+if(NOT merged_json MATCHES "\"CHF\"" OR NOT merged_json MATCHES "\"SEK\"" OR NOT merged_json MATCHES "\"titel\"" OR NOT merged_json MATCHES "\"feld\"")
+  message(FATAL_ERROR "Unexpected merged context JSON: ${merged_json}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" context merge --context-replace "${CTX_OVERLAY2}"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR out MATCHES "\"CHF\"" OR NOT out MATCHES "\"feld\"")
+  message(FATAL_ERROR "eidos context merge --context-replace failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" context merge --context-set "unknown_key=123"
+  RESULT_VARIABLE rc
+  OUTPUT_QUIET
+  ERROR_QUIET
+)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit code for unknown --context-set key")
+endif()
+
+# 9. `fit` pipeline --no-* flags and --context-set / --context-add
+execute_process(
+  COMMAND "${EIDOS_BIN}" fit "${CTX_HTML}"
+          --context "${CTX_OVERLAY1}"
+          --context-set "default_slot_name=custom_slot"
+          --context-add "currency_prefixes=NOK"
+          --no-wrapper-contraction
+          --no-dbscan
+          --no-token-lcs
+          --no-pta
+          --no-minhash-lsh
+          --no-weighted-stm
+          --no-landmark-anchoring
+          --no-context-propagation
+          --no-dedup-mirror-attrs
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"titel\"")
+  message(FATAL_ERROR "eidos fit with --no-* and --context-set failed (${rc}): ${out} ${err}")
+endif()
+
+# 10. `extract` eidos_diag_config_t flags
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract --model "${BOUND_RULES}" --diagnostics
+          --min-fill-rate 0.50 --min-type-conformance 0.50 --max-simhash-hamming 64 --min-records 100 --max-cardinality-drop 0.90
+          "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 2 OR NOT out MATCHES "min_record_count")
+  message(FATAL_ERROR "eidos extract --min-records 100 expected exit 2 with min_record_count, got ${rc}: ${out} ${err}")
+endif()
+
+# 11. `css_config` flags on fit / extract / distill / inspect
+if(HAS_CSS_SIGNATURES)
+  set(CSS_FILE2 "${WORK_DIR}/cli_test2.css")
+  file(WRITE "${CSS_FILE2}" ".sc-abc123 { display: flex; padding: 8px; }\n")
+  execute_process(
+    COMMAND "${EIDOS_BIN}" inspect --model "${RULES_FILE}"
+            --css-canonicalize --css "${CSS_FILE2}" --css-min-jaccard 0.70 --css-max-hamming 16 --css-no-inline --css-no-minified
+            "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+    RESULT_VARIABLE rc
+    OUTPUT_VARIABLE out
+    ERROR_VARIABLE err
+  )
+  if(NOT rc EQUAL 0 OR NOT out MATCHES "<html")
+    message(FATAL_ERROR "eidos inspect with CSS options failed (${rc}): ${err}")
+  endif()
+  file(REMOVE "${CSS_FILE2}")
+endif()
+
+# 12. UX improvements: --flag=value, positional model, -o/--output, multi-file extract, formats, run, completions, typo hints
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract "--model=${RULES_FILE}" --pretty "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"records\"" OR NOT out MATCHES "\n  ")
+  message(FATAL_ERROR "eidos extract --model=... --pretty failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract "${RULES_FILE}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Desktop DAC")
+  message(FATAL_ERROR "eidos extract positional model failed (${rc}): ${out} ${err}")
+endif()
+
+set(OUT_EXTRACT "${WORK_DIR}/cli_extract_out.json")
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract "${RULES_FILE}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html" -o "${OUT_EXTRACT}"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT EXISTS "${OUT_EXTRACT}")
+  message(FATAL_ERROR "eidos extract -o failed (${rc}): ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract "${RULES_FILE}" "${FIXTURES_DIR}/01_ecommerce_cards_train.html" "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"file\"" OR NOT out MATCHES "01_ecommerce_cards_train.html" OR NOT out MATCHES "01_ecommerce_cards_test.html")
+  message(FATAL_ERROR "eidos extract multi-file failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract "${RULES_FILE}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html" --format=csv
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Desktop DAC")
+  message(FATAL_ERROR "eidos extract --format=csv failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract "${RULES_FILE}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html" --format jsonl
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Desktop DAC")
+  message(FATAL_ERROR "eidos extract --format jsonl failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract "${RULES_FILE}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html" --format table
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Desktop DAC" OR NOT out MATCHES "\\|")
+  message(FATAL_ERROR "eidos extract --format table failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" template "${RULES_FILE}" --dialect=mustache
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\\{\\{#records\\}\\}")
+  message(FATAL_ERROR "eidos template positional model failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" export-schema "${RULES_FILE}" --format=typescript
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "interface ")
+  message(FATAL_ERROR "eidos export-schema positional model failed (${rc}): ${out} ${err}")
+endif()
+
+set(RUN_MODEL "${WORK_DIR}/cli_run_rules.json")
+execute_process(
+  COMMAND "${EIDOS_BIN}" run "${FIXTURES_DIR}/01_ecommerce_cards_train.html" --on "${FIXTURES_DIR}/01_ecommerce_cards_test.html" --save-model "${RUN_MODEL}"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT EXISTS "${RUN_MODEL}" OR NOT out MATCHES "Desktop DAC")
+  message(FATAL_ERROR "eidos run failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" fit --help-all
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "--no-wrapper-contraction")
+  message(FATAL_ERROR "eidos fit --help-all failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" extrct
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(rc EQUAL 0 OR NOT err MATCHES "Did you mean 'extract'")
+  message(FATAL_ERROR "Expected typo suggestion for 'extrct', got rc=${rc} err=${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" fit --similarity=abc "${FIXTURES_DIR}/01_ecommerce_cards_train.html"
+  RESULT_VARIABLE rc
+  OUTPUT_QUIET
+  ERROR_QUIET
+)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit code for invalid --similarity=abc")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" completions bash
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "_eidos_completions")
+  message(FATAL_ERROR "eidos completions bash failed (${rc}): ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" completions zsh
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "#compdef eidos")
+  message(FATAL_ERROR "eidos completions zsh failed (${rc}): ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" completions fish
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "complete -c eidos")
+  message(FATAL_ERROR "eidos completions fish failed (${rc}): ${err}")
+endif()
+
+file(REMOVE "${RULES_FILE}" "${LABELED_RULES}" "${BOUND_RULES}" "${MAP_FILE}" "${DRIFT_HTML}" "${CTX_OVERLAY1}" "${CTX_OVERLAY2}" "${CTX_MERGED}" "${OUT_EXTRACT}" "${RUN_MODEL}")
