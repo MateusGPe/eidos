@@ -69,4 +69,5 @@ test-requires = ["pytest>=8.0"]
 test-command = "pytest {project}/bindings/python/tests"
 
 [tool.cibuildwheel.macos]
-environment = { MACOSX_DEPLOYMENT_TARGET = "10.15" }
+archs = ["arm64", "x86_64"]
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }

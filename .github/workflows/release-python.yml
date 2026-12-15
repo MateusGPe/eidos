@@ -27,10 +27,7 @@ jobs:
             arch: x86_64
           - os: ubuntu-24.04-arm
             arch: aarch64
-          - os: macos-15-intel
-            arch: x86_64
           - os: macos-15
-            arch: arm64
           - os: windows-latest
             arch: AMD64
 
@@ -44,7 +41,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wheels-${{ matrix.os }}-${{ matrix.arch }}
+          name: wheels-${{ matrix.os }}${{ matrix.arch != '' && format('-{0}', matrix.arch) || '' }}
           path: ./wheelhouse/*.whl
 
   build_sdist:
