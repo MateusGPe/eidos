@@ -188,7 +188,18 @@ if(EIDOS_BUILD_PYTHON AND NOT EMSCRIPTEN AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}
       "${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/eidos/py.typed")
   add_custom_target(_eidos_py_pkg ALL
     DEPENDS "${_EIDOS_PY_PKG_DIR}/__init__.py" "${_EIDOS_PY_PKG_DIR}/py.typed")
-  if(NOT CMAKE_CROSSCOMPILING)
+  set(_eidos_can_run_stubgen TRUE)
+  if(CMAKE_CROSSCOMPILING)
+    set(_eidos_can_run_stubgen FALSE)
+  elseif(APPLE AND CMAKE_OSX_ARCHITECTURES)
+    # macOS cross-arch builds (e.g. x86_64 on arm64) keep CMAKE_CROSSCOMPILING=FALSE,
+    # but the host Python cannot dlopen a foreign-arch extension module for stubgen.
+    list(FIND CMAKE_OSX_ARCHITECTURES "${CMAKE_HOST_SYSTEM_PROCESSOR}" _eidos_host_arch_idx)
+    if(_eidos_host_arch_idx EQUAL -1)
+      set(_eidos_can_run_stubgen FALSE)
+    endif()
+  endif()
+  if(_eidos_can_run_stubgen)
     nanobind_add_stub(
       _eidos_py_stub
       MODULE _eidos_py
