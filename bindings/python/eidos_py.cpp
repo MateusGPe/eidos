@@ -1,376 +1,487 @@
-#include "eidos.h"
-#ifdef EIDOS_HAS_CSS_SIGNATURES
-#include "eidos_css.h"
-#endif
+#include "py_configs.hpp"
+#include "py_handles.hpp"
+#include "py_raii.hpp"
 
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/map.h>
 #include <nanobind/stl/string.h>
-#include <nanobind/stl/unordered_map.h>
 #include <nanobind/stl/vector.h>
 
-#include <memory>
-#include <stdexcept>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace nb = nanobind;
+using namespace eidos_py;
 
 namespace {
 
-struct ModelDeleter {
-    void operator()(eidos_model_t *m) const noexcept { eidos_free_model(m); }
-};
-struct ContextDeleter {
-    void operator()(eidos_context_t *c) const noexcept { eidos_context_free(c); }
-};
-using UniqueModel = std::unique_ptr<eidos_model_t, ModelDeleter>;
-using UniqueContext = std::unique_ptr<eidos_context_t, ContextDeleter>;
-
+PyModel fit_html(const std::vector<nb::object> &html_docs,
+                 const PyFitConfig &config,
+                 EidosContext *context,
+                 const std::vector<nb::object> &css_buffers,
 #ifdef EIDOS_HAS_CSS_SIGNATURES
-struct CssStoreDeleter {
-    void operator()(eidos_css_store_t *s) const noexcept { eidos_css_store_free(s); }
-};
-using UniqueCssStore = std::unique_ptr<eidos_css_store_t, CssStoreDeleter>;
+                 const PyCssStore *css_store,
+                 const PyCssConfig *css_config,
 #endif
-
-struct PyCssInputs {
+                 nb::handle css_store_json) {
+    std::vector<std::string> owned_docs = extract_buffer_list(html_docs);
     std::vector<const char *> ptrs;
     std::vector<size_t> lens;
-#ifdef EIDOS_HAS_CSS_SIGNATURES
-    UniqueCssStore store;
-#endif
-    const eidos_css_store_t *store_ptr = nullptr;
-
-    void init(const std::vector<std::string> &css_buffers, const std::string &css_store_json) {
-        ptrs.reserve(css_buffers.size());
-        lens.reserve(css_buffers.size());
-        for (const auto &s : css_buffers) {
-            ptrs.push_back(s.data());
-            lens.push_back(s.size());
-        }
-#ifdef EIDOS_HAS_CSS_SIGNATURES
-        if (!css_store_json.empty()) {
-            store.reset(eidos_css_import_json(css_store_json.data(), css_store_json.size()));
-            if (!store) throw std::runtime_error("Invalid CSS store JSON");
-            store_ptr = store.get();
-        }
-#else
-        if (!css_store_json.empty()) {
-            throw std::runtime_error("CSS store requires Lexbor backend");
-        }
-#endif
-    }
-};
-
-class PyContext {
-public:
-    PyContext() : ctx_(eidos_context_create()) {
-        if (!ctx_) throw std::runtime_error("Failed to create eidos context");
-    }
-    explicit PyContext(eidos_context_t *non_owning) : raw_non_owning_(non_owning) {
-        if (!raw_non_owning_) throw std::runtime_error("Invalid eidos context");
-    }
-
-    static PyContext global() { return PyContext(eidos_global_context()); }
-
-    bool load_json(const std::string &json, bool merge = true) {
-        return eidos_context_load_json(raw(), json.data(), json.size(), merge);
-    }
-
-    std::string save_json() const {
-        char *raw_s = eidos_context_save_json(raw());
-        if (!raw_s) throw std::runtime_error("Context serialization failed");
-        std::string out(raw_s);
-        eidos_free_string(raw_s);
-        return out;
-    }
-
-    void reset() { eidos_context_reset(raw()); }
-
-    bool set_list(const std::string &key, const std::vector<std::string> &items) {
-        std::vector<const char *> ptrs;
-        ptrs.reserve(items.size());
-        for (const auto &s : items) ptrs.push_back(s.c_str());
-        return eidos_context_set_list(raw(), key.c_str(), ptrs.empty() ? nullptr : ptrs.data(), ptrs.size());
-    }
-
-    bool add_list_item(const std::string &key, const std::string &item) {
-        return eidos_context_add_list_item(raw(), key.c_str(), item.c_str());
-    }
-
-    bool set_map_entry(const std::string &map_key, const std::string &key, const std::string &val) {
-        return eidos_context_set_map_entry(raw(), map_key.c_str(), key.c_str(), val.c_str());
-    }
-
-    bool set_float(const std::string &key, float val) {
-        return eidos_context_set_float(raw(), key.c_str(), val);
-    }
-
-    bool set_uint(const std::string &key, uint32_t val) {
-        return eidos_context_set_uint(raw(), key.c_str(), val);
-    }
-
-    eidos_context_t *raw() const noexcept {
-        return ctx_ ? ctx_.get() : raw_non_owning_;
-    }
-
-private:
-    UniqueContext ctx_;
-    eidos_context_t *raw_non_owning_ = nullptr;
-};
-
-class PyModel {
-public:
-    explicit PyModel(UniqueModel model) : model_(std::move(model)) {
-        if (!model_) {
-            throw std::runtime_error("Invalid eidos model");
-        }
-    }
-
-    [[nodiscard]] std::string extract_html_json(
-        const std::string &html,
-        const std::vector<std::string> &css_buffers = {},
-        const std::string &css_store_json = "") const {
-        PyCssInputs css;
-        css.init(css_buffers, css_store_json);
-        eidos_extract_options_t opts = eidos_default_extract_options();
-        opts.css_buffers = css.ptrs.empty() ? nullptr : css.ptrs.data();
-        opts.css_lens = css.lens.empty() ? nullptr : css.lens.data();
-        opts.css_buffers_count = css.ptrs.size();
-        opts.css_store = css.store_ptr;
-        char *raw = eidos_extract_html_with_options(model_.get(), html.data(), html.size(), &opts);
-        if (!raw) throw std::runtime_error("Extraction failed");
-        std::string out(raw);
-        eidos_free_string(raw);
-        return out;
-    }
-
-    [[nodiscard]] std::string extract_html_with_diagnostics(
-        const std::string &html,
-        float min_required_fill_rate,
-        float min_type_conformance,
-        uint8_t max_simhash_hamming,
-        uint32_t min_record_count,
-        float max_cardinality_drop_ratio,
-        const std::vector<std::string> &css_buffers = {},
-        const std::string &css_store_json = "") const {
-        eidos_diag_config_t dcfg = eidos_default_diag_config();
-        dcfg.min_required_fill_rate = min_required_fill_rate;
-        dcfg.min_type_conformance = min_type_conformance;
-        dcfg.max_simhash_hamming = max_simhash_hamming;
-        dcfg.min_record_count = min_record_count;
-        dcfg.max_cardinality_drop_ratio = max_cardinality_drop_ratio;
-        PyCssInputs css;
-        css.init(css_buffers, css_store_json);
-        eidos_extract_options_t opts = eidos_default_extract_options();
-        opts.css_buffers = css.ptrs.empty() ? nullptr : css.ptrs.data();
-        opts.css_lens = css.lens.empty() ? nullptr : css.lens.data();
-        opts.css_buffers_count = css.ptrs.size();
-        opts.css_store = css.store_ptr;
-        opts.diag_cfg = &dcfg;
-        char *raw = eidos_extract_html_with_diag_options(model_.get(), html.data(), html.size(), &opts);
-        if (!raw) throw std::runtime_error("Diagnostic extraction failed");
-        std::string out(raw);
-        eidos_free_string(raw);
-        return out;
-    }
-
-    [[nodiscard]] PyModel bind_slots(const std::string &mapping_json) const {
-        return PyModel(UniqueModel(eidos_bind_slots(model_.get(), mapping_json.data(), mapping_json.size())));
-    }
-
-    [[nodiscard]] std::string emit_template(const std::string &dialect) const {
-        const auto d = (dialect == "mustache") ? EIDOS_TEMPLATE_MUSTACHE : EIDOS_TEMPLATE_JINJA2;
-        char *raw = eidos_emit_template(model_.get(), d);
-        if (!raw) throw std::runtime_error("Template emission failed");
-        std::string out(raw);
-        eidos_free_string(raw);
-        return out;
-    }
-
-    [[nodiscard]] std::string save_rules_json() const {
-        char *raw = eidos_save_rules_json(model_.get());
-        if (!raw) throw std::runtime_error("Rule serialization failed");
-        std::string out(raw);
-        eidos_free_string(raw);
-        return out;
-    }
-
-    [[nodiscard]] std::string export_xsel2_spec() const {
-        char *raw = eidos_export_xsel2_spec(model_.get());
-        if (!raw) throw std::runtime_error("xsel2 export failed");
-        std::string out(raw);
-        eidos_free_string(raw);
-        return out;
-    }
-
-private:
-    UniqueModel model_;
-};
-
-PyModel fit_html(const std::vector<std::string> &html_docs,
-                 float similarity_threshold,
-                 uint8_t simhash_max_hamming,
-                 bool ignore_hashed_classes,
-                 float min_slot_entropy,
-                 const std::vector<std::string> &wanted_seeds,
-                 const std::unordered_map<std::string, std::vector<std::string>> &labeled_seeds,
-                 PyContext *context,
-                 bool enable_css_canonicalization,
-                 const std::vector<std::string> &css_buffers,
-                 const std::string &css_store_json,
-                 bool enable_iterative_full_page) {
-    eidos_config_t cfg = eidos_default_config();
-    cfg.similarity_threshold = similarity_threshold;
-    cfg.simhash_max_hamming = simhash_max_hamming;
-    cfg.ignore_hashed_classes = ignore_hashed_classes;
-    cfg.min_slot_entropy = min_slot_entropy;
-    cfg.enable_iterative_full_page = enable_iterative_full_page;
-    cfg.context = context ? context->raw() : nullptr;
-
-    PyCssInputs css;
-    css.init(css_buffers, css_store_json);
-    cfg.enable_css_canonicalization = enable_css_canonicalization;
-    cfg.css_buffers = css.ptrs.empty() ? nullptr : css.ptrs.data();
-    cfg.css_lens = css.lens.empty() ? nullptr : css.lens.data();
-    cfg.css_buffers_count = css.ptrs.size();
-    cfg.css_store = css.store_ptr;
-
-    std::vector<const char *> seed_ptrs;
-    seed_ptrs.reserve(wanted_seeds.size());
-    for (const auto &s : wanted_seeds) seed_ptrs.push_back(s.c_str());
-    cfg.wanted_seeds = seed_ptrs.empty() ? nullptr : seed_ptrs.data();
-    cfg.wanted_seeds_count = seed_ptrs.size();
-
-    std::vector<std::vector<const char *>> labeled_val_ptrs;
-    std::vector<eidos_labeled_seed_t> labeled_structs;
-    labeled_val_ptrs.reserve(labeled_seeds.size());
-    labeled_structs.reserve(labeled_seeds.size());
-    for (const auto &[k, vals] : labeled_seeds) {
-        std::vector<const char *> vptrs;
-        vptrs.reserve(vals.size());
-        for (const auto &v : vals) vptrs.push_back(v.c_str());
-        labeled_val_ptrs.push_back(std::move(vptrs));
-        eidos_labeled_seed_t ls{};
-        ls.slot_name = k.c_str();
-        ls.values = labeled_val_ptrs.back().data();
-        ls.values_count = labeled_val_ptrs.back().size();
-        labeled_structs.push_back(ls);
-    }
-    cfg.labeled_seeds = labeled_structs.empty() ? nullptr : labeled_structs.data();
-    cfg.labeled_seeds_count = labeled_structs.size();
-
-    std::vector<const char *> ptrs;
-    std::vector<size_t> lens;
-    ptrs.reserve(html_docs.size());
-    lens.reserve(html_docs.size());
-    for (const auto &s : html_docs) {
+    ptrs.reserve(owned_docs.size());
+    lens.reserve(owned_docs.size());
+    for (const auto &s : owned_docs) {
         ptrs.push_back(s.data());
         lens.push_back(s.size());
     }
-    return PyModel(UniqueModel(eidos_fit_html(ptrs.data(), lens.data(), ptrs.size(), &cfg)));
-}
 
-std::string distill_html(const std::string &html,
-                         uint32_t top_k_containers,
-                         uint32_t max_instances_per_container,
-                         uint32_t max_text_chars,
-                         size_t max_output_bytes,
-                         bool ignore_hashed_classes,
-                         const std::string &format,
-                         PyContext *context,
-                         bool enable_css_canonicalization,
-                         const std::vector<std::string> &css_buffers,
-                         const std::string &css_store_json) {
-    eidos_distill_config_t cfg = eidos_default_distill_config();
-    cfg.top_k_containers = top_k_containers;
-    cfg.max_instances_per_container = max_instances_per_container;
-    cfg.max_text_chars = max_text_chars;
-    cfg.max_output_bytes = max_output_bytes;
-    cfg.ignore_hashed_classes = ignore_hashed_classes;
-    cfg.format = (format == "json") ? EIDOS_DISTILL_JSON : EIDOS_DISTILL_HTML;
-    cfg.context = context ? context->raw() : nullptr;
+    PreparedFitConfig prep(config);
+    auto ctx_handle = context ? context->acquire_handle() : std::shared_ptr<eidos_context_t>{};
+    prep.cfg.context = ctx_handle.get();
 
     PyCssInputs css;
-    css.init(css_buffers, css_store_json);
-    cfg.enable_css_canonicalization = enable_css_canonicalization;
+    css.init(css_buffers,
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+             css_store, css_config,
+#endif
+             css_store_json);
+    prep.cfg.css_buffers = css.ptrs.empty() ? nullptr : css.ptrs.data();
+    prep.cfg.css_lens = css.lens.empty() ? nullptr : css.lens.data();
+    prep.cfg.css_buffers_count = css.ptrs.size();
+    prep.cfg.css_store = css.store_ptr;
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+    prep.cfg.css_config = css.has_css_cfg ? &css.css_cfg : nullptr;
+#endif
+
+    eidos_model_t *raw_model = nullptr;
+    {
+        nb::gil_scoped_release release;
+        raw_model = eidos_fit_html(
+            ptrs.empty() ? nullptr : ptrs.data(),
+            lens.empty() ? nullptr : lens.data(),
+            ptrs.size(),
+            &prep.cfg);
+    }
+    return PyModel(UniqueModel(raw_model));
+}
+
+PyModel fit_trees(const std::vector<const PyDocument *> &docs,
+                  const PyFitConfig &config,
+                  EidosContext *context,
+                  const std::vector<nb::object> &css_buffers,
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+                  const PyCssStore *css_store,
+                  const PyCssConfig *css_config,
+#endif
+                  nb::handle css_store_json) {
+    std::vector<std::shared_ptr<const lq_document_t>> doc_handles;
+    std::vector<const lq_document_t *> doc_ptrs;
+    doc_handles.reserve(docs.size());
+    doc_ptrs.reserve(docs.size());
+    for (const PyDocument *doc : docs) {
+        if (!doc) {
+            throw nb::value_error("Document cannot be None");
+        }
+        auto h = doc->acquire_handle();
+        doc_ptrs.push_back(h.get());
+        doc_handles.push_back(std::move(h));
+    }
+
+    PreparedFitConfig prep(config);
+    auto ctx_handle = context ? context->acquire_handle() : std::shared_ptr<eidos_context_t>{};
+    prep.cfg.context = ctx_handle.get();
+
+    PyCssInputs css;
+    css.init(css_buffers,
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+             css_store, css_config,
+#endif
+             css_store_json);
+    prep.cfg.css_buffers = css.ptrs.empty() ? nullptr : css.ptrs.data();
+    prep.cfg.css_lens = css.lens.empty() ? nullptr : css.lens.data();
+    prep.cfg.css_buffers_count = css.ptrs.size();
+    prep.cfg.css_store = css.store_ptr;
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+    prep.cfg.css_config = css.has_css_cfg ? &css.css_cfg : nullptr;
+#endif
+
+    eidos_model_t *raw_model = nullptr;
+    {
+        nb::gil_scoped_release release;
+        raw_model = eidos_fit_trees(
+            doc_ptrs.empty() ? nullptr : doc_ptrs.data(),
+            doc_ptrs.size(),
+            &prep.cfg);
+    }
+    return PyModel(UniqueModel(raw_model));
+}
+
+std::string distill_html(nb::handle html_obj,
+                         const PyDistillConfig &config,
+                         EidosContext *context,
+                         const std::vector<nb::object> &css_buffers,
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+                         const PyCssStore *css_store,
+                         const PyCssConfig *css_config,
+#endif
+                         nb::handle css_store_json) {
+    std::string html = extract_bytes_or_str(html_obj);
+    eidos_distill_config_t cfg = config.to_c();
+    auto ctx_handle = context ? context->acquire_handle() : std::shared_ptr<eidos_context_t>{};
+    cfg.context = ctx_handle.get();
+
+    PyCssInputs css;
+    css.init(css_buffers,
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+             css_store, css_config,
+#endif
+             css_store_json);
     cfg.css_buffers = css.ptrs.empty() ? nullptr : css.ptrs.data();
     cfg.css_lens = css.lens.empty() ? nullptr : css.lens.data();
     cfg.css_buffers_count = css.ptrs.size();
     cfg.css_store = css.store_ptr;
-    char *raw = eidos_distill_html(html.data(), html.size(), &cfg);
-    if (!raw) throw std::runtime_error("Distillation failed");
-    std::string out(raw);
-    eidos_free_string(raw);
-    return out;
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+    cfg.css_config = css.has_css_cfg ? &css.css_cfg : nullptr;
+#endif
+
+    char *raw = nullptr;
+    {
+        nb::gil_scoped_release release;
+        raw = eidos_distill_html(html.data(), html.size(), &cfg);
+    }
+    return take_c_string(raw, "Distillation failed");
 }
 
-PyModel load_rules_json(const std::string &rules_json) {
-    return PyModel(UniqueModel(eidos_load_rules_json(rules_json.data(), rules_json.size())));
+std::string distill_tree(const PyDocument &doc,
+                         const PyDistillConfig &config,
+                         EidosContext *context,
+                         const std::vector<nb::object> &css_buffers,
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+                         const PyCssStore *css_store,
+                         const PyCssConfig *css_config,
+#endif
+                         nb::handle css_store_json) {
+    auto d = doc.acquire_handle();
+    eidos_distill_config_t cfg = config.to_c();
+    auto ctx_handle = context ? context->acquire_handle() : std::shared_ptr<eidos_context_t>{};
+    cfg.context = ctx_handle.get();
+
+    PyCssInputs css;
+    css.init(css_buffers,
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+             css_store, css_config,
+#endif
+             css_store_json);
+    cfg.css_buffers = css.ptrs.empty() ? nullptr : css.ptrs.data();
+    cfg.css_lens = css.lens.empty() ? nullptr : css.lens.data();
+    cfg.css_buffers_count = css.ptrs.size();
+    cfg.css_store = css.store_ptr;
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+    cfg.css_config = css.has_css_cfg ? &css.css_cfg : nullptr;
+#endif
+
+    char *raw = nullptr;
+    {
+        nb::gil_scoped_release release;
+        raw = eidos_distill_tree(d.get(), &cfg);
+    }
+    return take_c_string(raw, "Tree distillation failed");
+}
+
+PyModel load_rules_json(nb::handle rules_json_obj) {
+    std::string rules_json = extract_bytes_or_str(rules_json_obj);
+    eidos_model_t *raw = nullptr;
+    {
+        nb::gil_scoped_release release;
+        raw = eidos_load_rules_json(rules_json.data(), rules_json.size());
+    }
+    return PyModel(UniqueModel(raw));
+}
+
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+PyCssStore css_analyze(const std::vector<nb::object> &css_buffers,
+                       const std::vector<nb::object> &html_docs,
+                       const PyCssStore *reference_store,
+                       const PyCssConfig &config) {
+    std::vector<std::string> owned_css = extract_buffer_list(css_buffers);
+    std::vector<std::string> owned_html = extract_buffer_list(html_docs);
+
+    std::vector<const char *> css_ptrs;
+    std::vector<size_t> css_lens;
+    css_ptrs.reserve(owned_css.size());
+    css_lens.reserve(owned_css.size());
+    for (const auto &s : owned_css) {
+        css_ptrs.push_back(s.data());
+        css_lens.push_back(s.size());
+    }
+
+    std::vector<const char *> html_ptrs;
+    std::vector<size_t> html_lens;
+    html_ptrs.reserve(owned_html.size());
+    html_lens.reserve(owned_html.size());
+    for (const auto &s : owned_html) {
+        html_ptrs.push_back(s.data());
+        html_lens.push_back(s.size());
+    }
+
+    auto ref_handle = reference_store ? reference_store->acquire_handle()
+                                      : std::shared_ptr<const eidos_css_store_t>{};
+    const eidos_css_store_t *ref = ref_handle.get();
+    const eidos_css_config_t cfg = config.to_c();
+    eidos_css_store_t *raw = nullptr;
+    {
+        nb::gil_scoped_release release;
+        raw = eidos_css_analyze(
+            css_ptrs.empty() ? nullptr : css_ptrs.data(),
+            css_lens.empty() ? nullptr : css_lens.data(),
+            css_ptrs.size(),
+            html_ptrs.empty() ? nullptr : html_ptrs.data(),
+            html_lens.empty() ? nullptr : html_lens.data(),
+            html_ptrs.size(),
+            ref,
+            &cfg);
+    }
+    return PyCssStore(UniqueCssStore(raw));
+}
+#endif
+
+constexpr bool has_css_signatures() noexcept {
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+    return true;
+#else
+    return false;
+#endif
+}
+
+template <typename T>
+nb::object make_config_with_kwargs(const nb::kwargs &kw) {
+    nb::object obj = nb::cast(T{});
+    for (auto [k, v] : kw) {
+        if (!nb::hasattr(obj, k)) {
+            throw nb::type_error("Unexpected keyword argument");
+        }
+        nb::setattr(obj, k, v);
+    }
+    return obj;
 }
 
 } // namespace
 
-NB_MODULE(eidos_py, m) {
+NB_MODULE(_eidos_py, m) {
     m.doc() = "Deterministic HTML Template Induction & Structured Extraction Engine";
 
-    nb::class_<PyContext>(m, "Context")
+    nb::enum_<eidos_fit_mode_t>(m, "FitMode")
+        .value("AUTO", EIDOS_FIT_MODE_AUTO)
+        .value("LIST", EIDOS_FIT_MODE_LIST)
+        .value("PAGE", EIDOS_FIT_MODE_PAGE)
+        .value("HYBRID", EIDOS_FIT_MODE_HYBRID);
+
+    nb::enum_<eidos_template_dialect_t>(m, "TemplateDialect")
+        .value("JINJA2", EIDOS_TEMPLATE_JINJA2)
+        .value("MUSTACHE", EIDOS_TEMPLATE_MUSTACHE);
+
+    nb::enum_<eidos_distill_format_t>(m, "DistillFormat")
+        .value("HTML", EIDOS_DISTILL_HTML)
+        .value("JSON", EIDOS_DISTILL_JSON);
+
+    nb::class_<PyFitConfig>(m, "FitConfig")
         .def(nb::init<>())
-        .def_static("global_context", &PyContext::global)
-        .def("load_json", &PyContext::load_json, nb::arg("json"), nb::arg("merge") = true)
-        .def("save_json", &PyContext::save_json)
-        .def("reset", &PyContext::reset)
-        .def("set_list", &PyContext::set_list, nb::arg("key"), nb::arg("items"))
-        .def("add_list_item", &PyContext::add_list_item, nb::arg("key"), nb::arg("item"))
-        .def("set_map_entry", &PyContext::set_map_entry, nb::arg("map_key"), nb::arg("key"), nb::arg("value"))
-        .def("set_float", &PyContext::set_float, nb::arg("key"), nb::arg("value"))
-        .def("set_uint", &PyContext::set_uint, nb::arg("key"), nb::arg("value"));
+        .def(nb::new_(&make_config_with_kwargs<PyFitConfig>))
+        .def_rw("similarity_threshold", &PyFitConfig::similarity_threshold)
+        .def_rw("simhash_max_hamming", &PyFitConfig::simhash_max_hamming)
+        .def_rw("ignore_hashed_classes", &PyFitConfig::ignore_hashed_classes)
+        .def_rw("min_slot_entropy", &PyFitConfig::min_slot_entropy)
+        .def_rw("wanted_seeds", &PyFitConfig::wanted_seeds)
+        .def_rw("labeled_seeds", &PyFitConfig::labeled_seeds)
+        .def_rw("enable_wrapper_contraction", &PyFitConfig::enable_wrapper_contraction)
+        .def_rw("enable_dbscan_clustering", &PyFitConfig::enable_dbscan_clustering)
+        .def_rw("enable_token_lcs", &PyFitConfig::enable_token_lcs)
+        .def_rw("enable_partial_tree_alignment", &PyFitConfig::enable_partial_tree_alignment)
+        .def_rw("enable_minhash_lsh", &PyFitConfig::enable_minhash_lsh)
+        .def_rw("enable_weighted_stm", &PyFitConfig::enable_weighted_stm)
+        .def_rw("enable_landmark_anchoring", &PyFitConfig::enable_landmark_anchoring)
+        .def_rw("enable_context_propagation", &PyFitConfig::enable_context_propagation)
+        .def_rw("fit_mode", &PyFitConfig::fit_mode)
+        .def_rw("top_k_regions", &PyFitConfig::top_k_regions)
+        .def_rw("keep_all_attrs", &PyFitConfig::keep_all_attrs)
+        .def_rw("enable_css_canonicalization", &PyFitConfig::enable_css_canonicalization)
+        .def_rw("enable_iterative_full_page", &PyFitConfig::enable_iterative_full_page);
+
+    nb::class_<PyDiagConfig>(m, "DiagConfig")
+        .def(nb::init<>())
+        .def(nb::new_(&make_config_with_kwargs<PyDiagConfig>))
+        .def_rw("min_required_fill_rate", &PyDiagConfig::min_required_fill_rate)
+        .def_rw("min_type_conformance", &PyDiagConfig::min_type_conformance)
+        .def_rw("max_simhash_hamming", &PyDiagConfig::max_simhash_hamming)
+        .def_rw("min_record_count", &PyDiagConfig::min_record_count)
+        .def_rw("max_cardinality_drop_ratio", &PyDiagConfig::max_cardinality_drop_ratio);
+
+    nb::class_<PyDistillConfig>(m, "DistillConfig")
+        .def(nb::init<>())
+        .def(nb::new_(&make_config_with_kwargs<PyDistillConfig>))
+        .def_rw("top_k_containers", &PyDistillConfig::top_k_containers)
+        .def_rw("max_instances_per_container", &PyDistillConfig::max_instances_per_container)
+        .def_rw("max_text_chars", &PyDistillConfig::max_text_chars)
+        .def_rw("max_output_bytes", &PyDistillConfig::max_output_bytes)
+        .def_rw("ignore_hashed_classes", &PyDistillConfig::ignore_hashed_classes)
+        .def_rw("format", &PyDistillConfig::format)
+        .def_rw("enable_css_canonicalization", &PyDistillConfig::enable_css_canonicalization);
+
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+    nb::class_<PyCssConfig>(m, "CssConfig")
+        .def(nb::init<>())
+        .def(nb::new_(&make_config_with_kwargs<PyCssConfig>))
+        .def_rw("min_prop_jaccard", &PyCssConfig::min_prop_jaccard)
+        .def_rw("max_simhash_hamming", &PyCssConfig::max_simhash_hamming)
+        .def_rw("include_inline_styles", &PyCssConfig::include_inline_styles)
+        .def_rw("resolve_local_links", &PyCssConfig::resolve_local_links)
+        .def_rw("base_dir", &PyCssConfig::base_dir)
+        .def_rw("detect_minified", &PyCssConfig::detect_minified);
+
+    nb::class_<PyCssStore>(m, "CssStore")
+        .def_static("import_json", &PyCssStore::import_json, nb::arg("json"))
+        .def("export_json", &PyCssStore::export_json)
+        .def("match_json", &PyCssStore::match_json,
+             nb::arg("reference"),
+             nb::arg("min_prop_jaccard") = 0.75f,
+             nb::arg("max_simhash_hamming") = 14)
+        .def("close", &PyCssStore::close)
+        .def_prop_ro("is_closed", &PyCssStore::is_closed)
+        .def("__enter__", [](PyCssStore &self) -> PyCssStore & {
+            (void)self.acquire_handle();
+            return self;
+        }, nb::rv_policy::reference_internal)
+        .def("__exit__", [](PyCssStore &self, nb::args) { self.close(); });
+#endif
+
+    nb::class_<EidosContext>(m, "Context")
+        .def(nb::init<>())
+        .def_static("global_context", &EidosContext::global)
+        .def("close", &EidosContext::close)
+        .def_prop_ro("is_closed", &EidosContext::is_closed)
+        .def("__enter__", [](EidosContext &self) -> EidosContext & {
+            (void)self.acquire_handle();
+            return self;
+        }, nb::rv_policy::reference_internal)
+        .def("__exit__", [](EidosContext &self, nb::args) { self.close(); })
+        .def("load_json", &EidosContext::load_json, nb::arg("json"), nb::arg("merge") = true)
+        .def("save_json", &EidosContext::save_json)
+        .def("reset", &EidosContext::reset)
+        .def("set_list", &EidosContext::set_list, nb::arg("key"), nb::arg("items"))
+        .def("add_list_item", &EidosContext::add_list_item, nb::arg("key"), nb::arg("item"))
+        .def("set_map_entry", &EidosContext::set_map_entry, nb::arg("map_key"), nb::arg("key"), nb::arg("value"))
+        .def("set_float", &EidosContext::set_float, nb::arg("key"), nb::arg("value"))
+        .def("set_uint", &EidosContext::set_uint, nb::arg("key"), nb::arg("value"));
+
+    nb::class_<PyDocument>(m, "Document")
+        .def_static("parse", &PyDocument::parse, nb::arg("html"))
+        .def("close", &PyDocument::close)
+        .def_prop_ro("is_closed", &PyDocument::is_closed)
+        .def("__enter__", [](PyDocument &self) -> PyDocument & {
+            (void)self.acquire_handle();
+            return self;
+        }, nb::rv_policy::reference_internal)
+        .def("__exit__", [](PyDocument &self, nb::args) { self.close(); });
 
     nb::class_<PyModel>(m, "Model")
+        .def("close", &PyModel::close)
+        .def_prop_ro("is_closed", &PyModel::is_closed)
+        .def("__enter__", [](PyModel &self) -> PyModel & {
+            (void)self.acquire_handle();
+            return self;
+        }, nb::rv_policy::reference_internal)
+        .def("__exit__", [](PyModel &self, nb::args) { self.close(); })
         .def("extract_html_json", &PyModel::extract_html_json,
              nb::arg("html"),
-             nb::arg("css_buffers") = std::vector<std::string>{},
-             nb::arg("css_store_json") = "")
+             nb::arg("css_buffers") = std::vector<nb::object>{},
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+             nb::arg("css_store") = nb::none(),
+             nb::arg("css_config") = nb::none(),
+#endif
+             nb::arg("css_store_json") = nb::none())
+        .def("extract_tree_json", &PyModel::extract_tree_json,
+             nb::arg("doc"),
+             nb::arg("css_buffers") = std::vector<nb::object>{},
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+             nb::arg("css_store") = nb::none(),
+             nb::arg("css_config") = nb::none(),
+#endif
+             nb::arg("css_store_json") = nb::none())
         .def("extract_html_with_diagnostics", &PyModel::extract_html_with_diagnostics,
              nb::arg("html"),
-             nb::arg("min_required_fill_rate") = 0.90f,
-             nb::arg("min_type_conformance") = 0.80f,
-             nb::arg("max_simhash_hamming") = 0,
-             nb::arg("min_record_count") = 1,
-             nb::arg("max_cardinality_drop_ratio") = 0.0f,
-             nb::arg("css_buffers") = std::vector<std::string>{},
-             nb::arg("css_store_json") = "")
+             nb::arg("diag_config") = PyDiagConfig{},
+             nb::arg("css_buffers") = std::vector<nb::object>{},
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+             nb::arg("css_store") = nb::none(),
+             nb::arg("css_config") = nb::none(),
+#endif
+             nb::arg("css_store_json") = nb::none())
+        .def("extract_tree_with_diagnostics", &PyModel::extract_tree_with_diagnostics,
+             nb::arg("doc"),
+             nb::arg("diag_config") = PyDiagConfig{},
+             nb::arg("css_buffers") = std::vector<nb::object>{},
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+             nb::arg("css_store") = nb::none(),
+             nb::arg("css_config") = nb::none(),
+#endif
+             nb::arg("css_store_json") = nb::none())
         .def("bind_slots", &PyModel::bind_slots, nb::arg("mapping_json"))
-        .def("emit_template", &PyModel::emit_template, nb::arg("dialect") = "jinja2")
+        .def("emit_template", &PyModel::emit_template, nb::arg("dialect") = EIDOS_TEMPLATE_JINJA2)
         .def("save_rules_json", &PyModel::save_rules_json)
         .def("export_xsel2_spec", &PyModel::export_xsel2_spec);
 
+    m.def("has_css_signatures", &has_css_signatures);
+
     m.def("fit_html", &fit_html,
           nb::arg("html_docs"),
-          nb::arg("similarity_threshold") = 0.65f,
-          nb::arg("simhash_max_hamming") = 12,
-          nb::arg("ignore_hashed_classes") = true,
-          nb::arg("min_slot_entropy") = 0.05f,
-          nb::arg("wanted_seeds") = std::vector<std::string>{},
-          nb::arg("labeled_seeds") = std::unordered_map<std::string, std::vector<std::string>>{},
+          nb::arg("config") = PyFitConfig{},
           nb::arg("context") = nb::none(),
-          nb::arg("enable_css_canonicalization") = false,
-          nb::arg("css_buffers") = std::vector<std::string>{},
-          nb::arg("css_store_json") = "",
-          nb::arg("enable_iterative_full_page") = false);
+          nb::arg("css_buffers") = std::vector<nb::object>{},
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+          nb::arg("css_store") = nb::none(),
+          nb::arg("css_config") = nb::none(),
+#endif
+          nb::arg("css_store_json") = nb::none());
+
+    m.def("fit_trees", &fit_trees,
+          nb::arg("docs"),
+          nb::arg("config") = PyFitConfig{},
+          nb::arg("context") = nb::none(),
+          nb::arg("css_buffers") = std::vector<nb::object>{},
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+          nb::arg("css_store") = nb::none(),
+          nb::arg("css_config") = nb::none(),
+#endif
+          nb::arg("css_store_json") = nb::none());
+
     m.def("distill_html", &distill_html,
           nb::arg("html"),
-          nb::arg("top_k_containers") = 3,
-          nb::arg("max_instances_per_container") = 2,
-          nb::arg("max_text_chars") = 120,
-          nb::arg("max_output_bytes") = 16384,
-          nb::arg("ignore_hashed_classes") = true,
-          nb::arg("format") = "html",
+          nb::arg("config") = PyDistillConfig{},
           nb::arg("context") = nb::none(),
-          nb::arg("enable_css_canonicalization") = false,
-          nb::arg("css_buffers") = std::vector<std::string>{},
-          nb::arg("css_store_json") = "",
-          nb::arg("enable_iterative_full_page") = false);
+          nb::arg("css_buffers") = std::vector<nb::object>{},
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+          nb::arg("css_store") = nb::none(),
+          nb::arg("css_config") = nb::none(),
+#endif
+          nb::arg("css_store_json") = nb::none());
+
+    m.def("distill_tree", &distill_tree,
+          nb::arg("doc"),
+          nb::arg("config") = PyDistillConfig{},
+          nb::arg("context") = nb::none(),
+          nb::arg("css_buffers") = std::vector<nb::object>{},
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+          nb::arg("css_store") = nb::none(),
+          nb::arg("css_config") = nb::none(),
+#endif
+          nb::arg("css_store_json") = nb::none());
+
     m.def("load_rules_json", &load_rules_json, nb::arg("rules_json"));
+
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+    m.def("css_analyze", &css_analyze,
+          nb::arg("css_buffers"),
+          nb::arg("html_docs") = std::vector<nb::object>{},
+          nb::arg("reference_store") = nb::none(),
+          nb::arg("config") = PyCssConfig{});
+#endif
 }

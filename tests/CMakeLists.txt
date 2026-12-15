@@ -34,3 +34,18 @@ if(TARGET eidos_cli)
       ${_CLI_CSS_ARG}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_cli_tests.cmake)
 endif()
+
+if(TARGET _eidos_py AND DEFINED Python_EXECUTABLE)
+  execute_process(
+    COMMAND "${Python_EXECUTABLE}" -c "import pytest"
+    RESULT_VARIABLE _EIDOS_PYTEST_RC
+    OUTPUT_QUIET
+    ERROR_QUIET)
+  if(_EIDOS_PYTEST_RC EQUAL 0)
+    add_test(
+      NAME eidos_python_tests
+      COMMAND "${Python_EXECUTABLE}" -m pytest -v "${CMAKE_SOURCE_DIR}/bindings/python/tests/test_eidos_py.py")
+    set_tests_properties(eidos_python_tests PROPERTIES
+      ENVIRONMENT "PYTHONPATH=${CMAKE_BINARY_DIR}/python")
+  endif()
+endif()

@@ -144,9 +144,43 @@ if(EIDOS_BUILD_WASM AND EMSCRIPTEN AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bindi
 endif()
 
 if(EIDOS_BUILD_PYTHON AND NOT EMSCRIPTEN AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/eidos_py.cpp")
-  nanobind_add_module(eidos_py bindings/python/eidos_py.cpp)
-  eidos_configure_target(eidos_py)
-  target_link_libraries(eidos_py PRIVATE eidos)
+  nanobind_add_module(_eidos_py bindings/python/eidos_py.cpp)
+  eidos_configure_target(_eidos_py)
+  target_link_libraries(_eidos_py PRIVATE eidos)
+  set(_EIDOS_PY_PKG_DIR "${CMAKE_CURRENT_BINARY_DIR}/python/eidos")
+  set_target_properties(_eidos_py PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${_EIDOS_PY_PKG_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY "${_EIDOS_PY_PKG_DIR}")
+  if(MSVC)
+    foreach(_cfg IN ITEMS Debug Release RelWithDebInfo MinSizeRel)
+      string(TOUPPER "${_cfg}" _cfg_upper)
+      set_target_properties(_eidos_py PROPERTIES
+        "LIBRARY_OUTPUT_DIRECTORY_${_cfg_upper}" "${_EIDOS_PY_PKG_DIR}"
+        "RUNTIME_OUTPUT_DIRECTORY_${_cfg_upper}" "${_EIDOS_PY_PKG_DIR}")
+    endforeach()
+  endif()
+  add_custom_command(
+    OUTPUT "${_EIDOS_PY_PKG_DIR}/__init__.py" "${_EIDOS_PY_PKG_DIR}/py.typed"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${_EIDOS_PY_PKG_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/eidos/__init__.py"
+      "${_EIDOS_PY_PKG_DIR}/__init__.py"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/eidos/py.typed"
+      "${_EIDOS_PY_PKG_DIR}/py.typed"
+    DEPENDS
+      "${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/eidos/__init__.py"
+      "${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/eidos/py.typed")
+  add_custom_target(_eidos_py_pkg ALL
+    DEPENDS "${_EIDOS_PY_PKG_DIR}/__init__.py" "${_EIDOS_PY_PKG_DIR}/py.typed")
+  nanobind_add_stub(
+    _eidos_py_stub
+    MODULE _eidos_py
+    OUTPUT "${_EIDOS_PY_PKG_DIR}/_eidos_py.pyi"
+    PYTHON_PATH "${_EIDOS_PY_PKG_DIR}"
+    DEPENDS _eidos_py)
+  install(TARGETS _eidos_py LIBRARY DESTINATION eidos)
+  install(FILES "${_EIDOS_PY_PKG_DIR}/_eidos_py.pyi" DESTINATION eidos)
 endif()
 
 if(EIDOS_BUILD_TESTS AND NOT EMSCRIPTEN)
