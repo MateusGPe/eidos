@@ -1,8 +1,8 @@
 #include "induction/slot_naming.hpp"
+#include "common/portability.hpp"
 #include "common/utf8_text.hpp"
 
 #include <array>
-#include <cctype>
 
 namespace eidos::induction {
 namespace {
@@ -41,10 +41,10 @@ bool is_generic_or_utility_class(std::string_view raw_cls, const CompiledContext
 } // namespace
 
 std::string_view trim_ascii(std::string_view s) noexcept {
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
+    while (!s.empty() && common::ascii_isspace(static_cast<unsigned char>(s.front()))) {
         s.remove_prefix(1);
     }
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
+    while (!s.empty() && common::ascii_isspace(static_cast<unsigned char>(s.back()))) {
         s.remove_suffix(1);
     }
     return s;

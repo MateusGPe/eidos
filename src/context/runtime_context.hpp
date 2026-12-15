@@ -2,9 +2,9 @@
 
 #include "aligner_stm.hpp"
 #include "common/filter_matcher.hpp"
+#include "common/portability.hpp"
 
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -149,7 +149,7 @@ private:
 
     mutable std::mutex mu_;
     RuntimeContextData data_;
-    std::atomic<std::shared_ptr<const CompiledContext>> snapshot_;
+    AtomicSharedPtr<const CompiledContext> snapshot_;
 };
 
 } // namespace eidos

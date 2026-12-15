@@ -12,7 +12,6 @@
 #include "interner.hpp"
 
 #include <algorithm>
-#include <filesystem>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -155,11 +154,10 @@ CssSignatureStore analyze_css_from_docs(
             (void)detail::parse_stylesheet_classes(css_block, class_decls);
         }
         if (cfg.resolve_local_links && !cfg.base_dir.empty()) {
-            const std::filesystem::path base(cfg.base_dir);
             for (const auto &href : hrefs) {
                 if (!resolved_hrefs.insert(href).second) continue;
                 std::string local_css;
-                if (detail::read_local_css_file(base, href, local_css)) {
+                if (detail::read_local_css_file(cfg.base_dir, href, local_css)) {
                     (void)detail::parse_stylesheet_classes(local_css, class_decls);
                 }
             }

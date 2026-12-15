@@ -4,7 +4,6 @@
 
 #include <array>
 #include <cstdint>
-#include <filesystem>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -30,7 +29,7 @@ void merge_usage_profiles(HtmlUsageProfile &dst, const HtmlUsageProfile &src);
     uint8_t max_simhash_hamming) noexcept;
 
 [[nodiscard]] bool read_local_css_file(
-    const std::filesystem::path &base_dir,
+    std::string_view base_dir,
     std::string_view href,
     std::string &out_css);
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "common/portability.hpp"
 #include "eval/record_extractor.hpp"
 #include "flat_dom.hpp"
 #include "interner.hpp"
@@ -9,7 +10,6 @@
 #include "css/css_internal.hpp"
 #endif
 
-#include <cctype>
 #include <cstring>
 #include <span>
 #include <string_view>
@@ -19,7 +19,7 @@ namespace eidos::api {
 
 [[nodiscard]] inline bool is_ascii_blank(std::string_view s) noexcept {
     for (unsigned char c : s) {
-        if (!std::isspace(c)) {
+        if (!common::ascii_isspace(c)) {
             return false;
         }
     }

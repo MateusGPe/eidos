@@ -1,9 +1,9 @@
 #include "eval/value_normalizer.hpp"
 #include "common/json_escape.hpp"
+#include "common/portability.hpp"
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -70,10 +70,7 @@ bool try_parse_number_clean(std::string_view s, std::string &clean_num) {
     if (!seen_digit) return false;
 
     double val = 0.0;
-    const char *begin = clean_num.data();
-    const char *end = begin + clean_num.size();
-    auto [ptr, ec] = std::from_chars(begin, end, val);
-    return ec == std::errc() && ptr == end;
+    return common::parse_double_c(clean_num, val);
 }
 
 struct CurrencySymbol {

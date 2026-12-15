@@ -1,9 +1,9 @@
 #include "context/runtime_context.hpp"
+#include "common/portability.hpp"
 #include "common/utf8_text.hpp"
 #include "eidos.h"
 
 #include <algorithm>
-#include <cctype>
 
 namespace eidos {
 namespace {
@@ -243,8 +243,8 @@ std::shared_ptr<const CompiledContext> CompiledContext::compile(const RuntimeCon
     out->css_bigram_mask.fill(0);
     for (const auto &bg : data.css_semantic_bigrams) {
         if (bg.size() >= 2) {
-            const unsigned char a = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(bg[0])));
-            const unsigned char b = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(bg[1])));
+            const unsigned char a = common::ascii_tolower(static_cast<unsigned char>(bg[0]));
+            const unsigned char b = common::ascii_tolower(static_cast<unsigned char>(bg[1]));
             if (a >= 'a' && a <= 'z' && b >= 'a' && b <= 'z') {
                 out->css_bigram_mask[static_cast<size_t>(a - 'a')] |= (1u << static_cast<unsigned>(b - 'a'));
             }

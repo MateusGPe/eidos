@@ -1,6 +1,6 @@
 #include "common/utf8_text.hpp"
+#include "common/portability.hpp"
 
-#include <cctype>
 #include <cstdlib>
 
 #if EIDOS_HAS_UTF8PROC
@@ -77,8 +77,8 @@ bool contains_icase_ascii(std::string_view hay, std::string_view needle) noexcep
     for (size_t i = 0; i + needle.size() <= hay.size(); ++i) {
         bool eq = true;
         for (size_t j = 0; j < needle.size(); ++j) {
-            if (std::tolower(static_cast<unsigned char>(hay[i + j])) !=
-                std::tolower(static_cast<unsigned char>(needle[j]))) {
+            if (ascii_tolower(static_cast<unsigned char>(hay[i + j])) !=
+                ascii_tolower(static_cast<unsigned char>(needle[j]))) {
                 eq = false;
                 break;
             }
@@ -104,8 +104,8 @@ bool contains_word_icase_ascii(std::string_view hay, std::string_view needle) no
         }
         bool eq = true;
         for (size_t j = 0; j < needle.size(); ++j) {
-            if (std::tolower(static_cast<unsigned char>(hay[i + j])) !=
-                std::tolower(static_cast<unsigned char>(needle[j]))) {
+            if (ascii_tolower(static_cast<unsigned char>(hay[i + j])) !=
+                ascii_tolower(static_cast<unsigned char>(needle[j]))) {
                 eq = false;
                 break;
             }

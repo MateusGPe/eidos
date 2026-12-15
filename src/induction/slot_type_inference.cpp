@@ -1,11 +1,11 @@
 #include "classifier.hpp"
+#include "common/portability.hpp"
 #include "common/utf8_text.hpp"
 #include "induction/pattern_detectors.hpp"
 #include "induction/slot_naming.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cmath>
 #include <limits>
 #include <unordered_map>
@@ -30,12 +30,12 @@ std::vector<TokenSpan> tokenize_ws(std::string_view s) {
     std::vector<TokenSpan> out;
     size_t i = 0;
     while (i < s.size()) {
-        while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) {
+        while (i < s.size() && common::ascii_isspace(static_cast<unsigned char>(s[i]))) {
             ++i;
         }
         if (i >= s.size()) break;
         const size_t st = i;
-        while (i < s.size() && !std::isspace(static_cast<unsigned char>(s[i]))) {
+        while (i < s.size() && !common::ascii_isspace(static_cast<unsigned char>(s[i]))) {
             ++i;
         }
         out.push_back({st, i, s.substr(st, i - st)});

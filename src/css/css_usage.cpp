@@ -1,10 +1,9 @@
 #include "css/css_usage.hpp"
 
+#include "common/portability.hpp"
 #include "fingerprint.hpp"
 
 #include <algorithm>
-#include <fstream>
-#include <sstream>
 
 namespace eidos::css::detail {
 namespace {
@@ -122,55 +121,10 @@ bool html_usages_compatible(
 }
 
 bool read_local_css_file(
-    const std::filesystem::path &base_dir,
+    std::string_view base_dir,
     std::string_view href,
     std::string &out_css) {
-    if (href.empty()) {
-        return false;
-    }
-    if (href.find("://") != std::string_view::npos || href.starts_with("//")) {
-        return false;
-    }
-    const size_t q = href.find_first_of("?#");
-    if (q != std::string_view::npos) {
-        href = href.substr(0, q);
-    }
-    if (href.empty()) {
-        return false;
-    }
-
-    std::error_code ec;
-    const std::filesystem::path rel(href);
-    if (rel.is_absolute()) {
-        return false;
-    }
-    const std::filesystem::path canon_base = std::filesystem::weakly_canonical(base_dir, ec);
-    if (ec) {
-        return false;
-    }
-    const std::filesystem::path target = std::filesystem::weakly_canonical(canon_base / rel, ec);
-    if (ec) {
-        return false;
-    }
-    auto b_it = canon_base.begin();
-    auto t_it = target.begin();
-    for (; b_it != canon_base.end(); ++b_it, ++t_it) {
-        if (t_it == target.end() || *b_it != *t_it) {
-            return false;
-        }
-    }
-    if (!std::filesystem::is_regular_file(target, ec) || ec) {
-        return false;
-    }
-
-    std::ifstream in(target, std::ios::binary);
-    if (!in) {
-        return false;
-    }
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    out_css = ss.str();
-    return true;
+    return eidos::common::read_contained_regular_file(base_dir, href, out_css);
 }
 
 } // namespace eidos::css::detail

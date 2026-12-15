@@ -2,12 +2,12 @@
 
 #include "classifier.hpp"
 #include "common/json_escape.hpp"
+#include "common/portability.hpp"
 #include "eval/anchor_locator.hpp"
 #include "eval/record_extractor.hpp"
 #include "fingerprint.hpp"
 
 #include <algorithm>
-#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -68,9 +68,7 @@ struct DiagCollector final : public eval::EvalObserver {
 };
 
 void append_float(std::string &out, double val) {
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "%.4f", val);
-    out.append(buf);
+    common::append_fixed_4(out, val);
 }
 
 void append_diagnostics_object(

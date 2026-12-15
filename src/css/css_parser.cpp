@@ -1,9 +1,9 @@
 #include "css_parser.hpp"
+#include "common/portability.hpp"
 
 #include <lexbor/css/css.h>
 
 #include <algorithm>
-#include <cctype>
 #include <unordered_set>
 
 namespace eidos::css::detail {
@@ -22,7 +22,7 @@ std::string ascii_lower(std::string_view s) {
     std::string out;
     out.reserve(s.size());
     for (unsigned char c : s) {
-        out.push_back(static_cast<char>(std::tolower(c)));
+        out.push_back(static_cast<char>(common::ascii_tolower(c)));
     }
     return out;
 }
@@ -32,7 +32,7 @@ std::string normalize_ws(std::string_view s) {
     out.reserve(s.size());
     bool in_space = true;
     for (unsigned char c : s) {
-        if (std::isspace(c) != 0) {
+        if (common::ascii_isspace(c)) {
             if (!in_space) {
                 out.push_back(' ');
                 in_space = true;
@@ -49,16 +49,7 @@ std::string normalize_ws(std::string_view s) {
 }
 
 bool iequals(std::string_view a, std::string_view b) noexcept {
-    if (a.size() != b.size()) {
-        return false;
-    }
-    for (size_t i = 0; i < a.size(); ++i) {
-        if (std::tolower(static_cast<unsigned char>(a[i])) !=
-            std::tolower(static_cast<unsigned char>(b[i]))) {
-            return false;
-        }
-    }
-    return true;
+    return common::ascii_iequals(a, b);
 }
 
 void extract_declarations_from_list(
@@ -362,11 +353,11 @@ void extract_doc_css_sources(
                 size_t pos = 0;
                 bool is_stylesheet = false;
                 while (pos < rel.size()) {
-                    while (pos < rel.size() && std::isspace(static_cast<unsigned char>(rel[pos])) != 0) {
+                    while (pos < rel.size() && common::ascii_isspace(static_cast<unsigned char>(rel[pos]))) {
                         ++pos;
                     }
                     const size_t start = pos;
-                    while (pos < rel.size() && std::isspace(static_cast<unsigned char>(rel[pos])) == 0) {
+                    while (pos < rel.size() && !common::ascii_isspace(static_cast<unsigned char>(rel[pos]))) {
                         ++pos;
                     }
                     if (pos > start && iequals(std::string_view(rel).substr(start, pos - start), "stylesheet")) {
