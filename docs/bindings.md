@@ -153,3 +153,49 @@ css.delete();
 docs.delete();
 ctx.delete();
 ```
+
+---
+
+## Model Context Protocol (MCP) Server
+
+Eidos ships an optional MCP server (`eidos-mcp` / `python -m eidos.mcp_server`) exposing multi-session HTML loading, distillation, model induction (`fit`), slot binding, extraction with diagnostics, schema export, and sandboxed model persistence.
+
+### Installation
+
+```bash
+pip install "eidos-html[mcp]"
+# or run without modifying your environment using uv:
+uv run --with mcp eidos-mcp --help
+```
+
+### CLI Options
+
+- `--transport {stdio,sse,streamable-http}` (default: `stdio`)
+- `--host` / `--port` (defaults: `127.0.0.1` / `8000` for `sse` and `streamable-http`)
+- `--allow-fetch-url` — enable remote `http`/`https` URL fetching in `eidos_load_html` (disabled by default; blocks loopback/private/link-local IPs)
+- `--model-dir <path>` — sandbox directory for `eidos_save_model` and `eidos_load_model` (default: current working directory)
+- `--max-sessions <int>` — maximum concurrent sessions before LRU eviction (default: `64`)
+- `--max-html-bytes <int>` — maximum HTML payload size in bytes (default: `10485760`)
+
+### `mcpServers` Configuration (`uv run`)
+
+```json
+{
+  "mcpServers": {
+    "eidos": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--with",
+        "mcp",
+        "python",
+        "-m",
+        "eidos.mcp_server",
+        "--model-dir",
+        "./eidos_models"
+      ]
+    }
+  }
+}
+```
+
