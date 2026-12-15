@@ -3,6 +3,7 @@
 #include "py_configs.hpp"
 #include "py_raii.hpp"
 
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -294,9 +295,12 @@ public:
         const PyCssStore *css_store = nullptr,
         const PyCssConfig *css_config = nullptr,
 #endif
-        nb::handle css_store_json = nb::none()) const {
+        nb::handle css_store_json = nb::none(),
+        bool normalize_values = false,
+        nb::handle base_url_obj = nb::none()) const {
         auto m = acquire_handle();
         std::string html = extract_bytes_or_str(html_obj);
+        std::string base_url = base_url_obj.is_none() ? std::string{} : extract_bytes_or_str(base_url_obj);
         PyCssInputs css;
         css.init(css_buffers,
 #ifdef EIDOS_HAS_CSS_SIGNATURES
@@ -304,6 +308,8 @@ public:
 #endif
                  css_store_json);
         eidos_extract_options_t opts = css.to_extract_options();
+        opts.normalize_values = normalize_values;
+        opts.base_url = base_url.empty() ? nullptr : base_url.c_str();
         char *raw = nullptr;
         {
             nb::gil_scoped_release release;
@@ -319,9 +325,12 @@ public:
         const PyCssStore *css_store = nullptr,
         const PyCssConfig *css_config = nullptr,
 #endif
-        nb::handle css_store_json = nb::none()) const {
+        nb::handle css_store_json = nb::none(),
+        bool normalize_values = false,
+        nb::handle base_url_obj = nb::none()) const {
         auto m = acquire_handle();
         auto d = doc.acquire_handle();
+        std::string base_url = base_url_obj.is_none() ? std::string{} : extract_bytes_or_str(base_url_obj);
         PyCssInputs css;
         css.init(css_buffers,
 #ifdef EIDOS_HAS_CSS_SIGNATURES
@@ -329,6 +338,8 @@ public:
 #endif
                  css_store_json);
         eidos_extract_options_t opts = css.to_extract_options();
+        opts.normalize_values = normalize_values;
+        opts.base_url = base_url.empty() ? nullptr : base_url.c_str();
         char *raw = nullptr;
         {
             nb::gil_scoped_release release;
@@ -430,6 +441,38 @@ public:
             raw = eidos_export_xsel2_spec(m.get());
         }
         return take_c_string(raw, "xsel2 export failed");
+    }
+
+    [[nodiscard]] std::string export_schema(eidos_schema_format_t format) const {
+        auto m = acquire_handle();
+        char *raw = nullptr;
+        {
+            nb::gil_scoped_release release;
+            raw = eidos_export_schema(m.get(), format);
+        }
+        return take_c_string(raw, "Schema export failed or disabled");
+    }
+
+    [[nodiscard]] std::string inspect_html(nb::handle html_obj) const {
+        auto m = acquire_handle();
+        std::string html = extract_bytes_or_str(html_obj);
+        char *raw = nullptr;
+        {
+            nb::gil_scoped_release release;
+            raw = eidos_inspect_html(m.get(), html.data(), html.size(), nullptr);
+        }
+        return take_c_string(raw, "Inspect overlay failed or disabled");
+    }
+
+    [[nodiscard]] std::string inspect_tree(const PyDocument &doc) const {
+        auto m = acquire_handle();
+        auto d = doc.acquire_handle();
+        char *raw = nullptr;
+        {
+            nb::gil_scoped_release release;
+            raw = eidos_inspect_tree(m.get(), d.get(), nullptr);
+        }
+        return take_c_string(raw, "Inspect overlay failed or disabled");
     }
 
 private:

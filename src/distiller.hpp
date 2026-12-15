@@ -11,7 +11,8 @@ namespace eidos {
 
 enum class DistillFormat : uint8_t {
     HTML = 0,
-    JSON = 1
+    JSON = 1,
+    OVERLAY_HTML = 2
 };
 
 struct DistillConfig {

@@ -12,6 +12,8 @@
 #include "mdr_cluster.hpp"
 #include "model.hpp"
 #include "rule_compiler.hpp"
+#include "eval/inspector.hpp"
+#include "rules/schema_exporter.hpp"
 #include "template_emitter.hpp"
 
 #include <algorithm>
@@ -231,6 +233,7 @@ std::unique_ptr<eidos::CompiledModel> compile_candidate_model(
     cls_cfg.enable_token_lcs = cfg.enable_token_lcs;
     cls_cfg.enable_context_propagation = cfg.enable_context_propagation;
     cls_cfg.keep_all_attrs = cfg.keep_all_attrs;
+    cls_cfg.deduplicate_text_mirror_attrs = cfg.deduplicate_text_mirror_attrs;
 
     const auto ctx_snap = eidos::RuntimeContext::resolve(cfg.context);
     std::vector<std::pair<std::string, std::string>> aliases;
@@ -661,6 +664,7 @@ eidos_config_t eidos_default_config(void) {
     cfg.css_store = nullptr;
     cfg.css_config = nullptr;
     cfg.enable_iterative_full_page = false;
+    cfg.deduplicate_text_mirror_attrs = true;
     return cfg;
 }
 
@@ -715,6 +719,21 @@ void maybe_canonicalize_extract(
 }
 #endif
 
+inline void apply_extract_options(
+    eidos::eval::EvalWorkspace &ws,
+    const eidos_extract_options_t *opts) noexcept {
+#if EIDOS_HAS_VALUE_NORMALIZATION
+    ws.normalize_values = (opts != nullptr) && opts->normalize_values;
+    ws.base_url = (opts != nullptr && opts->base_url != nullptr)
+        ? std::string_view(opts->base_url)
+        : std::string_view{};
+#else
+    (void)opts;
+    ws.normalize_values = false;
+    ws.base_url = {};
+#endif
+}
+
 char *extract_doc_json_impl(
     const eidos_model_t *model,
     const Document &doc,
@@ -728,6 +747,7 @@ char *extract_doc_json_impl(
 #else
     (void)opts;
 #endif
+    apply_extract_options(scratch.eval_ws, opts);
     return dup_cstr(eidos::extract_to_json_into(
         *model->compiled, scratch.flat, scratch.interner, scratch.eval_ws));
 }
@@ -876,6 +896,8 @@ eidos_extract_options_t eidos_default_extract_options(void) {
     opts.css_store = nullptr;
     opts.css_config = nullptr;
     opts.diag_cfg = nullptr;
+    opts.normalize_values = false;
+    opts.base_url = nullptr;
     return opts;
 }
 
@@ -1026,6 +1048,99 @@ char *eidos_export_xsel2_spec(const eidos_model_t *model) {
     } catch (...) {
         return nullptr;
     }
+}
+
+char *eidos_export_schema(const eidos_model_t *model, eidos_schema_format_t format) {
+#if !EIDOS_HAS_SCHEMA_EXPORT
+    (void)model;
+    (void)format;
+    return nullptr;
+#else
+    if (model == nullptr || model->compiled == nullptr) {
+        return nullptr;
+    }
+    try {
+        auto fmt = eidos::rules::SchemaExportFormat::JSON_SCHEMA;
+        if (format == EIDOS_SCHEMA_PYDANTIC) {
+            fmt = eidos::rules::SchemaExportFormat::PYDANTIC;
+        } else if (format == EIDOS_SCHEMA_TYPESCRIPT) {
+            fmt = eidos::rules::SchemaExportFormat::TYPESCRIPT;
+        }
+        return dup_cstr(eidos::rules::export_model_schema(*model->compiled, fmt));
+    } catch (...) {
+        return nullptr;
+    }
+#endif
+}
+
+namespace {
+
+char *inspect_doc_impl(
+    const eidos_model_t *model,
+    const Document &doc,
+    const eidos_extract_options_t *opts) {
+    auto &scratch = eidos::api::thread_extract_scratch();
+    if (!eidos::ingest_document(doc, scratch.interner, scratch.flat, scratch.ingest)) {
+        return nullptr;
+    }
+#ifdef EIDOS_HAS_CSS_SIGNATURES
+    maybe_canonicalize_extract(*model->compiled, opts, doc, scratch.flat, scratch.interner);
+#else
+    (void)opts;
+#endif
+    return dup_cstr(eidos::eval::inspect_dom_html(*model->compiled, scratch.flat, scratch.interner));
+}
+
+} // namespace
+
+char *eidos_inspect_html(
+    const eidos_model_t *model,
+    const char *html,
+    size_t len,
+    const eidos_extract_options_t *opts) {
+#if !EIDOS_HAS_INSPECT_OVERLAY
+    (void)model;
+    (void)html;
+    (void)len;
+    (void)opts;
+    return nullptr;
+#else
+    if (model == nullptr || model->compiled == nullptr || html == nullptr || len == 0) {
+        return nullptr;
+    }
+    try {
+        const std::string_view sv(html, len);
+        Document doc;
+        if (!doc.parseMemory(sv) || !doc.isValid()) {
+            return nullptr;
+        }
+        return inspect_doc_impl(model, doc, opts);
+    } catch (...) {
+        return nullptr;
+    }
+#endif
+}
+
+char *eidos_inspect_tree(
+    const eidos_model_t *model,
+    const lq_document_t *doc,
+    const eidos_extract_options_t *opts) {
+#if !EIDOS_HAS_INSPECT_OVERLAY
+    (void)model;
+    (void)doc;
+    (void)opts;
+    return nullptr;
+#else
+    if (model == nullptr || model->compiled == nullptr ||
+        doc == nullptr || doc->doc == nullptr || !doc->doc->isValid()) {
+        return nullptr;
+    }
+    try {
+        return inspect_doc_impl(model, *doc->doc, opts);
+    } catch (...) {
+        return nullptr;
+    }
+#endif
 }
 
 eidos_model_t *eidos_load_rules_json(const char *rules_json, size_t len) {

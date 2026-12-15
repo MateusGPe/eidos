@@ -18,7 +18,13 @@ eidos::DistillConfig to_cpp_distill_cfg(const eidos_distill_config_t *cfg) noexc
     out.max_text_chars = eff.max_text_chars;
     out.max_output_bytes = eff.max_output_bytes;
     out.ignore_hashed_classes = eff.ignore_hashed_classes;
-    out.format = (eff.format == EIDOS_DISTILL_JSON) ? eidos::DistillFormat::JSON : eidos::DistillFormat::HTML;
+    if (eff.format == EIDOS_DISTILL_JSON) {
+        out.format = eidos::DistillFormat::JSON;
+    } else if (eff.format == EIDOS_DISTILL_OVERLAY_HTML) {
+        out.format = eidos::DistillFormat::OVERLAY_HTML;
+    } else {
+        out.format = eidos::DistillFormat::HTML;
+    }
     return out;
 }
 

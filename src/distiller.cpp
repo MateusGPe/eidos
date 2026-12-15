@@ -1,5 +1,6 @@
 #include "distiller.hpp"
 #include "common/hex_utils.hpp"
+#include "common/html_overlay.hpp"
 #include "fingerprint.hpp"
 #include "mdr_cluster.hpp"
 
@@ -290,6 +291,72 @@ std::string distill_dom(
         std::string out;
         root.dump(out);
         return out;
+    }
+
+    if (cfg.format == DistillFormat::OVERLAY_HTML) {
+#if !EIDOS_HAS_INSPECT_OVERLAY
+        return {};
+#else
+        std::string out;
+        out.reserve(4096);
+        common::begin_overlay_html(
+            out,
+            "Eidos MDR Distill Overlay",
+            "<span class=\"eidos-badge\" style=\"background:#d97706;\">MDR Candidate Region</span>"
+            "<span class=\"eidos-badge\" style=\"background:#059669;\">Sampled Record</span>");
+        if (cands.empty()) {
+            out.append("<div class=\"eidos-mdr-candidate\"><em>No repeating MDR candidate containers detected.</em></div>");
+        } else {
+            for (size_t i = 0; i < cands.size(); ++i) {
+                const auto &c = cands[i];
+                out.append("<div class=\"eidos-mdr-candidate\"><div style=\"margin-bottom:6px;font-size:12px;\">"
+                           "<span class=\"eidos-badge\" style=\"background:#d97706;\">Candidate #");
+                out.append(std::to_string(i));
+                out.append("</span> instances: ");
+                out.append(std::to_string(c.instances.size()));
+                out.append(" &middot; stride: ");
+                out.append(std::to_string(c.stride));
+                out.append("</div><div class=\"eidos-mdr-item\">");
+                out.append(render_candidate_html(dom, c, interner, cfg, cap));
+                out.append("</div></div>");
+            }
+        }
+        common::end_overlay_html(out);
+        return out;
+#endif
+    }
+
+    if (cfg.format == DistillFormat::OVERLAY_HTML) {
+#if !EIDOS_HAS_INSPECT_OVERLAY
+        return {};
+#else
+        std::string out;
+        out.reserve(4096);
+        common::begin_overlay_html(
+            out,
+            "Eidos MDR Distill Overlay",
+            "<span class=\"eidos-badge\" style=\"background:#d97706;\">MDR Candidate Region</span>"
+            "<span class=\"eidos-badge\" style=\"background:#059669;\">Sampled Record</span>");
+        if (cands.empty()) {
+            out.append("<div class=\"eidos-mdr-candidate\"><em>No repeating MDR candidate containers detected.</em></div>");
+        } else {
+            for (size_t i = 0; i < cands.size(); ++i) {
+                const auto &c = cands[i];
+                out.append("<div class=\"eidos-mdr-candidate\"><div style=\"margin-bottom:6px;font-size:12px;\">"
+                           "<span class=\"eidos-badge\" style=\"background:#d97706;\">Candidate #");
+                out.append(std::to_string(i));
+                out.append("</span> instances: ");
+                out.append(std::to_string(c.instances.size()));
+                out.append(" &middot; stride: ");
+                out.append(std::to_string(c.stride));
+                out.append("</div><div class=\"eidos-mdr-item\">");
+                out.append(render_candidate_html(dom, c, interner, cfg, cap));
+                out.append("</div></div>");
+            }
+        }
+        common::end_overlay_html(out);
+        return out;
+#endif
     }
 
     std::string out;

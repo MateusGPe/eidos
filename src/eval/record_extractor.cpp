@@ -1,4 +1,5 @@
 #include "eval/record_extractor.hpp"
+#include "eval/value_normalizer.hpp"
 
 #include "classifier.hpp"
 #include "common/dom_text.hpp"
@@ -53,6 +54,39 @@ void emit_field_prefix(std::string &out, bool &has_field, std::string_view key) 
     has_field = true;
     append_json_escaped(out, key);
     out.push_back(':');
+}
+
+inline void emit_json_slot_scalar(
+    const CompiledModel &model,
+    int32_t slot_id,
+    std::string_view val,
+    EvalWorkspace &ws) {
+    if (ws.normalize_values &&
+        slot_id >= 0 &&
+        static_cast<size_t>(slot_id) < model.slots.size()) {
+        append_normalized_json_value(
+            ws.json_out,
+            val,
+            model.slots[static_cast<size_t>(slot_id)].inferred_type,
+            ws.base_url);
+    } else {
+        append_json_escaped(ws.json_out, val);
+    }
+}
+
+inline void emit_slot_value(
+    const CompiledModel &model,
+    int32_t slot_id,
+    std::string_view val,
+    EvalWorkspace &ws,
+    bool &has_field,
+    std::string_view attr_name = "") {
+    const std::string &name = model.slots[static_cast<size_t>(slot_id)].name;
+    emit_field_prefix(ws.json_out, has_field, name);
+    emit_json_slot_scalar(model, slot_id, val, ws);
+    if (ws.diag != nullptr) {
+        ws.diag->record_value(slot_id, val, attr_name);
+    }
 }
 
 void resolve_schema_node_at(
@@ -216,7 +250,7 @@ void extract_children(
                         strip_text_affixes(ws.text_scratch, sc.text_prefix_strip, sc.text_suffix_strip);
                         if (!ws.text_scratch.empty()) {
                             if (arr_count > 0) ws.json_out.push_back(',');
-                            append_json_escaped(ws.json_out, ws.text_scratch);
+                            emit_json_slot_scalar(model, sc.text_slot_id, ws.text_scratch, ws);
                             if (ws.diag != nullptr) {
                                 ws.diag->record_value(sc.text_slot_id, ws.text_scratch);
                             }
@@ -246,7 +280,7 @@ void extract_children(
                         std::string_view val;
                         if (try_find_attr_value_by_id(dom, t_node, attr_name_id, val)) {
                             if (arr_count > 0) ws.json_out.push_back(',');
-                            append_json_escaped(ws.json_out, val);
+                            emit_json_slot_scalar(model, sc.dynamic_attrs[0].second, val, ws);
                             if (ws.diag != nullptr) {
                                 ws.diag->record_value(sc.dynamic_attrs[0].second, val, attr_name);
                             }
@@ -340,12 +374,7 @@ void extract_node_slots(
         }
         strip_text_affixes(ws.text_scratch, schema.text_prefix_strip, schema.text_suffix_strip);
         if (!ws.text_scratch.empty()) {
-            const std::string &name = model.slots[static_cast<size_t>(schema.text_slot_id)].name;
-            emit_field_prefix(ws.json_out, has_field, name);
-            append_json_escaped(ws.json_out, ws.text_scratch);
-            if (ws.diag != nullptr) {
-                ws.diag->record_value(schema.text_slot_id, ws.text_scratch);
-            }
+            emit_slot_value(model, schema.text_slot_id, ws.text_scratch, ws, has_field);
         }
     }
 
@@ -370,12 +399,7 @@ void extract_node_slots(
             ws.text_scratch.append(tok);
         }
         if (!ws.text_scratch.empty()) {
-            const std::string &name = model.slots[static_cast<size_t>(schema.class_slot_id)].name;
-            emit_field_prefix(ws.json_out, has_field, name);
-            append_json_escaped(ws.json_out, ws.text_scratch);
-            if (ws.diag != nullptr) {
-                ws.diag->record_value(schema.class_slot_id, ws.text_scratch);
-            }
+            emit_slot_value(model, schema.class_slot_id, ws.text_scratch, ws, has_field);
         }
     }
 
@@ -386,12 +410,7 @@ void extract_node_slots(
             const uint32_t attr_name_id = ws.resolved_attr_ids[attr_id_off + ai];
             std::string_view val;
             if (try_find_attr_value_by_id(dom, node_idx, attr_name_id, val)) {
-                const std::string &name = model.slots[static_cast<size_t>(slot_id)].name;
-                emit_field_prefix(ws.json_out, has_field, name);
-                append_json_escaped(ws.json_out, val);
-                if (ws.diag != nullptr) {
-                    ws.diag->record_value(slot_id, val, attr_name);
-                }
+                emit_slot_value(model, slot_id, val, ws, has_field, attr_name);
             }
         }
     }

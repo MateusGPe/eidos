@@ -65,6 +65,7 @@ typedef struct {
     const eidos_css_store_t *css_store;/* Optional pre-analyzed reference store */
     const eidos_css_config_t *css_config; /* Optional CSS config (NULL => defaults) */
     bool enable_iterative_full_page;   /* Default: false (iterative region + head/meta full-page mode) */
+    bool deduplicate_text_mirror_attrs;/* Default: true (skip attrs 100% identical to node text) */
 } eidos_config_t;
 
 eidos_config_t eidos_default_config(void);
@@ -138,6 +139,8 @@ typedef struct {
     const eidos_css_store_t *css_store;   /* Optional reference CSS store override */
     const eidos_css_config_t *css_config; /* Optional CSS config override */
     const eidos_diag_config_t *diag_cfg;  /* Optional diag config (for *_with_diag_options) */
+    bool normalize_values;                /* Default: false (emit typed JSON numbers/currency/dates/URLs) */
+    const char *base_url;                 /* Default: NULL (used to resolve relative URLs when normalize_values=true) */
 } eidos_extract_options_t;
 
 eidos_extract_options_t eidos_default_extract_options(void);
@@ -173,6 +176,15 @@ char *eidos_save_rules_json(const eidos_model_t *model);
 char *eidos_export_xsel2_spec(const eidos_model_t *model);
 eidos_model_t *eidos_load_rules_json(const char *rules_json, size_t len);
 
+typedef enum {
+    EIDOS_SCHEMA_JSON_SCHEMA = 0,
+    EIDOS_SCHEMA_PYDANTIC    = 1,
+    EIDOS_SCHEMA_TYPESCRIPT  = 2
+} eidos_schema_format_t;
+
+/* Compile induced schema into JSON Schema (Draft 2020-12), Pydantic v2 BaseModel, or TypeScript interface */
+char *eidos_export_schema(const eidos_model_t *model, eidos_schema_format_t format);
+
 /* Return a new immutable model with renamed slots, aliases, and required flags (NULL on error) */
 eidos_model_t *eidos_bind_slots(
     const eidos_model_t *model,
@@ -181,8 +193,9 @@ eidos_model_t *eidos_bind_slots(
 );
 
 typedef enum {
-    EIDOS_DISTILL_HTML = 0,
-    EIDOS_DISTILL_JSON = 1
+    EIDOS_DISTILL_HTML         = 0,
+    EIDOS_DISTILL_JSON         = 1,
+    EIDOS_DISTILL_OVERLAY_HTML = 2
 } eidos_distill_format_t;
 
 typedef struct {
@@ -206,6 +219,19 @@ eidos_distill_config_t eidos_default_distill_config(void);
 /* Token-minimized structural DOM distillation */
 char *eidos_distill_html(const char *html, size_t len, const eidos_distill_config_t *cfg);
 char *eidos_distill_tree(const lq_document_t *doc, const eidos_distill_config_t *cfg);
+
+/* Visual HTML debug overlay for model container, records, SimHash outliers, and slots */
+char *eidos_inspect_html(
+    const eidos_model_t *model,
+    const char *html,
+    size_t len,
+    const eidos_extract_options_t *opts
+);
+char *eidos_inspect_tree(
+    const eidos_model_t *model,
+    const lq_document_t *doc,
+    const eidos_extract_options_t *opts
+);
 
 void eidos_free_model(eidos_model_t *model);
 void eidos_free_string(char *str);

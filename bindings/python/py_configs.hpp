@@ -32,6 +32,7 @@ struct PyFitConfig {
     bool keep_all_attrs;
     bool enable_css_canonicalization;
     bool enable_iterative_full_page;
+    bool deduplicate_text_mirror_attrs;
 
     PyFitConfig() {
         const eidos_config_t d = eidos_default_config();
@@ -52,6 +53,7 @@ struct PyFitConfig {
         keep_all_attrs = d.keep_all_attrs;
         enable_css_canonicalization = d.enable_css_canonicalization;
         enable_iterative_full_page = d.enable_iterative_full_page;
+        deduplicate_text_mirror_attrs = d.deduplicate_text_mirror_attrs;
     }
 };
 
@@ -79,6 +81,7 @@ struct PreparedFitConfig {
         cfg.keep_all_attrs = in.keep_all_attrs;
         cfg.enable_css_canonicalization = in.enable_css_canonicalization;
         cfg.enable_iterative_full_page = in.enable_iterative_full_page;
+        cfg.deduplicate_text_mirror_attrs = in.deduplicate_text_mirror_attrs;
 
         seed_ptrs.reserve(in.wanted_seeds.size());
         for (const auto &s : in.wanted_seeds) {

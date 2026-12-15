@@ -1,4 +1,4 @@
-﻿#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include "eidos.h"
 #include "eidos_lxq.hpp"
@@ -219,7 +219,7 @@ TEST_CASE("10-fixture corpus achieves >= 0.95 macro F1 and Jinja2 round-trip fid
         const double f1 = compute_record_set_f1(extracted["records"], fc.expected_values);
         INFO("Extracted: " << extracted.to_string());
         INFO("F1(" << fc.name << ") = " << f1);
-        REQUIRE(f1 >= 0.90);
+        REQUIRE(f1 >= 0.999);
         f1_sum += f1;
 
         // Verify Jinja2 template round-trip fidelity on unseen test extraction

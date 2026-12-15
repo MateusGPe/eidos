@@ -196,6 +196,13 @@ void classify_node_recursive(
         if (presence == hits && !node.is_optional &&
             attr_entropy < cfg.min_slot_entropy && !seed_hit) {
             node.static_attrs.emplace_back(attr_name, vals.front());
+        } else if (cfg.deduplicate_text_mirror_attrs &&
+                   node.text_slot_id >= 0 &&
+                   presence == hits &&
+                   !seed_hit &&
+                   vals.size() == node.obs.observed_texts.size() &&
+                   std::equal(vals.begin(), vals.end(), node.obs.observed_texts.begin())) {
+            continue;
         } else if (!cfg.keep_all_attrs && !seed_hit &&
                    is_plumbing_or_analytics_attr(attr_name)) {
             continue;

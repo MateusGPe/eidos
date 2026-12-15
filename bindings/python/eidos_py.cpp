@@ -281,7 +281,13 @@ NB_MODULE(_eidos_py, m) {
 
     nb::enum_<eidos_distill_format_t>(m, "DistillFormat")
         .value("HTML", EIDOS_DISTILL_HTML)
-        .value("JSON", EIDOS_DISTILL_JSON);
+        .value("JSON", EIDOS_DISTILL_JSON)
+        .value("OVERLAY_HTML", EIDOS_DISTILL_OVERLAY_HTML);
+
+    nb::enum_<eidos_schema_format_t>(m, "SchemaFormat")
+        .value("JSON_SCHEMA", EIDOS_SCHEMA_JSON_SCHEMA)
+        .value("PYDANTIC", EIDOS_SCHEMA_PYDANTIC)
+        .value("TYPESCRIPT", EIDOS_SCHEMA_TYPESCRIPT);
 
     nb::class_<PyFitConfig>(m, "FitConfig")
         .def(nb::init<>())
@@ -304,7 +310,8 @@ NB_MODULE(_eidos_py, m) {
         .def_rw("top_k_regions", &PyFitConfig::top_k_regions)
         .def_rw("keep_all_attrs", &PyFitConfig::keep_all_attrs)
         .def_rw("enable_css_canonicalization", &PyFitConfig::enable_css_canonicalization)
-        .def_rw("enable_iterative_full_page", &PyFitConfig::enable_iterative_full_page);
+        .def_rw("enable_iterative_full_page", &PyFitConfig::enable_iterative_full_page)
+        .def_rw("deduplicate_text_mirror_attrs", &PyFitConfig::deduplicate_text_mirror_attrs);
 
     nb::class_<PyDiagConfig>(m, "DiagConfig")
         .def(nb::init<>())
@@ -397,7 +404,9 @@ NB_MODULE(_eidos_py, m) {
              nb::arg("css_store") = nb::none(),
              nb::arg("css_config") = nb::none(),
 #endif
-             nb::arg("css_store_json") = nb::none())
+             nb::arg("css_store_json") = nb::none(),
+             nb::arg("normalize_values") = false,
+             nb::arg("base_url") = nb::none())
         .def("extract_tree_json", &PyModel::extract_tree_json,
              nb::arg("doc"),
              nb::arg("css_buffers") = std::vector<nb::object>{},
@@ -405,7 +414,9 @@ NB_MODULE(_eidos_py, m) {
              nb::arg("css_store") = nb::none(),
              nb::arg("css_config") = nb::none(),
 #endif
-             nb::arg("css_store_json") = nb::none())
+             nb::arg("css_store_json") = nb::none(),
+             nb::arg("normalize_values") = false,
+             nb::arg("base_url") = nb::none())
         .def("extract_html_with_diagnostics", &PyModel::extract_html_with_diagnostics,
              nb::arg("html"),
              nb::arg("diag_config") = PyDiagConfig{},
@@ -427,7 +438,10 @@ NB_MODULE(_eidos_py, m) {
         .def("bind_slots", &PyModel::bind_slots, nb::arg("mapping_json"))
         .def("emit_template", &PyModel::emit_template, nb::arg("dialect") = EIDOS_TEMPLATE_JINJA2)
         .def("save_rules_json", &PyModel::save_rules_json)
-        .def("export_xsel2_spec", &PyModel::export_xsel2_spec);
+        .def("export_xsel2_spec", &PyModel::export_xsel2_spec)
+        .def("export_schema", &PyModel::export_schema, nb::arg("format") = EIDOS_SCHEMA_JSON_SCHEMA)
+        .def("inspect_html", &PyModel::inspect_html, nb::arg("html"))
+        .def("inspect_tree", &PyModel::inspect_tree, nb::arg("doc"));
 
     m.def("has_css_signatures", &has_css_signatures);
 

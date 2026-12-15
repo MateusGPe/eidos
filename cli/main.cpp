@@ -634,6 +634,8 @@ int cmd_extract(int argc, char **argv) {
     std::string html_path;
     bool diagnostics = false;
     bool strict = false;
+    bool normalize_values = false;
+    std::string base_url;
     CliCssOptions css_opt;
 
     for (int i = 2; i < argc; ++i) {
@@ -648,6 +650,14 @@ int cmd_extract(int argc, char **argv) {
             diagnostics = true;
         } else if (arg == "--strict") {
             strict = true;
+        } else if (arg == "--normalize") {
+            normalize_values = true;
+        } else if (arg == "--base-url") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: missing argument for " << arg << "\n";
+                return 1;
+            }
+            base_url = argv[++i];
         } else if (int css_rc = try_parse_css_flag(i, argc, argv, css_opt); css_rc != 0) {
             if (css_rc < 0) return 1;
         } else if (arg == "-h" || arg == "--help") {
@@ -678,6 +688,8 @@ int cmd_extract(int argc, char **argv) {
     }
 
     eidos_extract_options_t ext_opts = eidos_default_extract_options();
+    ext_opts.normalize_values = normalize_values;
+    ext_opts.base_url = base_url.empty() ? nullptr : base_url.c_str();
     if (css_opt.enabled) {
 #ifndef EIDOS_HAS_CSS_SIGNATURES
         std::cerr << "Error: CSS canonicalization requires Lexbor backend\n";
@@ -744,8 +756,10 @@ int cmd_distill(int argc, char **argv) {
                 cfg.format = EIDOS_DISTILL_HTML;
             } else if (fmt == "json") {
                 cfg.format = EIDOS_DISTILL_JSON;
+            } else if (fmt == "overlay-html") {
+                cfg.format = EIDOS_DISTILL_OVERLAY_HTML;
             } else {
-                std::cerr << "Error: unknown format '" << fmt << "' (expected html or json)\n";
+                std::cerr << "Error: unknown format '" << fmt << "' (expected html, json, or overlay-html)\n";
                 return 1;
             }
         } else if (arg == "--top-k") {
@@ -999,6 +1013,97 @@ int cmd_export_xsel2(int argc, char **argv) {
     return 0;
 }
 
+int cmd_export_schema(int argc, char **argv) {
+    std::string model_path;
+    eidos_schema_format_t fmt = EIDOS_SCHEMA_JSON_SCHEMA;
+
+    for (int i = 2; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        if ((arg == "--model" || arg == "-m") && i + 1 < argc) {
+            model_path = argv[++i];
+        } else if (arg == "--format" && i + 1 < argc) {
+            const std::string_view f = argv[++i];
+            if (f == "json-schema") {
+                fmt = EIDOS_SCHEMA_JSON_SCHEMA;
+            } else if (f == "pydantic") {
+                fmt = EIDOS_SCHEMA_PYDANTIC;
+            } else if (f == "typescript" || f == "ts") {
+                fmt = EIDOS_SCHEMA_TYPESCRIPT;
+            } else {
+                std::cerr << "Error: unknown schema format '" << f
+                          << "' (expected json-schema, pydantic, or typescript)\n";
+                return 1;
+            }
+        } else if (arg == "-h" || arg == "--help") {
+            std::cout << "Usage: eidos export-schema --model <rules.json> [--format json-schema|pydantic|typescript]\n";
+            return 0;
+        } else if (arg.starts_with("-")) {
+            std::cerr << "Error: unknown option '" << arg << "'\n";
+            return 1;
+        }
+    }
+
+    if (model_path.empty()) {
+        std::cerr << "Error: 'export-schema' requires --model <rules.json>\n";
+        return 1;
+    }
+
+    UniqueModel model = load_model_from_file(model_path);
+    if (!model) {
+        return 1;
+    }
+
+    UniqueCString schema(eidos_export_schema(model.get(), fmt));
+    if (!schema) {
+        std::cerr << "Error: schema export failed or is disabled at compile time\n";
+        return 1;
+    }
+    std::cout << schema.get() << "\n";
+    return 0;
+}
+
+int cmd_inspect(int argc, char **argv) {
+    std::string model_path;
+    std::string html_path;
+
+    for (int i = 2; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        if ((arg == "--model" || arg == "-m") && i + 1 < argc) {
+            model_path = argv[++i];
+        } else if (arg == "-h" || arg == "--help") {
+            std::cout << "Usage: eidos inspect --model <rules.json> <html_file|->\n";
+            return 0;
+        } else if (arg.starts_with("-") && arg != "-") {
+            std::cerr << "Error: unknown option '" << arg << "'\n";
+            return 1;
+        } else {
+            html_path = std::string(arg);
+        }
+    }
+
+    if (model_path.empty() || html_path.empty()) {
+        std::cerr << "Error: 'inspect' requires --model <rules.json> and <html_file|->\n";
+        return 1;
+    }
+
+    UniqueModel model = load_model_from_file(model_path);
+    if (!model) return 1;
+
+    std::string html;
+    if (!read_file_bytes(html_path, html)) {
+        std::cerr << "Error: cannot read HTML file '" << html_path << "'\n";
+        return 1;
+    }
+
+    UniqueCString overlay(eidos_inspect_html(model.get(), html.data(), html.size(), nullptr));
+    if (!overlay) {
+        std::cerr << "Error: inspect failed or is disabled at compile time\n";
+        return 1;
+    }
+    std::cout << overlay.get() << "\n";
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1035,6 +1140,12 @@ int main(int argc, char **argv) {
     }
     if (subcmd == "export-xsel2") {
         return cmd_export_xsel2(argc, argv);
+    }
+    if (subcmd == "export-schema") {
+        return cmd_export_schema(argc, argv);
+    }
+    if (subcmd == "inspect") {
+        return cmd_inspect(argc, argv);
     }
 #ifdef EIDOS_HAS_CSS_SIGNATURES
     if (subcmd == "css") {

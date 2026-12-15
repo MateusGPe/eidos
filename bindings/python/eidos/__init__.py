@@ -15,6 +15,7 @@ from ._eidos_py import (
     FitConfig,
     FitMode,
     Model,
+    SchemaFormat,
     TemplateDialect,
     has_css_signatures,
     load_rules_json,

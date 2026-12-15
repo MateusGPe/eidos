@@ -114,7 +114,7 @@ TEST_CASE("AC: pattern that is a strict suffix chain is reported longest-first a
     REQUIRE(any[0].length == 4u);
 }
 
-TEST_CASE("AC: binary-safe — embedded NUL and high bytes", "[adv][ahocorasick]") {
+TEST_CASE("AC: binary-safe - embedded NUL and high bytes", "[adv][ahocorasick]") {
     AhoCorasick ac;
     const std::string p1("a\0b", 3);
     const std::string p2("\xFF\xFE", 2);

@@ -51,9 +51,12 @@ set(EIDOS_CORE_SOURCES
   src/induction/suffix_array.cpp
   src/eval/anchor_locator.cpp
   src/eval/diagnostics.cpp
+  src/eval/inspector.cpp
   src/eval/record_extractor.cpp
+  src/eval/value_normalizer.cpp
   src/distiller.cpp
   src/rules/rule_json.cpp
+  src/rules/schema_exporter.cpp
   src/rules/slot_binder.cpp
   src/rules/template_emitter.cpp
   src/rules/xsel2_exporter.cpp
@@ -75,6 +78,11 @@ add_library(eidos::eidos ALIAS eidos)
 if(EIDOS_ENABLE_CSS_SIGNATURES)
   target_compile_definitions(eidos PUBLIC EIDOS_HAS_CSS_SIGNATURES=1)
 endif()
+target_compile_definitions(eidos PUBLIC
+  EIDOS_HAS_VALUE_NORMALIZATION=$<BOOL:${EIDOS_ENABLE_VALUE_NORMALIZATION}>
+  EIDOS_HAS_SCHEMA_EXPORT=$<BOOL:${EIDOS_ENABLE_SCHEMA_EXPORT}>
+  EIDOS_HAS_INSPECT_OVERLAY=$<BOOL:${EIDOS_ENABLE_INSPECT_OVERLAY}>
+)
 
 eidos_configure_target(eidos SCOPE PUBLIC)
 target_include_directories(eidos

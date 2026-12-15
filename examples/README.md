@@ -1,0 +1,34 @@
+# Eidos Python Examples
+
+## `scrape_books.py`
+
+Scrapes paginated book listings from [`books.toscrape.com`](https://books.toscrape.com/) using Python's standard library (`urllib.request`) and uses Eidos to:
+
+1. Induce a structured list template across training pages (`--train-pages`, default `1 2`) with `labeled_seeds`.
+2. Optionally analyze linked stylesheets via `eidos.css_analyze()` (`--use-css`).
+3. Persist the induced model to `rules.json` and emit a Jinja2 template (`template.j2`).
+4. Reload `rules.json` via `eidos.load_rules()` and extract structured records with diagnostics from unseen pages (`--extract-pages`, default `3`).
+
+### Running Locally
+
+If `eidos` is installed in your Python environment:
+
+```bash
+python examples/scrape_books.py
+```
+
+Or using the local CMake Python build (`build-py/python`):
+
+```powershell
+$env:PYTHONPATH = "build-py/python"
+python examples/scrape_books.py --out-dir examples/output --use-css
+```
+
+## `scrape_books_full_page.py`
+
+Same target (`books.toscrape.com`), but fits Eidos with `enable_iterative_full_page=True` to export a full-page HTML template (`full_page_template.j2` or `.mustache`) preserving `<head>` metadata alongside spliced repeating regions (`{% for item in regions.<name> %}`), and extracts both page-level `records` and per-region items into `records.json`.
+
+```powershell
+$env:PYTHONPATH = "build-py/python"
+python examples/scrape_books_full_page.py --out-dir examples/output_full_page --use-css
+```

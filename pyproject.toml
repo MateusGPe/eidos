@@ -16,9 +16,18 @@ classifiers = [
 minimum-version = "build-system.requires"
 cmake.build-type = "Release"
 cmake.args = [
+    "-GNinja",
     "-DEIDOS_BUILD_PYTHON=ON",
     "-DEIDOS_BUILD_CLI=OFF",
     "-DEIDOS_BUILD_TESTS=OFF",
     "-DEIDOS_BUILD_BENCHMARKS=OFF",
 ]
 wheel.packages = ["bindings/python/eidos"]
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[tool.cibuildwheel]
+build = "cp310-* cp311-* cp312-* cp313-*"
+skip = "*-musllinux_* *-win32"
+test-command = "pytest {project}/bindings/python/tests"

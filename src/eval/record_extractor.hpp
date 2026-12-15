@@ -42,6 +42,8 @@ struct EvalWorkspace {
     std::string text_scratch;
     std::string json_out;
     EvalObserver *diag = nullptr;
+    bool normalize_values = false;
+    std::string_view base_url;
 };
 
 struct PrimaryLocateResult {
