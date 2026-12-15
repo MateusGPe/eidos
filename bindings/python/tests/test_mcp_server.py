@@ -4,8 +4,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-import anyio
 import pytest
+
+anyio = pytest.importorskip("anyio")
+pytest.importorskip("mcp")
+
 from eidos.mcp_server import build_arg_parser, create_mcp_server
 from eidos.mcp_sessions import (
     ServerConfig,
