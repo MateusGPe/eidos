@@ -26,7 +26,7 @@ struct CoreWebPack {
     };
 
     static constexpr std::array<std::string_view, 7> kTransientStateClasses = {
-        "logged-out", "logged-in", "active", "open", "loading", "clearfix", "notPremium"
+        "logged-out", "logged-in", "active", "open", "loading", "clearfix", "notpremium"
     };
 
     static constexpr std::array<std::string_view, 3> kTransientStateClassPrefixes = {
@@ -48,6 +48,17 @@ struct CoreWebPack {
         "btn", "nav", "icon", "card", "modal", "header", "footer", "sidebar"
     };
 
+    static constexpr std::array<std::string_view, 7> kPlumbingExactAttrs = {
+        "id", "class", "style", "tabindex", "role", "aria-hidden", "data-poster"
+    };
+
+    static constexpr std::array<std::string_view, 15> kAnalyticsAttrPrefixes = {
+        "data-gtm", "data-ga", "data-analytics", "data-track",
+        "data-token", "data-entity", "data-label", "data-related",
+        "data-action", "data-event", "data-click", "data-impression",
+        "data-log", "gtm_", "ga_"
+    };
+
     static constexpr ToolkitPack descriptor() noexcept {
         return ToolkitPack{
             .id = id,
@@ -60,6 +71,8 @@ struct CoreWebPack {
             .transient_state_class_substrings = kTransientStateClassSubstrings,
             .css_short_semantic_tokens = kCssShortSemanticTokens,
             .css_semantic_prefixes = kCssSemanticPrefixes,
+            .analytics_attr_prefixes = kAnalyticsAttrPrefixes,
+            .plumbing_exact_attrs = kPlumbingExactAttrs,
         };
     }
 

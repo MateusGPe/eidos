@@ -12,8 +12,20 @@ bool is_generic_or_utility_class(std::string_view raw_cls, const CompiledContext
     if (ctx.non_semantic_class_matcher.matches(raw_cls)) {
         return true;
     }
-    const std::string lower = common::fold_case_utf8(raw_cls);
-    const std::string_view cls = lower;
+
+    char stack_buf[128];
+    std::string heap_lower;
+    std::string_view cls;
+    if (raw_cls.size() <= sizeof(stack_buf) && common::is_ascii_only(raw_cls)) {
+        for (size_t i = 0; i < raw_cls.size(); ++i) {
+            stack_buf[i] = static_cast<char>(
+                common::ascii_tolower(static_cast<unsigned char>(raw_cls[i])));
+        }
+        cls = std::string_view(stack_buf, raw_cls.size());
+    } else {
+        heap_lower = common::fold_case_utf8(raw_cls);
+        cls = heap_lower;
+    }
 
     if (ctx.generic_classes_set.contains(cls)) {
         return true;

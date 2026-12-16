@@ -1,5 +1,6 @@
 #include "context/runtime_context.hpp"
 #include "common/c_str_utils.hpp"
+#include "context/runtime_context_internal.hpp"
 #include "eidos.h"
 
 #include <jsoncons/json.hpp>
@@ -31,29 +32,42 @@ void read_string_list(const jsoncons::json &obj, std::string_view key,
     }
 }
 
-void read_string_map(const jsoncons::json &obj, std::string_view key,
-                     std::unordered_map<std::string, std::string> &dst, bool merge) {
+void read_list_layer(const jsoncons::json &obj, std::string_view key,
+                     ListLayer &layer, bool merge) {
+    if (obj.contains(key)) {
+        read_string_list(obj, key, layer.items, merge);
+        layer.overridden = true;
+    } else if (!merge) {
+        layer.items.clear();
+        layer.overridden = false;
+    }
+}
+
+void read_map_layer(const jsoncons::json &obj, std::string_view key,
+                    MapLayer &layer, bool merge) {
     if (obj.contains(key)) {
         const auto &m = obj.at(key);
         if (!m.is_object()) {
             throw std::runtime_error("Expected object for key");
         }
-        dst.clear();
+        layer.entries.clear();
+        layer.entries.reserve(m.size());
         for (const auto &kv : m.object_range()) {
             if (!kv.value().is_string()) {
                 throw std::runtime_error("Expected string value in map");
             }
-            dst.emplace(std::string(kv.key()), kv.value().as<std::string>());
+            layer.entries.emplace_back(std::string(kv.key()), kv.value().as<std::string>());
         }
+        std::sort(layer.entries.begin(), layer.entries.end(),
+                  [](const auto &a, const auto &b) { return a.first < b.first; });
+        layer.overridden = true;
     } else if (!merge) {
-        dst.clear();
+        layer.entries.clear();
+        layer.overridden = false;
     }
 }
 
-jsoncons::json write_sorted_map(const std::unordered_map<std::string, std::string> &m) {
-    std::vector<std::pair<std::string, std::string>> sorted(m.begin(), m.end());
-    std::sort(sorted.begin(), sorted.end(),
-              [](const auto &a, const auto &b) { return a.first < b.first; });
+jsoncons::json write_sorted_map(const std::vector<std::pair<std::string, std::string>> &sorted) {
     jsoncons::json obj = jsoncons::json::object();
     for (const auto &[k, v] : sorted) {
         obj[k] = v;
@@ -64,7 +78,7 @@ jsoncons::json write_sorted_map(const std::unordered_map<std::string, std::strin
 void read_string_list_map(
     const jsoncons::json &obj,
     std::string_view key,
-    std::unordered_map<std::string, std::vector<std::string>> &dst,
+    std::vector<std::pair<std::string, std::vector<std::string>>> &dst,
     bool merge) {
     if (obj.contains(key)) {
         const auto &m = obj.at(key);
@@ -72,6 +86,7 @@ void read_string_list_map(
             throw std::runtime_error("Expected object for key");
         }
         dst.clear();
+        dst.reserve(m.size());
         for (const auto &kv : m.object_range()) {
             if (!kv.value().is_array()) {
                 throw std::runtime_error("Expected array value in map");
@@ -84,18 +99,17 @@ void read_string_list_map(
                 }
                 vec.push_back(el.as<std::string>());
             }
-            dst.emplace(std::string(kv.key()), std::move(vec));
+            dst.emplace_back(std::string(kv.key()), std::move(vec));
         }
+        std::sort(dst.begin(), dst.end(),
+                  [](const auto &a, const auto &b) { return a.first < b.first; });
     } else if (!merge) {
         dst.clear();
     }
 }
 
 jsoncons::json write_sorted_list_map(
-    const std::unordered_map<std::string, std::vector<std::string>> &m) {
-    std::vector<std::pair<std::string, std::vector<std::string>>> sorted(m.begin(), m.end());
-    std::sort(sorted.begin(), sorted.end(),
-              [](const auto &a, const auto &b) { return a.first < b.first; });
+    const std::vector<std::pair<std::string, std::vector<std::string>>> &sorted) {
     jsoncons::json obj = jsoncons::json::object();
     for (const auto &[k, v] : sorted) {
         obj[k] = v;
@@ -124,42 +138,37 @@ bool RuntimeContext::load_json(std::string_view json_str, bool merge) {
         }
 
         read_string_list(doc, "toolkits", next.toolkits, merge);
-        if (doc.contains("toolkits")) {
-            next.apply_toolkit_packs();
-        }
         read_string_list(doc, "languages", next.languages, merge);
-        if (doc.contains("languages")) {
-            next.apply_language_packs();
-        }
 
-        read_string_list(doc, "currency_prefixes", next.currency_prefixes, merge);
-        read_string_list(doc, "purchase_cues", next.purchase_cues, merge);
+        read_list_layer(doc, "currency_prefixes", next.currency_prefixes, merge);
+        read_list_layer(doc, "purchase_cues", next.purchase_cues, merge);
         read_string_list(doc, "purchase_cue_regexes", next.purchase_cue_regexes, merge);
-        read_string_list(doc, "non_price_number_exclusions", next.non_price_number_exclusions, merge);
+        read_list_layer(doc, "non_price_number_exclusions", next.non_price_number_exclusions, merge);
         read_string_list(doc, "non_price_number_exclusion_regexes", next.non_price_number_exclusion_regexes, merge);
-        read_string_list(doc, "generic_classes", next.generic_classes, merge);
-        read_string_list(doc, "utility_class_prefixes", next.utility_class_prefixes, merge);
-        read_string_list(doc, "non_semantic_class_prefixes", next.non_semantic_class_prefixes, merge);
-        read_string_list(doc, "non_semantic_exact_classes", next.non_semantic_exact_classes, merge);
+        read_list_layer(doc, "generic_classes", next.generic_classes, merge);
+        read_list_layer(doc, "utility_class_prefixes", next.utility_class_prefixes, merge);
+        read_list_layer(doc, "non_semantic_class_prefixes", next.non_semantic_class_prefixes, merge);
+        read_list_layer(doc, "non_semantic_exact_classes", next.non_semantic_exact_classes, merge);
         read_string_list(doc, "non_semantic_class_regexes", next.non_semantic_class_regexes, merge);
-        read_string_map(doc, "tag_slot_names", next.tag_slot_names, merge);
-        read_string_map(doc, "type_slot_names", next.type_slot_names, merge);
-        read_string_list(doc, "plumbing_exact_attrs", next.plumbing_exact_attrs, merge);
-        read_string_list(doc, "analytics_attr_prefixes", next.analytics_attr_prefixes, merge);
+        read_map_layer(doc, "tag_slot_names", next.tag_slot_names, merge);
+        read_map_layer(doc, "type_slot_names", next.type_slot_names, merge);
+        read_list_layer(doc, "plumbing_exact_attrs", next.plumbing_exact_attrs, merge);
+        read_list_layer(doc, "analytics_attr_prefixes", next.analytics_attr_prefixes, merge);
         read_string_list(doc, "analytics_attr_regexes", next.analytics_attr_regexes, merge);
-        read_string_list(doc, "transient_state_classes", next.transient_state_classes, merge);
-        read_string_list(doc, "transient_state_class_prefixes", next.transient_state_class_prefixes, merge);
-        read_string_list(doc, "transient_state_class_substrings", next.transient_state_class_substrings, merge);
+        read_list_layer(doc, "transient_state_classes", next.transient_state_classes, merge);
+        read_list_layer(doc, "transient_state_class_prefixes", next.transient_state_class_prefixes, merge);
+        read_list_layer(doc, "transient_state_class_substrings", next.transient_state_class_substrings, merge);
         read_string_list(doc, "transient_state_class_regexes", next.transient_state_class_regexes, merge);
         read_string_list(doc, "hashed_class_regexes", next.hashed_class_regexes, merge);
         read_string_list_map(doc, "type_pattern_regexes", next.type_pattern_regexes, merge);
-        read_string_list(doc, "css_short_semantic_tokens", next.css_short_semantic_tokens, merge);
-        read_string_list(doc, "css_semantic_prefixes", next.css_semantic_prefixes, merge);
-        read_string_list(doc, "css_hash_prefixes", next.css_hash_prefixes, merge);
-        read_string_list(doc, "css_semantic_bigrams", next.css_semantic_bigrams, merge);
+        read_list_layer(doc, "css_short_semantic_tokens", next.css_short_semantic_tokens, merge);
+        read_list_layer(doc, "css_semantic_prefixes", next.css_semantic_prefixes, merge);
+        read_list_layer(doc, "css_hash_prefixes", next.css_hash_prefixes, merge);
+        read_list_layer(doc, "css_semantic_bigrams", next.css_semantic_bigrams, merge);
 
         if (doc.contains("default_slot_name") && doc.at("default_slot_name").is_string()) {
             next.default_slot_name = doc.at("default_slot_name").as<std::string>();
+            next.default_slot_name_overridden = true;
         }
         if (doc.contains("type_inference_min_ratio") && doc.at("type_inference_min_ratio").is_number()) {
             next.type_inference_min_ratio = doc.at("type_inference_min_ratio").as<float>();
@@ -188,36 +197,40 @@ std::string RuntimeContext::save_json() const {
         std::lock_guard<std::mutex> lock(mu_);
         copy = data_;
     }
+    const detail::ResolvedPacks rp = detail::ResolvedPacks::from(copy);
+    const std::span<const packs::ToolkitPack *const> tks(rp.toolkits);
+    const std::span<const packs::LanguagePack *const> lgs(rp.languages);
+
     jsoncons::json doc = jsoncons::json::object();
     doc["toolkits"] = copy.toolkits;
     doc["languages"] = copy.languages;
-    doc["currency_prefixes"] = copy.currency_prefixes;
+    doc["currency_prefixes"] = detail::resolve_list_strings(lgs, copy.currency_prefixes, [](const auto &p) { return p.currency_prefixes; });
     doc["type_inference_min_ratio"] = copy.type_inference_min_ratio;
-    doc["purchase_cues"] = copy.purchase_cues;
+    doc["purchase_cues"] = detail::resolve_list_strings(lgs, copy.purchase_cues, [](const auto &p) { return p.purchase_cues; });
     doc["purchase_cue_regexes"] = copy.purchase_cue_regexes;
-    doc["non_price_number_exclusions"] = copy.non_price_number_exclusions;
+    doc["non_price_number_exclusions"] = detail::resolve_list_strings(lgs, copy.non_price_number_exclusions, [](const auto &p) { return p.non_price_number_exclusions; });
     doc["non_price_number_exclusion_regexes"] = copy.non_price_number_exclusion_regexes;
-    doc["generic_classes"] = copy.generic_classes;
-    doc["utility_class_prefixes"] = copy.utility_class_prefixes;
-    doc["non_semantic_class_prefixes"] = copy.non_semantic_class_prefixes;
-    doc["non_semantic_exact_classes"] = copy.non_semantic_exact_classes;
+    doc["generic_classes"] = detail::resolve_list_strings(tks, copy.generic_classes, [](const auto &p) { return p.generic_classes; });
+    doc["utility_class_prefixes"] = detail::resolve_list_strings(tks, copy.utility_class_prefixes, [](const auto &p) { return p.utility_class_prefixes; });
+    doc["non_semantic_class_prefixes"] = detail::resolve_list_strings(tks, copy.non_semantic_class_prefixes, [](const auto &p) { return p.non_semantic_class_prefixes; });
+    doc["non_semantic_exact_classes"] = detail::resolve_list_strings(tks, copy.non_semantic_exact_classes, [](const auto &p) { return p.non_semantic_exact_classes; });
     doc["non_semantic_class_regexes"] = copy.non_semantic_class_regexes;
-    doc["tag_slot_names"] = write_sorted_map(copy.tag_slot_names);
-    doc["type_slot_names"] = write_sorted_map(copy.type_slot_names);
-    doc["default_slot_name"] = copy.default_slot_name;
-    doc["plumbing_exact_attrs"] = copy.plumbing_exact_attrs;
-    doc["analytics_attr_prefixes"] = copy.analytics_attr_prefixes;
+    doc["tag_slot_names"] = write_sorted_map(detail::resolve_language_map(lgs, copy.tag_slot_names, [](const auto &p) { return p.tag_slot_names; }));
+    doc["type_slot_names"] = write_sorted_map(detail::resolve_language_map(lgs, copy.type_slot_names, [](const auto &p) { return p.type_slot_names; }));
+    doc["default_slot_name"] = std::string(detail::resolve_default_slot_name(lgs, copy));
+    doc["plumbing_exact_attrs"] = detail::resolve_list_strings(tks, copy.plumbing_exact_attrs, [](const auto &p) { return p.plumbing_exact_attrs; });
+    doc["analytics_attr_prefixes"] = detail::resolve_list_strings(tks, copy.analytics_attr_prefixes, [](const auto &p) { return p.analytics_attr_prefixes; });
     doc["analytics_attr_regexes"] = copy.analytics_attr_regexes;
-    doc["transient_state_classes"] = copy.transient_state_classes;
-    doc["transient_state_class_prefixes"] = copy.transient_state_class_prefixes;
-    doc["transient_state_class_substrings"] = copy.transient_state_class_substrings;
+    doc["transient_state_classes"] = detail::resolve_list_strings(tks, copy.transient_state_classes, [](const auto &p) { return p.transient_state_classes; });
+    doc["transient_state_class_prefixes"] = detail::resolve_list_strings(tks, copy.transient_state_class_prefixes, [](const auto &p) { return p.transient_state_class_prefixes; });
+    doc["transient_state_class_substrings"] = detail::resolve_list_strings(tks, copy.transient_state_class_substrings, [](const auto &p) { return p.transient_state_class_substrings; });
     doc["transient_state_class_regexes"] = copy.transient_state_class_regexes;
     doc["hashed_class_regexes"] = copy.hashed_class_regexes;
     doc["type_pattern_regexes"] = write_sorted_list_map(copy.type_pattern_regexes);
-    doc["css_short_semantic_tokens"] = copy.css_short_semantic_tokens;
-    doc["css_semantic_prefixes"] = copy.css_semantic_prefixes;
-    doc["css_hash_prefixes"] = copy.css_hash_prefixes;
-    doc["css_semantic_bigrams"] = copy.css_semantic_bigrams;
+    doc["css_short_semantic_tokens"] = detail::resolve_list_strings(tks, copy.css_short_semantic_tokens, [](const auto &p) { return p.css_short_semantic_tokens; });
+    doc["css_semantic_prefixes"] = detail::resolve_list_strings(tks, copy.css_semantic_prefixes, [](const auto &p) { return p.css_semantic_prefixes; });
+    doc["css_hash_prefixes"] = detail::resolve_list_strings(tks, copy.css_hash_prefixes, [](const auto &p) { return p.css_hash_prefixes; });
+    doc["css_semantic_bigrams"] = detail::resolve_list_strings(lgs, copy.css_semantic_bigrams, [](const auto &p) { return p.css_semantic_bigrams; });
     doc["css_obfuscation_threshold"] = copy.css_obfuscation_threshold;
     doc["css_min_hash_length"] = copy.css_min_hash_length;
     doc["css_max_utility_length"] = copy.css_max_utility_length;

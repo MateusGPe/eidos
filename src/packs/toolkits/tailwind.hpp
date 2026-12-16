@@ -11,15 +11,7 @@ struct TailwindPack {
     static constexpr std::string_view id = "tailwind";
     static constexpr uint32_t bit = 1u << 0;
 
-    static constexpr std::array<std::string_view, 7> kGenericClasses = {
-        "flex", "grid", "block", "inline",
-        "rounded", "shadow", "border"
-    };
-    static constexpr std::array<std::string_view, 3> kPositionUtilityClasses = {
-        "relative", "absolute", "hidden"
-    };
-
-    static constexpr std::array<std::string_view, 10> kCombinedGenericClasses = {
+    static constexpr std::array<std::string_view, 10> kGenericClasses = {
         "flex", "grid", "block", "inline",
         "rounded", "shadow", "border",
         "relative", "absolute", "hidden"
@@ -31,7 +23,7 @@ struct TailwindPack {
         "w-", "h-", "gap-", "bg-"
     };
 
-    static constexpr std::array<std::string_view, 25> kCssSemanticPrefixes = {
+    static constexpr std::array<std::string_view, 23> kCssSemanticPrefixes = {
         "grid", "flex", "text-", "bg-", "border-",
         "p-", "px-", "py-", "pt-", "pb-", "pl-", "pr-",
         "m-", "mx-", "my-", "mt-", "mb-", "ml-", "mr-",
@@ -42,7 +34,7 @@ struct TailwindPack {
         return ToolkitPack{
             .id = id,
             .bit = bit,
-            .generic_classes = kCombinedGenericClasses,
+            .generic_classes = kGenericClasses,
             .utility_class_prefixes = kUtilityClassPrefixes,
             .css_semantic_prefixes = kCssSemanticPrefixes,
         };
@@ -74,19 +66,38 @@ struct TailwindPack {
     /// Matches Tailwind utility classes such as text-{xs,sm,base,lg,xl,2xl,3xl,center,left,right},
     /// text-*-*, font-*, items-*, justify-*, flex-*, grid-*, col-*, leading-*, rounded-*, border-*, shadow-*.
     static inline bool is_utility_class(std::string_view lower_cls) noexcept {
-        if (lower_cls.starts_with("text-")) {
-            const std::string_view rest = lower_cls.substr(5);
-            if (rest == "xs" || rest == "sm" || rest == "base" || rest == "lg" ||
-                rest == "xl" || rest == "2xl" || rest == "3xl" || rest == "center" ||
-                rest == "left" || rest == "right" || rest.find('-') != std::string_view::npos) {
-                return true;
-            }
+        if (lower_cls.size() < 5) {
+            return false;
         }
-        return lower_cls.starts_with("font-") || lower_cls.starts_with("items-") ||
-               lower_cls.starts_with("justify-") || lower_cls.starts_with("flex-") ||
-               lower_cls.starts_with("grid-") || lower_cls.starts_with("col-") ||
-               lower_cls.starts_with("leading-") || lower_cls.starts_with("rounded-") ||
-               lower_cls.starts_with("border-") || lower_cls.starts_with("shadow-");
+        switch (lower_cls.front()) {
+            case 't': {
+                if (!lower_cls.starts_with("text-")) return false;
+                const std::string_view rest = lower_cls.substr(5);
+                return rest == "xs" || rest == "sm" || rest == "base" || rest == "lg" ||
+                       rest == "xl" || rest == "2xl" || rest == "3xl" || rest == "center" ||
+                       rest == "left" || rest == "right" || rest.find('-') != std::string_view::npos;
+            }
+            case 'f':
+                return lower_cls.starts_with("font-") || lower_cls.starts_with("flex-");
+            case 'i':
+                return lower_cls.starts_with("items-");
+            case 'j':
+                return lower_cls.starts_with("justify-");
+            case 'g':
+                return lower_cls.starts_with("grid-");
+            case 'c':
+                return lower_cls.starts_with("col-");
+            case 'l':
+                return lower_cls.starts_with("leading-");
+            case 'r':
+                return lower_cls.starts_with("rounded-");
+            case 'b':
+                return lower_cls.starts_with("border-");
+            case 's':
+                return lower_cls.starts_with("shadow-");
+            default:
+                return false;
+        }
     }
 
     /// Matches Tailwind arbitrary value syntax e.g. w-[120px], bg-[#1a2b3c].

@@ -102,21 +102,25 @@ public:
         build(std::span<const std::string_view>(src.begin(), src.size()));
     }
 
-    [[nodiscard]] inline bool matches(std::string_view val) const noexcept {
+    [[nodiscard]] inline std::string_view find_match(std::string_view val) const noexcept {
         if (val.empty()) {
-            return false;
+            return {};
         }
         const uint8_t b = static_cast<uint8_t>(val[0]);
         if ((char_mask_[b >> 6] & (1ULL << (b & 63))) == 0) {
-            return false;
+            return {};
         }
         const auto [off, cnt] = buckets_[b];
         for (uint32_t i = 0; i < cnt; ++i) {
             if (val.starts_with(items_[off + i])) {
-                return true;
+                return items_[off + i];
             }
         }
-        return false;
+        return {};
+    }
+
+    [[nodiscard]] inline bool matches(std::string_view val) const noexcept {
+        return !find_match(val).empty();
     }
 
     [[nodiscard]] bool empty() const noexcept { return items_.empty(); }

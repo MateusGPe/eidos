@@ -128,3 +128,39 @@ TEST_CASE("SortedExactSet and BucketedPrefixSet handle edge cases deterministica
     REQUIRE_FALSE(prefixes.matches("product-title"));
     REQUIRE_FALSE(prefixes.matches("\x80\x81"));
 }
+
+TEST_CASE("Pack updates preserve user additions and CoreWeb owns HTML plumbing attrs", "[packs]") {
+    UniqueCtx ctx(eidos_context_create());
+    REQUIRE(ctx.ptr != nullptr);
+
+    // Add a custom currency, then switch languages to "pt": user addition "CHF" must survive.
+    REQUIRE(eidos_context_add_list_item(ctx.ptr, "currency_prefixes", "CHF"));
+    const char *langs[] = {"pt"};
+    REQUIRE(eidos_context_set_list(ctx.ptr, "languages", langs, 1));
+    {
+        const auto snap = ctx.ptr->impl.snapshot();
+        REQUIRE(snap->currency_prefixes_set.contains("CHF"));
+        REQUIRE(snap->currency_prefixes_set.contains("R$"));
+        REQUIRE_FALSE(snap->currency_prefixes_set.contains("USD"));
+
+        // With languages=["pt"] and default toolkits (including core_web),
+        // HTML plumbing & analytics attributes must still be filtered.
+        REQUIRE(snap->plumbing_exact_attrs_set.contains("id"));
+        REQUIRE(snap->plumbing_exact_attrs_set.contains("class"));
+        REQUIRE(snap->analytics_attr_prefixes_set.matches("data-gtm"));
+    }
+}
+
+TEST_CASE("Tailwind utility & CSS-in-JS hash matching handles edge cases", "[packs]") {
+    REQUIRE(eidos::packs::TailwindPack::is_utility_class("text-xs"));
+    REQUIRE(eidos::packs::TailwindPack::is_utility_class("text-red-500"));
+    REQUIRE(eidos::packs::TailwindPack::is_utility_class("font-bold"));
+    REQUIRE_FALSE(eidos::packs::TailwindPack::is_utility_class("text-title"));
+    REQUIRE_FALSE(eidos::packs::TailwindPack::is_utility_class("product-card"));
+
+    REQUIRE(eidos::packs::CssInJsPack::is_known_hash("Button-sc-1q142cx-0"));
+    REQUIRE(eidos::packs::CssInJsPack::is_known_hash("Card_root__a7B2c"));
+    REQUIRE(eidos::packs::CssInJsPack::is_known_hash("x1lliihq"));
+    REQUIRE_FALSE(eidos::packs::CssInJsPack::is_known_hash("product-price"));
+    REQUIRE_FALSE(eidos::packs::CssInJsPack::is_known_hash("card_item__2"));
+}

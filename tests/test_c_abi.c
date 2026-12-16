@@ -104,6 +104,17 @@ int main(void) {
     EIDOS_CHECK(eidos_context_save_json(NULL) == NULL);
     EIDOS_CHECK(!eidos_context_load_json(NULL, "{}", 2, false));
 
+    /* Built-in pack discovery */
+    const size_t tk_count = eidos_pack_toolkit_count();
+    EIDOS_CHECK(tk_count >= 3);
+    EIDOS_CHECK(eidos_pack_toolkit_id(0) != NULL);
+    EIDOS_CHECK(eidos_pack_toolkit_id(tk_count) == NULL);
+
+    const size_t lg_count = eidos_pack_language_count();
+    EIDOS_CHECK(lg_count >= 3);
+    EIDOS_CHECK(eidos_pack_language_id(0) != NULL);
+    EIDOS_CHECK(eidos_pack_language_id(lg_count) == NULL);
+
     /* CSS pipeline options & NULL safety */
     eidos_extract_options_t ext_opts = eidos_default_extract_options();
     EIDOS_CHECK(ext_opts.css_buffers == NULL);

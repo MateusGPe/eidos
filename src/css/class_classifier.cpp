@@ -80,11 +80,9 @@ bool looks_like_hash_suffix(std::string_view s, size_t min_len) noexcept {
 
 bool has_known_hash_structure(std::string_view cls, const CompiledContext &ctx) noexcept {
     // Known CSS-in-JS / Bundler prefixes validated with hash suffix
-    for (std::string_view prefix : ctx.css_hash_prefixes) {
-        if (cls.starts_with(prefix) &&
-            looks_like_hash_suffix(cls.substr(prefix.size()), 4)) {
-            return true;
-        }
+    if (const std::string_view prefix = ctx.css_hash_prefixes_set.find_match(cls);
+        !prefix.empty() && looks_like_hash_suffix(cls.substr(prefix.size()), 4)) {
+        return true;
     }
 
     return packs::ActiveToolkitDispatcher::is_known_hash(ctx.toolkit_mask, cls);

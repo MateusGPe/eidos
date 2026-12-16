@@ -13,7 +13,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -21,57 +20,66 @@ struct eidos_context;
 
 namespace eidos {
 
+struct ListLayer {
+    bool overridden = false;
+    std::vector<std::string> items;
+};
+
+struct MapLayer {
+    bool overridden = false;
+    // Always kept sorted by key for strict determinism.
+    std::vector<std::pair<std::string, std::string>> entries;
+};
+
 struct RuntimeContextData {
     // Active built-in toolkit & language pack IDs
     std::vector<std::string> toolkits;
     std::vector<std::string> languages;
 
     // Currency & type inference
-    std::vector<std::string> currency_prefixes;
+    ListLayer currency_prefixes;
     float type_inference_min_ratio = 0.70f;
 
     // Language / domain semantic cues
-    std::vector<std::string> purchase_cues;
+    ListLayer purchase_cues;
     std::vector<std::string> purchase_cue_regexes;
-    std::vector<std::string> non_price_number_exclusions;
+    ListLayer non_price_number_exclusions;
     std::vector<std::string> non_price_number_exclusion_regexes;
 
     // Slot naming & tag/type defaults
-    std::vector<std::string> generic_classes;
-    std::vector<std::string> utility_class_prefixes;
-    std::vector<std::string> non_semantic_class_prefixes;
-    std::vector<std::string> non_semantic_exact_classes;
+    ListLayer generic_classes;
+    ListLayer utility_class_prefixes;
+    ListLayer non_semantic_class_prefixes;
+    ListLayer non_semantic_exact_classes;
     std::vector<std::string> non_semantic_class_regexes;
-    std::unordered_map<std::string, std::string> tag_slot_names;
-    std::unordered_map<std::string, std::string> type_slot_names;
+    MapLayer tag_slot_names;
+    MapLayer type_slot_names;
     std::string default_slot_name = "slot";
+    bool default_slot_name_overridden = false;
 
     // Analytics & plumbing attributes
-    std::vector<std::string> plumbing_exact_attrs;
-    std::vector<std::string> analytics_attr_prefixes;
+    ListLayer plumbing_exact_attrs;
+    ListLayer analytics_attr_prefixes;
     std::vector<std::string> analytics_attr_regexes;
 
     // Transient state & hashed class filters
-    std::vector<std::string> transient_state_classes;
-    std::vector<std::string> transient_state_class_prefixes;
-    std::vector<std::string> transient_state_class_substrings;
+    ListLayer transient_state_classes;
+    ListLayer transient_state_class_prefixes;
+    ListLayer transient_state_class_substrings;
     std::vector<std::string> transient_state_class_regexes;
     std::vector<std::string> hashed_class_regexes;
 
-    // Extensible SlotType pattern regexes (keyed by SlotType name, e.g. "CURRENCY")
-    std::unordered_map<std::string, std::vector<std::string>> type_pattern_regexes;
+    // Extensible SlotType pattern regexes (sorted by SlotType name, e.g. "CURRENCY")
+    std::vector<std::pair<std::string, std::vector<std::string>>> type_pattern_regexes;
 
     // CSS class classifier heuristics
-    std::vector<std::string> css_short_semantic_tokens;
-    std::vector<std::string> css_semantic_prefixes;
-    std::vector<std::string> css_hash_prefixes;
-    std::vector<std::string> css_semantic_bigrams;
+    ListLayer css_short_semantic_tokens;
+    ListLayer css_semantic_prefixes;
+    ListLayer css_hash_prefixes;
+    ListLayer css_semantic_bigrams;
     float css_obfuscation_threshold = 0.70f;
     uint32_t css_min_hash_length = 5;
     uint32_t css_max_utility_length = 4;
-
-    void apply_toolkit_packs();
-    void apply_language_packs();
 
     [[nodiscard]] static RuntimeContextData defaults();
 };
@@ -109,7 +117,7 @@ struct CompiledContext {
     SortedExactSet css_short_semantic_tokens_set;
     std::vector<std::string_view> css_semantic_prefixes;
     BucketedSemanticPrefixSet css_semantic_prefixes_set;
-    std::vector<std::string_view> css_hash_prefixes;
+    BucketedPrefixSet css_hash_prefixes_set;
     std::array<uint32_t, 26> css_bigram_mask{};
     float css_obfuscation_threshold = 0.70f;
     uint32_t css_min_hash_length = 5;
@@ -126,14 +134,6 @@ struct CompiledContext {
 
     [[nodiscard]] static std::shared_ptr<const CompiledContext> compile(
         const RuntimeContextData &data);
-
-    // Shared DRY lookup helpers
-    [[nodiscard]] static bool has_exact(
-        std::span<const std::string_view> list, std::string_view val) noexcept;
-    [[nodiscard]] static bool has_prefix(
-        std::span<const std::string_view> list, std::string_view val) noexcept;
-    [[nodiscard]] static bool has_semantic_prefix(
-        std::span<const std::string_view> list, std::string_view token) noexcept;
 
     [[nodiscard]] std::string_view lookup_tag_slot(std::string_view tag) const noexcept;
     [[nodiscard]] std::string_view lookup_type_slot(SlotType t) const noexcept;

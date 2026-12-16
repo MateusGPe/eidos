@@ -72,22 +72,26 @@ struct CssInJsPack {
         };
 
         // Styled-Components v5/v6 display-name pattern: Button-sc-1q142cx-0
-        if (const size_t sc_pos = cls.find("-sc-");
-            sc_pos != std::string_view::npos && sc_pos > 0 &&
-            looks_like_hash_suffix(cls.substr(sc_pos + 4), 4)) {
-            return true;
+        if (cls.size() >= 9) {
+            if (const size_t sc_pos = cls.find("-sc-");
+                sc_pos != std::string_view::npos && sc_pos > 0 &&
+                looks_like_hash_suffix(cls.substr(sc_pos + 4), 4)) {
+                return true;
+            }
         }
 
         // CSS Modules / Vanilla Extract double or triple underscore: Card_root__a7B2c
-        if (const size_t dunder = cls.rfind("__");
-            dunder != std::string_view::npos && dunder > 0) {
-            std::string_view suffix = cls.substr(dunder + 2);
-            if (!suffix.empty() && suffix[0] == '_') {
-                suffix.remove_prefix(1);
-            }
-            if (looks_like_hash_suffix(suffix, 4) &&
-                !is_lowercase_word_with_trailing_digits(suffix)) {
-                return true;
+        if (cls.size() >= 7) {
+            if (const size_t dunder = cls.rfind("__");
+                dunder != std::string_view::npos && dunder > 0) {
+                std::string_view suffix = cls.substr(dunder + 2);
+                if (!suffix.empty() && suffix[0] == '_') {
+                    suffix.remove_prefix(1);
+                }
+                if (looks_like_hash_suffix(suffix, 4) &&
+                    !is_lowercase_word_with_trailing_digits(suffix)) {
+                    return true;
+                }
             }
         }
 

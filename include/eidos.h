@@ -85,6 +85,12 @@ bool eidos_context_set_map_entry(
 bool eidos_context_set_float(eidos_context_t *ctx, const char *key, float val);
 bool eidos_context_set_uint(eidos_context_t *ctx, const char *key, uint32_t val);
 
+/* Built-in pack discovery (returns static NUL-terminated strings or NULL) */
+size_t eidos_pack_toolkit_count(void);
+const char *eidos_pack_toolkit_id(size_t index);
+size_t eidos_pack_language_count(void);
+const char *eidos_pack_language_id(size_t index);
+
 /* C lifecycle helpers for pre-parsed lxml2-query documents */
 lq_document_t *eidos_doc_parse_html(const char *html, size_t len);
 void eidos_doc_free(lq_document_t *doc);

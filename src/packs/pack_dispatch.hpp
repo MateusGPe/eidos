@@ -54,22 +54,37 @@ struct ToolkitDispatcher<> {
     }
 };
 
-using ActiveToolkitDispatcher = ToolkitDispatcher<
+template <typename... Packs>
+struct PackList {
+    template <typename P>
+    using append = PackList<Packs..., P>;
+};
+
+template <typename List>
+struct DispatcherFromList;
+
+template <typename... Packs>
+struct DispatcherFromList<PackList<Packs...>> {
+    using type = ToolkitDispatcher<Packs...>;
+};
+
+using ActivePackList0 = PackList<>;
 #if EIDOS_PACK_TAILWIND
-    TailwindPack
-#if EIDOS_PACK_CSS_IN_JS || EIDOS_PACK_CORE_WEB
-    ,
-#endif
+using ActivePackList1 = ActivePackList0::append<TailwindPack>;
+#else
+using ActivePackList1 = ActivePackList0;
 #endif
 #if EIDOS_PACK_CSS_IN_JS
-    CssInJsPack
+using ActivePackList2 = ActivePackList1::append<CssInJsPack>;
+#else
+using ActivePackList2 = ActivePackList1;
+#endif
 #if EIDOS_PACK_CORE_WEB
-    ,
+using ActivePackList3 = ActivePackList2::append<CoreWebPack>;
+#else
+using ActivePackList3 = ActivePackList2;
 #endif
-#endif
-#if EIDOS_PACK_CORE_WEB
-    CoreWebPack
-#endif
->;
+
+using ActiveToolkitDispatcher = typename DispatcherFromList<ActivePackList3>::type;
 
 } // namespace eidos::packs

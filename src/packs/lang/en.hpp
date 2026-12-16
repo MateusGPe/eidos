@@ -45,17 +45,6 @@ struct LangEnPack {
         "od", "uc", "ct", "em", "wr", "ra", "ap", "li"
     };
 
-    static constexpr std::array<std::string_view, 7> kPlumbingExactAttrs = {
-        "id", "class", "style", "tabindex", "role", "aria-hidden", "data-poster"
-    };
-
-    static constexpr std::array<std::string_view, 15> kAnalyticsAttrPrefixes = {
-        "data-gtm", "data-ga", "data-analytics", "data-track",
-        "data-token", "data-entity", "data-label", "data-related",
-        "data-action", "data-event", "data-click", "data-impression",
-        "data-log", "gtm_", "ga_"
-    };
-
     static constexpr LanguagePack descriptor() noexcept {
         return LanguagePack{
             .id = id,
@@ -66,8 +55,6 @@ struct LangEnPack {
             .type_slot_names = kTypeSlotNames,
             .default_slot_name = "slot",
             .css_semantic_bigrams = kCssSemanticBigrams,
-            .analytics_attr_prefixes = kAnalyticsAttrPrefixes,
-            .plumbing_exact_attrs = kPlumbingExactAttrs,
         };
     }
 };

@@ -1,4 +1,5 @@
 #include "packs/pack_registry.hpp"
+#include "eidos.h"
 
 #ifndef EIDOS_PACK_TAILWIND
 #define EIDOS_PACK_TAILWIND 1
@@ -125,4 +126,40 @@ uint32_t compute_toolkit_mask(std::span<const std::string_view> ids) noexcept {
     return mask;
 }
 
+uint32_t compute_language_mask(std::span<const std::string_view> ids) noexcept {
+    uint32_t mask = 0;
+    for (std::string_view id : ids) {
+        if (const auto *p = find_language_pack(id)) {
+            mask |= p->bit;
+        }
+    }
+    return mask;
+}
+
 } // namespace eidos::packs
+
+extern "C" {
+
+size_t eidos_pack_toolkit_count(void) {
+    return eidos::packs::kDefaultToolkitIds.size();
+}
+
+const char *eidos_pack_toolkit_id(size_t index) {
+    if (index >= eidos::packs::kDefaultToolkitIds.size()) {
+        return nullptr;
+    }
+    return eidos::packs::kDefaultToolkitIds[index].data();
+}
+
+size_t eidos_pack_language_count(void) {
+    return eidos::packs::kDefaultLanguageIds.size();
+}
+
+const char *eidos_pack_language_id(size_t index) {
+    if (index >= eidos::packs::kDefaultLanguageIds.size()) {
+        return nullptr;
+    }
+    return eidos::packs::kDefaultLanguageIds[index].data();
+}
+
+} // extern "C"

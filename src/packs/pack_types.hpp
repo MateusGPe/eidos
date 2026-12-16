@@ -22,6 +22,8 @@ struct ToolkitPack {
     std::span<const std::string_view> css_short_semantic_tokens{};
     std::span<const std::string_view> css_semantic_prefixes{};
     std::span<const std::string_view> css_hash_prefixes{};
+    std::span<const std::string_view> analytics_attr_prefixes{};
+    std::span<const std::string_view> plumbing_exact_attrs{};
 };
 
 /// Non-owning, constexpr-friendly descriptor for a natural-language / locale pack.
@@ -36,8 +38,6 @@ struct LanguagePack {
     std::span<const std::pair<std::string_view, std::string_view>> type_slot_names{};
     std::string_view default_slot_name{};
     std::span<const std::string_view> css_semantic_bigrams{};
-    std::span<const std::string_view> analytics_attr_prefixes{};
-    std::span<const std::string_view> plumbing_exact_attrs{};
 };
 
 } // namespace eidos::packs

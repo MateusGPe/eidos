@@ -1,6 +1,7 @@
 #include "context/runtime_context.hpp"
 #include "common/portability.hpp"
 #include "common/utf8_text.hpp"
+#include "context/runtime_context_internal.hpp"
 #include "eidos.h"
 #include "packs/pack_registry.hpp"
 
@@ -18,103 +19,54 @@ std::string to_ascii_lower(std::string_view s) {
     return out;
 }
 
-std::vector<std::string> *find_list_field(RuntimeContextData &d, std::string_view key) noexcept {
-    if (key == "toolkits") return &d.toolkits;
-    if (key == "languages") return &d.languages;
-    if (key == "currency_prefixes") return &d.currency_prefixes;
-    if (key == "purchase_cues") return &d.purchase_cues;
-    if (key == "purchase_cue_regexes") return &d.purchase_cue_regexes;
-    if (key == "non_price_number_exclusions") return &d.non_price_number_exclusions;
-    if (key == "non_price_number_exclusion_regexes") return &d.non_price_number_exclusion_regexes;
-    if (key == "generic_classes") return &d.generic_classes;
-    if (key == "utility_class_prefixes") return &d.utility_class_prefixes;
-    if (key == "non_semantic_class_prefixes") return &d.non_semantic_class_prefixes;
-    if (key == "non_semantic_exact_classes") return &d.non_semantic_exact_classes;
-    if (key == "non_semantic_class_regexes") return &d.non_semantic_class_regexes;
-    if (key == "plumbing_exact_attrs") return &d.plumbing_exact_attrs;
-    if (key == "analytics_attr_prefixes") return &d.analytics_attr_prefixes;
-    if (key == "analytics_attr_regexes") return &d.analytics_attr_regexes;
-    if (key == "transient_state_classes") return &d.transient_state_classes;
-    if (key == "transient_state_class_prefixes") return &d.transient_state_class_prefixes;
-    if (key == "transient_state_class_substrings") return &d.transient_state_class_substrings;
-    if (key == "transient_state_class_regexes") return &d.transient_state_class_regexes;
-    if (key == "hashed_class_regexes") return &d.hashed_class_regexes;
-    if (key == "css_short_semantic_tokens") return &d.css_short_semantic_tokens;
-    if (key == "css_semantic_prefixes") return &d.css_semantic_prefixes;
-    if (key == "css_hash_prefixes") return &d.css_hash_prefixes;
-    if (key == "css_semantic_bigrams") return &d.css_semantic_bigrams;
-    return nullptr;
-}
-
-void append_unique(std::vector<std::string> &dst, std::span<const std::string_view> src) {
-    for (std::string_view s : src) {
-        if (!s.empty() && std::find(dst.begin(), dst.end(), s) == dst.end()) {
-            dst.emplace_back(s);
+bool is_ascii_lower(std::string_view s) noexcept {
+    for (unsigned char c : s) {
+        if (c >= 0x80 || (c >= 'A' && c <= 'Z')) {
+            return false;
         }
     }
+    return true;
+}
+
+void push_unique_sv(std::vector<std::string_view> &dst, std::string_view sv) {
+    if (std::find(dst.begin(), dst.end(), sv) == dst.end()) {
+        dst.push_back(sv);
+    }
+}
+
+template <typename PackPtr, typename Getter>
+bool pack_contains(std::span<const PackPtr> packs, Getter getter, std::string_view val) noexcept {
+    for (const PackPtr p : packs) {
+        for (std::string_view sv : getter(*p)) {
+            if (sv == val) return true;
+        }
+    }
+    return false;
+}
+
+bool layer_has_in_packs(const detail::ResolvedPacks &rp, std::string_view key, std::string_view val) noexcept {
+    const std::span<const packs::ToolkitPack *const> tks(rp.toolkits);
+    const std::span<const packs::LanguagePack *const> lgs(rp.languages);
+    if (key == "currency_prefixes") return pack_contains(lgs, [](const auto &p) { return p.currency_prefixes; }, val);
+    if (key == "purchase_cues") return pack_contains(lgs, [](const auto &p) { return p.purchase_cues; }, val);
+    if (key == "non_price_number_exclusions") return pack_contains(lgs, [](const auto &p) { return p.non_price_number_exclusions; }, val);
+    if (key == "css_semantic_bigrams") return pack_contains(lgs, [](const auto &p) { return p.css_semantic_bigrams; }, val);
+    if (key == "generic_classes") return pack_contains(tks, [](const auto &p) { return p.generic_classes; }, val);
+    if (key == "utility_class_prefixes") return pack_contains(tks, [](const auto &p) { return p.utility_class_prefixes; }, val);
+    if (key == "non_semantic_class_prefixes") return pack_contains(tks, [](const auto &p) { return p.non_semantic_class_prefixes; }, val);
+    if (key == "non_semantic_exact_classes") return pack_contains(tks, [](const auto &p) { return p.non_semantic_exact_classes; }, val);
+    if (key == "plumbing_exact_attrs") return pack_contains(tks, [](const auto &p) { return p.plumbing_exact_attrs; }, val);
+    if (key == "analytics_attr_prefixes") return pack_contains(tks, [](const auto &p) { return p.analytics_attr_prefixes; }, val);
+    if (key == "transient_state_classes") return pack_contains(tks, [](const auto &p) { return p.transient_state_classes; }, val);
+    if (key == "transient_state_class_prefixes") return pack_contains(tks, [](const auto &p) { return p.transient_state_class_prefixes; }, val);
+    if (key == "transient_state_class_substrings") return pack_contains(tks, [](const auto &p) { return p.transient_state_class_substrings; }, val);
+    if (key == "css_short_semantic_tokens") return pack_contains(tks, [](const auto &p) { return p.css_short_semantic_tokens; }, val);
+    if (key == "css_semantic_prefixes") return pack_contains(tks, [](const auto &p) { return p.css_semantic_prefixes; }, val);
+    if (key == "css_hash_prefixes") return pack_contains(tks, [](const auto &p) { return p.css_hash_prefixes; }, val);
+    return false;
 }
 
 } // namespace
-
-void RuntimeContextData::apply_toolkit_packs() {
-    generic_classes.clear();
-    utility_class_prefixes.clear();
-    non_semantic_class_prefixes.clear();
-    non_semantic_exact_classes.clear();
-    transient_state_classes.clear();
-    transient_state_class_prefixes.clear();
-    transient_state_class_substrings.clear();
-    css_short_semantic_tokens.clear();
-    css_semantic_prefixes.clear();
-    css_hash_prefixes.clear();
-
-    for (const std::string &id : toolkits) {
-        const auto *pack = packs::find_toolkit_pack(id);
-        if (!pack) continue;
-        append_unique(generic_classes, pack->generic_classes);
-        append_unique(utility_class_prefixes, pack->utility_class_prefixes);
-        append_unique(non_semantic_class_prefixes, pack->non_semantic_class_prefixes);
-        append_unique(non_semantic_exact_classes, pack->non_semantic_exact_classes);
-        append_unique(transient_state_classes, pack->transient_state_classes);
-        append_unique(transient_state_class_prefixes, pack->transient_state_class_prefixes);
-        append_unique(transient_state_class_substrings, pack->transient_state_class_substrings);
-        append_unique(css_short_semantic_tokens, pack->css_short_semantic_tokens);
-        append_unique(css_semantic_prefixes, pack->css_semantic_prefixes);
-        append_unique(css_hash_prefixes, pack->css_hash_prefixes);
-    }
-}
-
-void RuntimeContextData::apply_language_packs() {
-    currency_prefixes.clear();
-    purchase_cues.clear();
-    non_price_number_exclusions.clear();
-    tag_slot_names.clear();
-    type_slot_names.clear();
-    default_slot_name = "slot";
-    css_semantic_bigrams.clear();
-    analytics_attr_prefixes.clear();
-    plumbing_exact_attrs.clear();
-
-    for (const std::string &id : languages) {
-        const auto *pack = packs::find_language_pack(id);
-        if (!pack) continue;
-        append_unique(currency_prefixes, pack->currency_prefixes);
-        append_unique(purchase_cues, pack->purchase_cues);
-        append_unique(non_price_number_exclusions, pack->non_price_number_exclusions);
-        for (const auto &[k, v] : pack->tag_slot_names) {
-            tag_slot_names[std::string(k)] = std::string(v);
-        }
-        for (const auto &[k, v] : pack->type_slot_names) {
-            type_slot_names[std::string(k)] = std::string(v);
-        }
-        if (!pack->default_slot_name.empty()) {
-            default_slot_name = std::string(pack->default_slot_name);
-        }
-        append_unique(css_semantic_bigrams, pack->css_semantic_bigrams);
-        append_unique(analytics_attr_prefixes, pack->analytics_attr_prefixes);
-        append_unique(plumbing_exact_attrs, pack->plumbing_exact_attrs);
-    }
-}
 
 RuntimeContextData RuntimeContextData::defaults() {
     RuntimeContextData d;
@@ -128,35 +80,54 @@ RuntimeContextData RuntimeContextData::defaults() {
     d.css_obfuscation_threshold = 0.70f;
     d.css_min_hash_length = 5;
     d.css_max_utility_length = 4;
-    d.apply_toolkit_packs();
-    d.apply_language_packs();
     return d;
 }
 
 std::shared_ptr<const CompiledContext> CompiledContext::compile(const RuntimeContextData &data) {
     auto out = std::make_shared<CompiledContext>();
+    const detail::ResolvedPacks rp = detail::ResolvedPacks::from(data);
+    const std::span<const packs::ToolkitPack *const> tks(rp.toolkits);
+    const std::span<const packs::LanguagePack *const> lgs(rp.languages);
 
-    // First pass: compute exact arena size (with margin for UTF-8 case folding) so `arena` never reallocates.
-    size_t total_bytes = data.default_slot_name.size();
-    auto count_list = [&](const std::vector<std::string> &vec, bool folded) {
-        for (const auto &s : vec) total_bytes += folded ? (s.size() * 2 + 4) : s.size();
+    for (const auto *p : tks) {
+        out->toolkit_mask |= p->bit;
+    }
+
+    const auto resolved_tag_slots =
+        detail::resolve_language_map(lgs, data.tag_slot_names, [](const auto &p) { return p.tag_slot_names; });
+    const auto resolved_type_slots =
+        detail::resolve_language_map(lgs, data.type_slot_names, [](const auto &p) { return p.type_slot_names; });
+    const std::string_view resolved_default_slot = detail::resolve_default_slot_name(lgs, data);
+
+    // Pass 1: compute exact arena bytes needed (only non-rodata or non-lowercase-folded strings)
+    // so `out->arena` never reallocates.
+    size_t total_bytes = data.default_slot_name_overridden ? resolved_default_slot.size() : 0;
+    auto count_layered = [&](auto packs_span, const ListLayer &layer, auto getter, bool lowercase) {
+        detail::for_each_layered_item(packs_span, layer, getter, [&](std::string_view sv, bool is_rodata) {
+            if (is_rodata && (!lowercase || is_ascii_lower(sv))) {
+                return;
+            }
+            total_bytes += lowercase ? (sv.size() * 2 + 4) : sv.size();
+        });
     };
-    count_list(data.currency_prefixes, false);
-    count_list(data.purchase_cues, true);
-    count_list(data.non_price_number_exclusions, true);
-    count_list(data.generic_classes, true);
-    count_list(data.utility_class_prefixes, true);
-    count_list(data.non_semantic_class_prefixes, true);
-    count_list(data.non_semantic_exact_classes, true);
-    count_list(data.plumbing_exact_attrs, true);
-    count_list(data.analytics_attr_prefixes, true);
-    count_list(data.css_short_semantic_tokens, false);
-    count_list(data.css_semantic_prefixes, false);
-    count_list(data.css_hash_prefixes, false);
-    for (const auto &[k, v] : data.tag_slot_names) {
+
+    count_layered(lgs, data.currency_prefixes, [](const auto &p) { return p.currency_prefixes; }, false);
+    count_layered(lgs, data.purchase_cues, [](const auto &p) { return p.purchase_cues; }, true);
+    count_layered(lgs, data.non_price_number_exclusions, [](const auto &p) { return p.non_price_number_exclusions; }, true);
+    count_layered(tks, data.generic_classes, [](const auto &p) { return p.generic_classes; }, true);
+    count_layered(tks, data.utility_class_prefixes, [](const auto &p) { return p.utility_class_prefixes; }, true);
+    count_layered(tks, data.non_semantic_class_prefixes, [](const auto &p) { return p.non_semantic_class_prefixes; }, true);
+    count_layered(tks, data.non_semantic_exact_classes, [](const auto &p) { return p.non_semantic_exact_classes; }, true);
+    count_layered(tks, data.plumbing_exact_attrs, [](const auto &p) { return p.plumbing_exact_attrs; }, true);
+    count_layered(tks, data.analytics_attr_prefixes, [](const auto &p) { return p.analytics_attr_prefixes; }, true);
+    count_layered(tks, data.css_short_semantic_tokens, [](const auto &p) { return p.css_short_semantic_tokens; }, false);
+    count_layered(tks, data.css_semantic_prefixes, [](const auto &p) { return p.css_semantic_prefixes; }, false);
+    count_layered(tks, data.css_hash_prefixes, [](const auto &p) { return p.css_hash_prefixes; }, false);
+
+    for (const auto &[k, v] : resolved_tag_slots) {
         total_bytes += k.size() * 2 + 4 + v.size();
     }
-    for (const auto &[k, v] : data.type_slot_names) {
+    for (const auto &[k, v] : resolved_type_slots) {
         total_bytes += v.size();
     }
 
@@ -168,43 +139,40 @@ std::shared_ptr<const CompiledContext> CompiledContext::compile(const RuntimeCon
         return std::string_view(out->arena.data() + off, s.size());
     };
 
-    auto push_list = [&](const std::vector<std::string> &src,
-                         std::vector<std::string_view> &dst,
-                         bool lowercase) {
-        dst.reserve(src.size());
-        for (const auto &s : src) {
-            if (s.empty()) continue;
-            if (lowercase) {
-                dst.push_back(push_sv(common::fold_case_utf8(s)));
+    auto intern_layered = [&](auto packs_span,
+                              const ListLayer &layer,
+                              auto getter,
+                              std::vector<std::string_view> &dst,
+                              bool lowercase) {
+        detail::for_each_layered_item(packs_span, layer, getter, [&](std::string_view sv, bool is_rodata) {
+            std::string_view resolved;
+            if (is_rodata && (!lowercase || is_ascii_lower(sv))) {
+                resolved = sv;
+            } else if (lowercase) {
+                resolved = push_sv(common::fold_case_utf8(sv));
             } else {
-                dst.push_back(push_sv(s));
+                resolved = push_sv(sv);
             }
-        }
+            push_unique_sv(dst, resolved);
+        });
     };
 
-    std::vector<std::string_view> toolkit_ids;
-    toolkit_ids.reserve(data.toolkits.size());
-    for (const auto &id : data.toolkits) {
-        toolkit_ids.emplace_back(id);
-    }
-    out->toolkit_mask = packs::compute_toolkit_mask(toolkit_ids);
-
-    push_list(data.currency_prefixes, out->currency_prefixes, false);
+    intern_layered(lgs, data.currency_prefixes, [](const auto &p) { return p.currency_prefixes; }, out->currency_prefixes, false);
     out->currency_prefixes_set.build(out->currency_prefixes);
     out->type_inference_min_ratio = std::clamp(data.type_inference_min_ratio, 0.0f, 1.0f);
 
-    push_list(data.purchase_cues, out->purchase_cues, true);
-    push_list(data.non_price_number_exclusions, out->non_price_number_exclusions, true);
+    intern_layered(lgs, data.purchase_cues, [](const auto &p) { return p.purchase_cues; }, out->purchase_cues, true);
+    intern_layered(lgs, data.non_price_number_exclusions, [](const auto &p) { return p.non_price_number_exclusions; }, out->non_price_number_exclusions, true);
 
-    push_list(data.generic_classes, out->generic_classes, true);
+    intern_layered(tks, data.generic_classes, [](const auto &p) { return p.generic_classes; }, out->generic_classes, true);
     out->generic_classes_set.build(out->generic_classes);
-    push_list(data.utility_class_prefixes, out->utility_class_prefixes, true);
+    intern_layered(tks, data.utility_class_prefixes, [](const auto &p) { return p.utility_class_prefixes; }, out->utility_class_prefixes, true);
     out->utility_class_prefixes_set.build(out->utility_class_prefixes);
-    push_list(data.non_semantic_class_prefixes, out->non_semantic_class_prefixes, true);
-    push_list(data.non_semantic_exact_classes, out->non_semantic_exact_classes, true);
+    intern_layered(tks, data.non_semantic_class_prefixes, [](const auto &p) { return p.non_semantic_class_prefixes; }, out->non_semantic_class_prefixes, true);
+    intern_layered(tks, data.non_semantic_exact_classes, [](const auto &p) { return p.non_semantic_exact_classes; }, out->non_semantic_exact_classes, true);
 
-    out->tag_slot_names.reserve(data.tag_slot_names.size());
-    for (const auto &[k, v] : data.tag_slot_names) {
+    out->tag_slot_names.reserve(resolved_tag_slots.size());
+    for (const auto &[k, v] : resolved_tag_slots) {
         if (!k.empty() && !v.empty()) {
             out->tag_slot_names.emplace_back(push_sv(to_ascii_lower(k)), push_sv(v));
         }
@@ -212,7 +180,7 @@ std::shared_ptr<const CompiledContext> CompiledContext::compile(const RuntimeCon
     std::sort(out->tag_slot_names.begin(), out->tag_slot_names.end(),
               [](const auto &a, const auto &b) { return a.first < b.first; });
 
-    for (const auto &[k, v] : data.type_slot_names) {
+    for (const auto &[k, v] : resolved_type_slots) {
         if (v.empty()) continue;
         const std::string ku = to_ascii_lower(k);
         if (ku == "currency") {
@@ -229,57 +197,73 @@ std::shared_ptr<const CompiledContext> CompiledContext::compile(const RuntimeCon
             out->type_slot_names[static_cast<size_t>(SlotType::CLASS_LIST)] = push_sv(v);
         }
     }
-    out->default_slot_name = data.default_slot_name.empty()
-        ? std::string_view("slot")
-        : push_sv(data.default_slot_name);
+    out->default_slot_name = data.default_slot_name_overridden
+        ? push_sv(resolved_default_slot)
+        : resolved_default_slot;
 
-    push_list(data.plumbing_exact_attrs, out->plumbing_exact_attrs, true);
+    intern_layered(tks, data.plumbing_exact_attrs, [](const auto &p) { return p.plumbing_exact_attrs; }, out->plumbing_exact_attrs, true);
     out->plumbing_exact_attrs_set.build(out->plumbing_exact_attrs);
-    push_list(data.analytics_attr_prefixes, out->analytics_attr_prefixes, true);
+    intern_layered(tks, data.analytics_attr_prefixes, [](const auto &p) { return p.analytics_attr_prefixes; }, out->analytics_attr_prefixes, true);
     out->analytics_attr_prefixes_set.build(out->analytics_attr_prefixes);
 
-    push_list(data.css_short_semantic_tokens, out->css_short_semantic_tokens, false);
+    intern_layered(tks, data.css_short_semantic_tokens, [](const auto &p) { return p.css_short_semantic_tokens; }, out->css_short_semantic_tokens, false);
     out->css_short_semantic_tokens_set.build(out->css_short_semantic_tokens);
-    push_list(data.css_semantic_prefixes, out->css_semantic_prefixes, false);
+    intern_layered(tks, data.css_semantic_prefixes, [](const auto &p) { return p.css_semantic_prefixes; }, out->css_semantic_prefixes, false);
     out->css_semantic_prefixes_set.build(out->css_semantic_prefixes);
-    push_list(data.css_hash_prefixes, out->css_hash_prefixes, false);
+
+    std::vector<std::string_view> css_hash_prefixes;
+    intern_layered(tks, data.css_hash_prefixes, [](const auto &p) { return p.css_hash_prefixes; }, css_hash_prefixes, false);
+    out->css_hash_prefixes_set.build(css_hash_prefixes);
 
     out->css_bigram_mask.fill(0);
-    for (const auto &bg : data.css_semantic_bigrams) {
-        if (bg.size() >= 2) {
-            const unsigned char a = common::ascii_tolower(static_cast<unsigned char>(bg[0]));
-            const unsigned char b = common::ascii_tolower(static_cast<unsigned char>(bg[1]));
-            if (a >= 'a' && a <= 'z' && b >= 'a' && b <= 'z') {
-                out->css_bigram_mask[static_cast<size_t>(a - 'a')] |= (1u << static_cast<unsigned>(b - 'a'));
+    detail::for_each_layered_item(
+        lgs, data.css_semantic_bigrams,
+        [](const auto &p) { return p.css_semantic_bigrams; },
+        [&](std::string_view bg, bool) {
+            if (bg.size() >= 2) {
+                const unsigned char a = common::ascii_tolower(static_cast<unsigned char>(bg[0]));
+                const unsigned char b = common::ascii_tolower(static_cast<unsigned char>(bg[1]));
+                if (a >= 'a' && a <= 'z' && b >= 'a' && b <= 'z') {
+                    out->css_bigram_mask[static_cast<size_t>(a - 'a')] |=
+                        (1u << static_cast<unsigned>(b - 'a'));
+                }
             }
-        }
-    }
+        });
     out->css_obfuscation_threshold = std::clamp(data.css_obfuscation_threshold, 0.0f, 1.0f);
     out->css_min_hash_length = data.css_min_hash_length;
     out->css_max_utility_length = data.css_max_utility_length;
 
-    // Compile unified Aho-Corasick + RE2 FilterMatchers
-    for (const auto &cue : data.purchase_cues) out->purchase_cue_matcher.add_word(cue);
+    // Compile unified Aho-Corasick + RE2 FilterMatchers directly from layered sources
+    for (std::string_view cue : out->purchase_cues) out->purchase_cue_matcher.add_word(cue);
     for (const auto &re : data.purchase_cue_regexes) out->purchase_cue_matcher.add_regex(re);
     out->purchase_cue_matcher.compile();
 
-    for (const auto &ex : data.non_price_number_exclusions) out->non_price_exclusion_matcher.add_substring(ex);
+    for (std::string_view ex : out->non_price_number_exclusions) out->non_price_exclusion_matcher.add_substring(ex);
     for (const auto &re : data.non_price_number_exclusion_regexes) out->non_price_exclusion_matcher.add_regex(re);
     out->non_price_exclusion_matcher.compile();
 
-    for (const auto &cls : data.non_semantic_exact_classes) out->non_semantic_class_matcher.add_exact(cls);
-    for (const auto &p : data.non_semantic_class_prefixes) out->non_semantic_class_matcher.add_prefix(p);
+    for (std::string_view cls : out->non_semantic_exact_classes) out->non_semantic_class_matcher.add_exact(cls);
+    for (std::string_view p : out->non_semantic_class_prefixes) out->non_semantic_class_matcher.add_prefix(p);
     for (const auto &re : data.non_semantic_class_regexes) out->non_semantic_class_matcher.add_regex(re);
     out->non_semantic_class_matcher.compile();
 
-    for (const auto &a : data.plumbing_exact_attrs) out->analytics_attr_matcher.add_exact(a);
-    for (const auto &p : data.analytics_attr_prefixes) out->analytics_attr_matcher.add_prefix(p);
+    for (std::string_view a : out->plumbing_exact_attrs) out->analytics_attr_matcher.add_exact(a);
+    for (std::string_view p : out->analytics_attr_prefixes) out->analytics_attr_matcher.add_prefix(p);
     for (const auto &re : data.analytics_attr_regexes) out->analytics_attr_matcher.add_regex(re);
     out->analytics_attr_matcher.compile();
 
-    for (const auto &cls : data.transient_state_classes) out->transient_class_matcher.add_exact(cls);
-    for (const auto &p : data.transient_state_class_prefixes) out->transient_class_matcher.add_prefix(p);
-    for (const auto &sub : data.transient_state_class_substrings) out->transient_class_matcher.add_substring(sub);
+    detail::for_each_layered_item(
+        tks, data.transient_state_classes,
+        [](const auto &p) { return p.transient_state_classes; },
+        [&](std::string_view cls, bool) { out->transient_class_matcher.add_exact(cls); });
+    detail::for_each_layered_item(
+        tks, data.transient_state_class_prefixes,
+        [](const auto &p) { return p.transient_state_class_prefixes; },
+        [&](std::string_view p, bool) { out->transient_class_matcher.add_prefix(p); });
+    detail::for_each_layered_item(
+        tks, data.transient_state_class_substrings,
+        [](const auto &p) { return p.transient_state_class_substrings; },
+        [&](std::string_view sub, bool) { out->transient_class_matcher.add_substring(sub); });
     for (const auto &re : data.transient_state_class_regexes) out->transient_class_matcher.add_regex(re);
     out->transient_class_matcher.compile();
 
@@ -306,38 +290,6 @@ std::shared_ptr<const CompiledContext> CompiledContext::compile(const RuntimeCon
     }
 
     return out;
-}
-
-bool CompiledContext::has_exact(
-    std::span<const std::string_view> list, std::string_view val) noexcept {
-    for (std::string_view item : list) {
-        if (val == item) return true;
-    }
-    return false;
-}
-
-bool CompiledContext::has_prefix(
-    std::span<const std::string_view> list, std::string_view val) noexcept {
-    for (std::string_view p : list) {
-        if (val.starts_with(p)) return true;
-    }
-    return false;
-}
-
-bool CompiledContext::has_semantic_prefix(
-    std::span<const std::string_view> list, std::string_view token) noexcept {
-    for (std::string_view prefix : list) {
-        if (prefix.back() == '-') {
-            if (token.starts_with(prefix)) return true;
-        } else {
-            if (token == prefix ||
-                (token.starts_with(prefix) && token.size() > prefix.size() &&
-                 token[prefix.size()] == '-')) {
-                return true;
-            }
-        }
-    }
-    return false;
 }
 
 std::string_view CompiledContext::lookup_tag_slot(std::string_view tag) const noexcept {
@@ -387,39 +339,58 @@ void RuntimeContext::reset() {
 
 bool RuntimeContext::set_list(std::string_view key, std::span<const std::string> items) {
     std::lock_guard<std::mutex> lock(mu_);
-    auto *target = find_list_field(data_, key);
-    if (!target) return false;
-    target->assign(items.begin(), items.end());
-    if (key == "toolkits") data_.apply_toolkit_packs();
-    else if (key == "languages") data_.apply_language_packs();
-    rebuild_locked();
-    return true;
+    if (auto *layer = detail::find_list_layer(data_, key)) {
+        layer->overridden = true;
+        layer->items.assign(items.begin(), items.end());
+        rebuild_locked();
+        return true;
+    }
+    if (auto *raw = detail::find_raw_list_field(data_, key)) {
+        raw->assign(items.begin(), items.end());
+        rebuild_locked();
+        return true;
+    }
+    return false;
 }
 
 bool RuntimeContext::add_list_item(std::string_view key, std::string item) {
     if (item.empty()) return false;
     std::lock_guard<std::mutex> lock(mu_);
-    auto *target = find_list_field(data_, key);
-    if (!target) return false;
-    if (std::find(target->begin(), target->end(), item) == target->end()) {
-        target->push_back(std::move(item));
-        if (key == "toolkits") data_.apply_toolkit_packs();
-        else if (key == "languages") data_.apply_language_packs();
-        rebuild_locked();
+    if (auto *layer = detail::find_list_layer(data_, key)) {
+        const bool in_layer = std::find(layer->items.begin(), layer->items.end(), item) != layer->items.end();
+        if (!in_layer) {
+            bool in_pack = false;
+            if (!layer->overridden) {
+                const auto rp = detail::ResolvedPacks::from(data_);
+                in_pack = layer_has_in_packs(rp, key, item);
+            }
+            if (!in_pack) {
+                layer->items.push_back(std::move(item));
+                rebuild_locked();
+            }
+        }
+        return true;
     }
-    return true;
+    if (auto *raw = detail::find_raw_list_field(data_, key)) {
+        if (std::find(raw->begin(), raw->end(), item) == raw->end()) {
+            raw->push_back(std::move(item));
+            rebuild_locked();
+        }
+        return true;
+    }
+    return false;
 }
 
 bool RuntimeContext::set_map_entry(std::string_view map_key, std::string key, std::string val) {
     if (key.empty() || val.empty()) return false;
     std::lock_guard<std::mutex> lock(mu_);
     if (map_key == "tag_slot_names") {
-        data_.tag_slot_names[std::move(key)] = std::move(val);
+        detail::upsert_sorted_pair(data_.tag_slot_names.entries, std::move(key), std::move(val));
         rebuild_locked();
         return true;
     }
     if (map_key == "type_slot_names") {
-        data_.type_slot_names[std::move(key)] = std::move(val);
+        detail::upsert_sorted_pair(data_.type_slot_names.entries, std::move(key), std::move(val));
         rebuild_locked();
         return true;
     }
