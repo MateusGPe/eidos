@@ -1,0 +1,130 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "context/runtime_context.hpp"
+#include "css/class_classifier.hpp"
+#include "eidos.h"
+#include "induction/slot_naming.hpp"
+#include "packs/pack_dispatch.hpp"
+#include "packs/pack_registry.hpp"
+
+#include <string>
+#include <vector>
+
+namespace {
+
+struct UniqueCtx {
+    eidos_context_t *ptr = nullptr;
+    explicit UniqueCtx(eidos_context_t *p = nullptr) : ptr(p) {}
+    ~UniqueCtx() { eidos_context_free(ptr); }
+    UniqueCtx(const UniqueCtx &) = delete;
+    UniqueCtx &operator=(const UniqueCtx &) = delete;
+};
+
+} // namespace
+
+TEST_CASE("Pack registry exposes built-in toolkits and languages", "[packs]") {
+    const auto toolkits = eidos::packs::default_toolkit_ids();
+    REQUIRE(!toolkits.empty());
+    REQUIRE(eidos::packs::find_toolkit_pack("tailwind") != nullptr);
+    REQUIRE(eidos::packs::find_toolkit_pack("css_in_js") != nullptr);
+    REQUIRE(eidos::packs::find_toolkit_pack("core_web") != nullptr);
+    REQUIRE(eidos::packs::find_toolkit_pack("nonexistent_pack") == nullptr);
+
+    const auto langs = eidos::packs::default_language_ids();
+    REQUIRE(!langs.empty());
+    REQUIRE(eidos::packs::find_language_pack("en") != nullptr);
+    REQUIRE(eidos::packs::find_language_pack("pt") != nullptr);
+    REQUIRE(eidos::packs::find_language_pack("currency_global") != nullptr);
+    REQUIRE(eidos::packs::find_language_pack("xx_unknown") == nullptr);
+}
+
+TEST_CASE("Toolkit pack toggling controls Tailwind and CSS-in-JS heuristics", "[packs]") {
+    UniqueCtx ctx(eidos_context_create());
+    REQUIRE(ctx.ptr != nullptr);
+
+    // Default context has tailwind and css_in_js enabled
+    {
+        const auto snap = ctx.ptr->impl.snapshot();
+        const eidos::css_heuristics::ClassifierConfig cfg;
+        // Tailwind arbitrary value & variant stripping
+        const auto tw_arb = eidos::css_heuristics::classify_class_name("w-[120px]", cfg, 1, *snap);
+        REQUIRE(tw_arb.is_obfuscated);
+
+        const auto tw_var = eidos::css_heuristics::classify_class_name("hover:p-4", cfg, 1, *snap);
+        REQUIRE(!tw_var.is_obfuscated);
+
+        // CSS-in-JS StyleX / Styled-Components
+        const auto sx = eidos::css_heuristics::classify_class_name("x1lliihq", cfg, 1, *snap);
+        REQUIRE(sx.is_obfuscated);
+
+        // Tailwind slot_naming utility filtering: "text-xs" and "font-bold" are skipped, "price" wins
+        eidos::SchemaNode node;
+        node.tag_name = "span";
+        node.static_classes = {"price", "text-xs", "font-bold"};
+        REQUIRE(eidos::induction::semantic_base_name(node, nullptr, eidos::SlotType::TEXT, *snap) == "price");
+    }
+
+    // Disable tailwind and css_in_js, keep only core_web
+    const std::string only_core = R"({"toolkits": ["core_web"]})";
+    REQUIRE(eidos_context_load_json(ctx.ptr, only_core.data(), only_core.size(), true));
+    {
+        const auto snap = ctx.ptr->impl.snapshot();
+        const eidos::css_heuristics::ClassifierConfig cfg;
+
+        // With tailwind disabled, w-[120px] is NOT treated as known_bundler_signature
+        const auto tw_arb = eidos::css_heuristics::classify_class_name("w-[120px]", cfg, 1, *snap);
+        REQUIRE(std::string(tw_arb.reason) != "known_bundler_signature");
+
+        // With css_in_js disabled, x1lliihq is NOT treated as known_bundler_signature
+        const auto sx = eidos::css_heuristics::classify_class_name("x1lliihq", cfg, 1, *snap);
+        REQUIRE(std::string(sx.reason) != "known_bundler_signature");
+
+        // With tailwind disabled, "font-bold" is NOT filtered as a Tailwind utility in slot_naming
+        eidos::SchemaNode node;
+        node.tag_name = "span";
+        node.static_classes = {"price", "font-bold"};
+        REQUIRE(eidos::induction::semantic_base_name(node, nullptr, eidos::SlotType::TEXT, *snap) == "font_bold");
+    }
+}
+
+TEST_CASE("Language pack toggling controls purchase cues and currencies", "[packs]") {
+    UniqueCtx ctx(eidos_context_create());
+    REQUIRE(ctx.ptr != nullptr);
+
+    const std::string pt_only = R"({"languages": ["pt"]})";
+    REQUIRE(eidos_context_load_json(ctx.ptr, pt_only.data(), pt_only.size(), true));
+    {
+        const auto snap = ctx.ptr->impl.snapshot();
+        REQUIRE(snap->purchase_cue_matcher.matches("comprar agora"));
+        REQUIRE_FALSE(snap->purchase_cue_matcher.matches("add to bag"));
+        REQUIRE(snap->currency_prefixes_set.contains("R$"));
+        REQUIRE_FALSE(snap->currency_prefixes_set.contains("USD"));
+    }
+
+    const std::string en_only = R"({"languages": ["en"]})";
+    REQUIRE(eidos_context_load_json(ctx.ptr, en_only.data(), en_only.size(), true));
+    {
+        const auto snap = ctx.ptr->impl.snapshot();
+        REQUIRE(snap->purchase_cue_matcher.matches("add to bag"));
+        REQUIRE_FALSE(snap->purchase_cue_matcher.matches("comprar agora"));
+    }
+}
+
+TEST_CASE("SortedExactSet and BucketedPrefixSet handle edge cases deterministically", "[packs]") {
+    eidos::SortedExactSet exact;
+    exact.build({"alpha", "beta", "alpha", ""});
+    REQUIRE_FALSE(exact.contains(""));
+    REQUIRE(exact.contains("alpha"));
+    REQUIRE(exact.contains("beta"));
+    REQUIRE_FALSE(exact.contains("gamma"));
+    REQUIRE_FALSE(exact.contains("\xFF\xFE"));
+
+    eidos::BucketedPrefixSet prefixes;
+    prefixes.build({"p-", "px-", "bg-", "p-"});
+    REQUIRE_FALSE(prefixes.matches(""));
+    REQUIRE(prefixes.matches("p-4"));
+    REQUIRE(prefixes.matches("px-2"));
+    REQUIRE(prefixes.matches("bg-red-500"));
+    REQUIRE_FALSE(prefixes.matches("product-title"));
+    REQUIRE_FALSE(prefixes.matches("\x80\x81"));
+}

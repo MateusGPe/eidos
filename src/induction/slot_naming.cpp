@@ -1,6 +1,7 @@
 #include "induction/slot_naming.hpp"
 #include "common/portability.hpp"
 #include "common/utf8_text.hpp"
+#include "packs/pack_dispatch.hpp"
 
 #include <array>
 
@@ -14,28 +15,13 @@ bool is_generic_or_utility_class(std::string_view raw_cls, const CompiledContext
     const std::string lower = common::fold_case_utf8(raw_cls);
     const std::string_view cls = lower;
 
-    if (CompiledContext::has_exact(ctx.generic_classes, cls)) {
+    if (ctx.generic_classes_set.contains(cls)) {
         return true;
     }
-    if (CompiledContext::has_prefix(ctx.utility_class_prefixes, cls)) {
+    if (ctx.utility_class_prefixes_set.matches(cls)) {
         return true;
     }
-    if (cls.starts_with("text-")) {
-        const std::string_view rest = cls.substr(5);
-        if (rest == "xs" || rest == "sm" || rest == "base" || rest == "lg" ||
-            rest == "xl" || rest == "2xl" || rest == "3xl" || rest == "center" ||
-            rest == "left" || rest == "right" || rest.find('-') != std::string_view::npos) {
-            return true;
-        }
-    }
-    if (cls.starts_with("font-") || cls.starts_with("items-") ||
-        cls.starts_with("justify-") || cls.starts_with("flex-") ||
-        cls.starts_with("grid-") || cls.starts_with("col-") ||
-        cls.starts_with("leading-") || cls.starts_with("rounded-") ||
-        cls.starts_with("border-") || cls.starts_with("shadow-")) {
-        return true;
-    }
-    return false;
+    return packs::ActiveToolkitDispatcher::is_utility_class(ctx.toolkit_mask, cls);
 }
 
 } // namespace

@@ -3,6 +3,7 @@
 #include "aligner_stm.hpp"
 #include "common/filter_matcher.hpp"
 #include "common/portability.hpp"
+#include "context/fast_sets.hpp"
 
 #include <array>
 #include <cstddef>
@@ -21,6 +22,10 @@ struct eidos_context;
 namespace eidos {
 
 struct RuntimeContextData {
+    // Active built-in toolkit & language pack IDs
+    std::vector<std::string> toolkits;
+    std::vector<std::string> languages;
+
     // Currency & type inference
     std::vector<std::string> currency_prefixes;
     float type_inference_min_ratio = 0.70f;
@@ -65,6 +70,9 @@ struct RuntimeContextData {
     uint32_t css_min_hash_length = 5;
     uint32_t css_max_utility_length = 4;
 
+    void apply_toolkit_packs();
+    void apply_language_packs();
+
     [[nodiscard]] static RuntimeContextData defaults();
 };
 
@@ -73,14 +81,19 @@ struct RuntimeContextData {
 struct CompiledContext {
     std::string arena;
 
+    uint32_t toolkit_mask = 0;
+
     std::vector<std::string_view> currency_prefixes;
+    SortedExactSet currency_prefixes_set;
     float type_inference_min_ratio = 0.70f;
 
     std::vector<std::string_view> purchase_cues;
     std::vector<std::string_view> non_price_number_exclusions;
 
     std::vector<std::string_view> generic_classes;
+    SortedExactSet generic_classes_set;
     std::vector<std::string_view> utility_class_prefixes;
+    BucketedPrefixSet utility_class_prefixes_set;
     std::vector<std::string_view> non_semantic_class_prefixes;
     std::vector<std::string_view> non_semantic_exact_classes;
     std::vector<std::pair<std::string_view, std::string_view>> tag_slot_names;
@@ -88,10 +101,14 @@ struct CompiledContext {
     std::string_view default_slot_name;
 
     std::vector<std::string_view> plumbing_exact_attrs;
+    SortedExactSet plumbing_exact_attrs_set;
     std::vector<std::string_view> analytics_attr_prefixes;
+    BucketedPrefixSet analytics_attr_prefixes_set;
 
     std::vector<std::string_view> css_short_semantic_tokens;
+    SortedExactSet css_short_semantic_tokens_set;
     std::vector<std::string_view> css_semantic_prefixes;
+    BucketedSemanticPrefixSet css_semantic_prefixes_set;
     std::vector<std::string_view> css_hash_prefixes;
     std::array<uint32_t, 26> css_bigram_mask{};
     float css_obfuscation_threshold = 0.70f;

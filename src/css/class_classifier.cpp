@@ -1,4 +1,5 @@
 #include "css/class_classifier.hpp"
+#include "packs/pack_dispatch.hpp"
 
 #include <algorithm>
 #include <array>
@@ -77,39 +78,7 @@ bool looks_like_hash_suffix(std::string_view s, size_t min_len) noexcept {
     return has_digit || (has_lower && has_upper);
 }
 
-bool is_base36_with_digit(std::string_view s) noexcept {
-    bool has_digit = false;
-    for (char c : s) {
-        if (!is_ascii_digit(c) && !is_ascii_lower(c)) {
-            return false;
-        }
-        has_digit |= is_ascii_digit(c);
-    }
-    return has_digit;
-}
-
-bool is_lowercase_word_with_trailing_digits(std::string_view s) noexcept {
-    size_t i = 0;
-    while (i < s.size() && is_ascii_lower(s[i])) {
-        ++i;
-    }
-    if (i == 0 || i == s.size()) {
-        return false;
-    }
-    while (i < s.size() && is_ascii_digit(s[i])) {
-        ++i;
-    }
-    return i == s.size();
-}
-
 bool has_known_hash_structure(std::string_view cls, const CompiledContext &ctx) noexcept {
-    // Tailwind arbitrary value syntax e.g. w-[120px], bg-[#1a2b3c]
-    const size_t lbr = cls.find('[');
-    const size_t rbr = cls.rfind(']');
-    if (lbr != std::string_view::npos && rbr != std::string_view::npos && lbr < rbr) {
-        return true;
-    }
-
     // Known CSS-in-JS / Bundler prefixes validated with hash suffix
     for (std::string_view prefix : ctx.css_hash_prefixes) {
         if (cls.starts_with(prefix) &&
@@ -118,66 +87,7 @@ bool has_known_hash_structure(std::string_view cls, const CompiledContext &ctx) 
         }
     }
 
-    // Styled-Components v5/v6 display-name pattern: Button-sc-1q142cx-0
-    if (const size_t sc_pos = cls.find("-sc-");
-        sc_pos != std::string_view::npos && sc_pos > 0 &&
-        looks_like_hash_suffix(cls.substr(sc_pos + 4), 4)) {
-        return true;
-    }
-
-    // CSS Modules / Vanilla Extract double or triple underscore: Card_root__a7B2c, Block__Elem___Hash
-    if (const size_t dunder = cls.rfind("__");
-        dunder != std::string_view::npos && dunder > 0) {
-        std::string_view suffix = cls.substr(dunder + 2);
-        if (!suffix.empty() && suffix[0] == '_') {
-            suffix.remove_prefix(1);
-        }
-        if (looks_like_hash_suffix(suffix, 4) &&
-            !is_lowercase_word_with_trailing_digits(suffix)) {
-            return true;
-        }
-    }
-
-    // Leading underscore hash token e.g. _1x9a2bc, _3xK9zQ
-    if (cls[0] == '_' && looks_like_hash_suffix(cls.substr(1), 5)) {
-        return true;
-    }
-
-    // Atomic Meta StyleX / Griffel: x/f + 6-8 [0-9a-z] with at least one digit (e.g. x1lliihq, f1ofq0jl)
-    if (cls.size() >= 7 && cls.size() <= 9 && (cls[0] == 'x' || cls[0] == 'f') &&
-        is_base36_with_digit(cls.substr(1))) {
-        return true;
-    }
-
-    // Stitches: sx + 5-8 [0-9a-z] with at least one digit (e.g. sxrb1g9)
-    if (cls.size() >= 7 && cls.size() <= 10 && cls.starts_with("sx") &&
-        is_base36_with_digit(cls.substr(2))) {
-        return true;
-    }
-
-    return false;
-}
-
-std::string_view strip_tailwind_variants(std::string_view cls) noexcept {
-    // Strip leading variant prefixes like "hover:", "sm:", "dark:" outside brackets.
-    size_t last_colon = std::string_view::npos;
-    int bracket_depth = 0;
-    for (size_t i = 0; i < cls.size(); ++i) {
-        if (cls[i] == '[') {
-            ++bracket_depth;
-        } else if (cls[i] == ']' && bracket_depth > 0) {
-            --bracket_depth;
-        } else if (cls[i] == ':' && bracket_depth == 0) {
-            last_colon = i;
-        }
-    }
-    if (last_colon != std::string_view::npos && last_colon + 1 < cls.size()) {
-        cls = cls.substr(last_colon + 1);
-    }
-    if (!cls.empty() && cls[0] == '!') {
-        cls.remove_prefix(1);
-    }
-    return cls;
+    return packs::ActiveToolkitDispatcher::is_known_hash(ctx.toolkit_mask, cls);
 }
 
 ClassificationResult classify_short_token(
@@ -216,7 +126,7 @@ ClassificationResult classify_short_token(
 } // namespace
 
 bool is_common_short_semantic(std::string_view token, const CompiledContext &ctx) noexcept {
-    return CompiledContext::has_exact(ctx.css_short_semantic_tokens, token);
+    return ctx.css_short_semantic_tokens_set.contains(token);
 }
 
 ClassificationResult classify_class_name(
@@ -248,14 +158,14 @@ ClassificationResult classify_class_name(
         return {0.95f, true, "known_bundler_signature"};
     }
 
-    // Strip Tailwind modifier prefixes (e.g., "hover:", "sm:") for semantic & lexical analysis
-    const std::string_view core = strip_tailwind_variants(cls);
+    // Strip toolkit modifier prefixes (e.g., Tailwind "hover:", "sm:") for semantic & lexical analysis
+    const std::string_view core = packs::ActiveToolkitDispatcher::strip_variants(ctx.toolkit_mask, cls);
     if (core.size() <= cfg.max_utility_length) {
         return classify_short_token(core, cfg, ctx);
     }
 
     // 3. Semantic prefix allow-list
-    if (CompiledContext::has_semantic_prefix(ctx.css_semantic_prefixes, core)) {
+    if (ctx.css_semantic_prefixes_set.matches_semantic(core)) {
         return {0.05f, false, "semantic_prefix"};
     }
 

@@ -17,7 +17,7 @@ namespace {
 using common::trim_ws;
 
 bool is_currency_prefix_token(std::string_view tok, const CompiledContext &ctx) noexcept {
-    return CompiledContext::has_exact(ctx.currency_prefixes, tok);
+    return ctx.currency_prefixes_set.contains(tok);
 }
 
 struct TokenSpan {

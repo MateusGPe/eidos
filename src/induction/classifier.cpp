@@ -189,8 +189,8 @@ void classify_node_recursive(
         const bool seed_hit = matches_any_seed(vals, all_seeds);
 
         auto is_plumbing_or_analytics_attr = [&ctx](std::string_view a) noexcept {
-            return CompiledContext::has_exact(ctx.plumbing_exact_attrs, a) ||
-                   CompiledContext::has_prefix(ctx.analytics_attr_prefixes, a);
+            return ctx.plumbing_exact_attrs_set.contains(a) ||
+                   ctx.analytics_attr_prefixes_set.matches(a);
         };
 
         if (presence == hits && !node.is_optional &&

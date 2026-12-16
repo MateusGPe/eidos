@@ -93,6 +93,10 @@ int main(void) {
     const char *cur[] = {"CHF"};
     EIDOS_CHECK(eidos_context_set_list(ctx, "currency_prefixes", cur, 1));
     EIDOS_CHECK(eidos_context_add_list_item(ctx, "currency_prefixes", "USD"));
+    const char *tk[] = {"core_web"};
+    const char *lg[] = {"en"};
+    EIDOS_CHECK(eidos_context_set_list(ctx, "toolkits", tk, 1));
+    EIDOS_CHECK(eidos_context_set_list(ctx, "languages", lg, 1));
     EIDOS_CHECK(eidos_context_set_float(ctx, "type_inference_min_ratio", 0.75f));
     eidos_context_reset(ctx);
     eidos_context_free(ctx);

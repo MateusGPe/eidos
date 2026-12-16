@@ -123,6 +123,15 @@ bool RuntimeContext::load_json(std::string_view json_str, bool merge) {
             next.default_slot_name = def.default_slot_name;
         }
 
+        read_string_list(doc, "toolkits", next.toolkits, merge);
+        if (doc.contains("toolkits")) {
+            next.apply_toolkit_packs();
+        }
+        read_string_list(doc, "languages", next.languages, merge);
+        if (doc.contains("languages")) {
+            next.apply_language_packs();
+        }
+
         read_string_list(doc, "currency_prefixes", next.currency_prefixes, merge);
         read_string_list(doc, "purchase_cues", next.purchase_cues, merge);
         read_string_list(doc, "purchase_cue_regexes", next.purchase_cue_regexes, merge);
@@ -180,6 +189,8 @@ std::string RuntimeContext::save_json() const {
         copy = data_;
     }
     jsoncons::json doc = jsoncons::json::object();
+    doc["toolkits"] = copy.toolkits;
+    doc["languages"] = copy.languages;
     doc["currency_prefixes"] = copy.currency_prefixes;
     doc["type_inference_min_ratio"] = copy.type_inference_min_ratio;
     doc["purchase_cues"] = copy.purchase_cues;

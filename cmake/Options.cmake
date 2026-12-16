@@ -11,6 +11,12 @@ option(EIDOS_ENABLE_UTF8PROC "Enable utf8proc UTF-8 normalization and case-foldi
 option(EIDOS_ENABLE_VALUE_NORMALIZATION "Enable typed value normalization during extraction" ON)
 option(EIDOS_ENABLE_SCHEMA_EXPORT "Enable JSON Schema / Pydantic / TypeScript schema export" ON)
 option(EIDOS_ENABLE_INSPECT_OVERLAY "Enable visual HTML debug overlay for inspect and distill" ON)
+option(EIDOS_ENABLE_PACK_TAILWIND "Enable built-in Tailwind CSS toolkit pack" ON)
+option(EIDOS_ENABLE_PACK_CSS_IN_JS "Enable built-in CSS-in-JS / bundler toolkit pack" ON)
+option(EIDOS_ENABLE_PACK_CORE_WEB "Enable built-in core web generic CSS pack" ON)
+option(EIDOS_ENABLE_PACK_LANG_EN "Enable built-in English language pack" ON)
+option(EIDOS_ENABLE_PACK_LANG_PT "Enable built-in Portuguese language pack" ON)
+option(EIDOS_ENABLE_PACK_CURRENCY_GLOBAL "Enable built-in global currency pack" ON)
 
 set(LXML2_QUERY_BACKEND "LEXBOR" CACHE STRING "DOM parser backend for lxml2-query: LEXBOR or LIBXML2")
 set_property(CACHE LXML2_QUERY_BACKEND PROPERTY STRINGS LEXBOR LIBXML2)

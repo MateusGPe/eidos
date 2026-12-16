@@ -43,6 +43,7 @@ set(EIDOS_CORE_SOURCES
   src/common/dom_text.cpp
   src/common/filter_matcher.cpp
   src/common/utf8_text.cpp
+  src/packs/pack_registry.cpp
   src/context/runtime_context.cpp
   src/context/runtime_context_json.cpp
   src/css/class_classifier.cpp
@@ -89,6 +90,12 @@ target_compile_definitions(eidos PUBLIC
   EIDOS_HAS_VALUE_NORMALIZATION=$<BOOL:${EIDOS_ENABLE_VALUE_NORMALIZATION}>
   EIDOS_HAS_SCHEMA_EXPORT=$<BOOL:${EIDOS_ENABLE_SCHEMA_EXPORT}>
   EIDOS_HAS_INSPECT_OVERLAY=$<BOOL:${EIDOS_ENABLE_INSPECT_OVERLAY}>
+  EIDOS_PACK_TAILWIND=$<BOOL:${EIDOS_ENABLE_PACK_TAILWIND}>
+  EIDOS_PACK_CSS_IN_JS=$<BOOL:${EIDOS_ENABLE_PACK_CSS_IN_JS}>
+  EIDOS_PACK_CORE_WEB=$<BOOL:${EIDOS_ENABLE_PACK_CORE_WEB}>
+  EIDOS_PACK_LANG_EN=$<BOOL:${EIDOS_ENABLE_PACK_LANG_EN}>
+  EIDOS_PACK_LANG_PT=$<BOOL:${EIDOS_ENABLE_PACK_LANG_PT}>
+  EIDOS_PACK_CURRENCY_GLOBAL=$<BOOL:${EIDOS_ENABLE_PACK_CURRENCY_GLOBAL}>
 )
 
 eidos_configure_target(eidos SCOPE PUBLIC)

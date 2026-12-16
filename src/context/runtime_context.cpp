@@ -2,6 +2,7 @@
 #include "common/portability.hpp"
 #include "common/utf8_text.hpp"
 #include "eidos.h"
+#include "packs/pack_registry.hpp"
 
 #include <algorithm>
 
@@ -18,6 +19,8 @@ std::string to_ascii_lower(std::string_view s) {
 }
 
 std::vector<std::string> *find_list_field(RuntimeContextData &d, std::string_view key) noexcept {
+    if (key == "toolkits") return &d.toolkits;
+    if (key == "languages") return &d.languages;
     if (key == "currency_prefixes") return &d.currency_prefixes;
     if (key == "purchase_cues") return &d.purchase_cues;
     if (key == "purchase_cue_regexes") return &d.purchase_cue_regexes;
@@ -43,103 +46,90 @@ std::vector<std::string> *find_list_field(RuntimeContextData &d, std::string_vie
     return nullptr;
 }
 
+void append_unique(std::vector<std::string> &dst, std::span<const std::string_view> src) {
+    for (std::string_view s : src) {
+        if (!s.empty() && std::find(dst.begin(), dst.end(), s) == dst.end()) {
+            dst.emplace_back(s);
+        }
+    }
+}
+
 } // namespace
+
+void RuntimeContextData::apply_toolkit_packs() {
+    generic_classes.clear();
+    utility_class_prefixes.clear();
+    non_semantic_class_prefixes.clear();
+    non_semantic_exact_classes.clear();
+    transient_state_classes.clear();
+    transient_state_class_prefixes.clear();
+    transient_state_class_substrings.clear();
+    css_short_semantic_tokens.clear();
+    css_semantic_prefixes.clear();
+    css_hash_prefixes.clear();
+
+    for (const std::string &id : toolkits) {
+        const auto *pack = packs::find_toolkit_pack(id);
+        if (!pack) continue;
+        append_unique(generic_classes, pack->generic_classes);
+        append_unique(utility_class_prefixes, pack->utility_class_prefixes);
+        append_unique(non_semantic_class_prefixes, pack->non_semantic_class_prefixes);
+        append_unique(non_semantic_exact_classes, pack->non_semantic_exact_classes);
+        append_unique(transient_state_classes, pack->transient_state_classes);
+        append_unique(transient_state_class_prefixes, pack->transient_state_class_prefixes);
+        append_unique(transient_state_class_substrings, pack->transient_state_class_substrings);
+        append_unique(css_short_semantic_tokens, pack->css_short_semantic_tokens);
+        append_unique(css_semantic_prefixes, pack->css_semantic_prefixes);
+        append_unique(css_hash_prefixes, pack->css_hash_prefixes);
+    }
+}
+
+void RuntimeContextData::apply_language_packs() {
+    currency_prefixes.clear();
+    purchase_cues.clear();
+    non_price_number_exclusions.clear();
+    tag_slot_names.clear();
+    type_slot_names.clear();
+    default_slot_name = "slot";
+    css_semantic_bigrams.clear();
+    analytics_attr_prefixes.clear();
+    plumbing_exact_attrs.clear();
+
+    for (const std::string &id : languages) {
+        const auto *pack = packs::find_language_pack(id);
+        if (!pack) continue;
+        append_unique(currency_prefixes, pack->currency_prefixes);
+        append_unique(purchase_cues, pack->purchase_cues);
+        append_unique(non_price_number_exclusions, pack->non_price_number_exclusions);
+        for (const auto &[k, v] : pack->tag_slot_names) {
+            tag_slot_names[std::string(k)] = std::string(v);
+        }
+        for (const auto &[k, v] : pack->type_slot_names) {
+            type_slot_names[std::string(k)] = std::string(v);
+        }
+        if (!pack->default_slot_name.empty()) {
+            default_slot_name = std::string(pack->default_slot_name);
+        }
+        append_unique(css_semantic_bigrams, pack->css_semantic_bigrams);
+        append_unique(analytics_attr_prefixes, pack->analytics_attr_prefixes);
+        append_unique(plumbing_exact_attrs, pack->plumbing_exact_attrs);
+    }
+}
 
 RuntimeContextData RuntimeContextData::defaults() {
     RuntimeContextData d;
-    d.currency_prefixes = {
-        "R$", "$", "\xE2\x82\xAC", "\xC2\xA3", "\xC2\xA5", "\xE2\x82\xB9",
-        "USD", "EUR", "GBP", "BRL", "JPY", "CAD"
-    };
+    for (std::string_view id : packs::default_toolkit_ids()) {
+        d.toolkits.emplace_back(id);
+    }
+    for (std::string_view id : packs::default_language_ids()) {
+        d.languages.emplace_back(id);
+    }
     d.type_inference_min_ratio = 0.70f;
-
-    d.purchase_cues = {
-        "buy", "cart", "comprar", "checkout", "add to bag", "price", "shop"
-    };
-    d.non_price_number_exclusions = {
-        "rating", "stars", "review", "count", "qty"
-    };
-
-    d.generic_classes = {
-        "card", "item", "row", "col", "wrapper", "container", "box", "inner",
-        "flex", "grid", "block", "inline", "list", "entry", "post", "product",
-        "rounded", "shadow", "border", "relative", "absolute", "hidden"
-    };
-    d.utility_class_prefixes = {
-        "p-", "px-", "py-", "pt-", "pb-", "pl-", "pr-",
-        "m-", "mx-", "my-", "mt-", "mb-", "ml-", "mr-",
-        "w-", "h-", "gap-", "bg-"
-    };
-    d.non_semantic_class_prefixes = {
-        "gtm", "ga-", "ga_", "track", "js-", "tooltiptrig", "trigger", "dropdown",
-        "is-", "has-", "clearfix"
-    };
-    d.non_semantic_exact_classes = {
-        "logged-out", "logged-in", "notpremium", "displaynone"
-    };
-    d.tag_slot_names = {
-        {"h1", "heading"}, {"h2", "heading"}, {"h3", "heading"},
-        {"h4", "heading"}, {"h5", "heading"}, {"h6", "heading"},
-        {"a", "link"}, {"img", "image"}, {"time", "date"},
-        {"dt", "term"}, {"dd", "detail"}, {"th", "cell"},
-        {"td", "cell"}, {"li", "item"}, {"p", "description"}
-    };
-    d.type_slot_names = {
-        {"CURRENCY", "price"},
-        {"URL", "url"},
-        {"ISO_DATE", "date"},
-        {"NUMBER", "number"}
-    };
-    d.default_slot_name = "slot";
-
-    d.plumbing_exact_attrs = {
-        "id", "class", "style", "tabindex", "role", "aria-hidden", "data-poster"
-    };
-    d.analytics_attr_prefixes = {
-        "data-gtm", "data-ga", "data-analytics", "data-track",
-        "data-token", "data-entity", "data-label", "data-related",
-        "data-action", "data-event", "data-click", "data-impression",
-        "data-log", "gtm_", "ga_"
-    };
-
-    d.transient_state_classes = {
-        "logged-out", "logged-in", "active", "open", "loading", "clearfix", "notPremium"
-    };
-    d.transient_state_class_prefixes = {
-        "is-", "has-", "js-"
-    };
-    d.transient_state_class_substrings = {
-        "modal", "blurred"
-    };
-
-    d.css_short_semantic_tokens = {
-        "row", "col", "btn", "nav", "box", "img", "hdr", "ftr",
-        "tag", "tab", "bar", "top", "sub", "cta", "ico", "svg",
-        "msg", "err", "ok", "id", "ui", "hd", "bd", "ft",
-        "h1", "h2", "h3", "h4", "h5", "h6"
-    };
-    d.css_semantic_prefixes = {
-        "btn", "nav", "col-", "row", "grid", "flex", "text-", "bg-",
-        "border-", "p-", "px-", "py-", "pt-", "pb-", "pl-", "pr-",
-        "m-", "mx-", "my-", "mt-", "mb-", "ml-", "mr-", "w-", "h-",
-        "icon", "card", "modal", "header", "footer", "sidebar"
-    };
-    d.css_hash_prefixes = {
-        "css-", "sc-", "jsx-", "emotion-", "styled-",
-        "svelte-", "astro-", "jss", "makeStyles-", "data-v-"
-    };
-    d.css_semantic_bigrams = {
-        "th", "he", "in", "er", "an", "re", "on", "at",
-        "en", "nd", "ti", "es", "or", "te", "of", "ed",
-        "is", "it", "al", "ar", "st", "to", "nt", "ng",
-        "se", "ha", "as", "ou", "io", "le", "co", "de",
-        "bo", "rd", "fl", "ex", "gr", "id", "bt", "tn",
-        "na", "av", "ca", "ad", "fo", "ot", "pr", "ro",
-        "od", "uc", "ct", "em", "wr", "ra", "ap", "li"
-    };
     d.css_obfuscation_threshold = 0.70f;
     d.css_min_hash_length = 5;
     d.css_max_utility_length = 4;
+    d.apply_toolkit_packs();
+    d.apply_language_packs();
     return d;
 }
 
@@ -192,14 +182,24 @@ std::shared_ptr<const CompiledContext> CompiledContext::compile(const RuntimeCon
         }
     };
 
+    std::vector<std::string_view> toolkit_ids;
+    toolkit_ids.reserve(data.toolkits.size());
+    for (const auto &id : data.toolkits) {
+        toolkit_ids.emplace_back(id);
+    }
+    out->toolkit_mask = packs::compute_toolkit_mask(toolkit_ids);
+
     push_list(data.currency_prefixes, out->currency_prefixes, false);
+    out->currency_prefixes_set.build(out->currency_prefixes);
     out->type_inference_min_ratio = std::clamp(data.type_inference_min_ratio, 0.0f, 1.0f);
 
     push_list(data.purchase_cues, out->purchase_cues, true);
     push_list(data.non_price_number_exclusions, out->non_price_number_exclusions, true);
 
     push_list(data.generic_classes, out->generic_classes, true);
+    out->generic_classes_set.build(out->generic_classes);
     push_list(data.utility_class_prefixes, out->utility_class_prefixes, true);
+    out->utility_class_prefixes_set.build(out->utility_class_prefixes);
     push_list(data.non_semantic_class_prefixes, out->non_semantic_class_prefixes, true);
     push_list(data.non_semantic_exact_classes, out->non_semantic_exact_classes, true);
 
@@ -234,10 +234,14 @@ std::shared_ptr<const CompiledContext> CompiledContext::compile(const RuntimeCon
         : push_sv(data.default_slot_name);
 
     push_list(data.plumbing_exact_attrs, out->plumbing_exact_attrs, true);
+    out->plumbing_exact_attrs_set.build(out->plumbing_exact_attrs);
     push_list(data.analytics_attr_prefixes, out->analytics_attr_prefixes, true);
+    out->analytics_attr_prefixes_set.build(out->analytics_attr_prefixes);
 
     push_list(data.css_short_semantic_tokens, out->css_short_semantic_tokens, false);
+    out->css_short_semantic_tokens_set.build(out->css_short_semantic_tokens);
     push_list(data.css_semantic_prefixes, out->css_semantic_prefixes, false);
+    out->css_semantic_prefixes_set.build(out->css_semantic_prefixes);
     push_list(data.css_hash_prefixes, out->css_hash_prefixes, false);
 
     out->css_bigram_mask.fill(0);
@@ -386,6 +390,8 @@ bool RuntimeContext::set_list(std::string_view key, std::span<const std::string>
     auto *target = find_list_field(data_, key);
     if (!target) return false;
     target->assign(items.begin(), items.end());
+    if (key == "toolkits") data_.apply_toolkit_packs();
+    else if (key == "languages") data_.apply_language_packs();
     rebuild_locked();
     return true;
 }
@@ -397,6 +403,8 @@ bool RuntimeContext::add_list_item(std::string_view key, std::string item) {
     if (!target) return false;
     if (std::find(target->begin(), target->end(), item) == target->end()) {
         target->push_back(std::move(item));
+        if (key == "toolkits") data_.apply_toolkit_packs();
+        else if (key == "languages") data_.apply_language_packs();
         rebuild_locked();
     }
     return true;
