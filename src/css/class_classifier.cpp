@@ -167,6 +167,11 @@ ClassificationResult classify_class_name(
         return {0.05f, false, "semantic_prefix"};
     }
 
+    // Zero-entropy tokens (all identical characters) are never obfuscated hashes.
+    if (std::all_of(core.begin() + 1, core.end(), [first = core[0]](char c) { return c == first; })) {
+        return {0.0f, false, "zero_entropy"};
+    }
+
     // 4. Single-pass lexical & statistical scan
     std::array<uint16_t, 128> freq{};
     size_t alpha_count = 0;

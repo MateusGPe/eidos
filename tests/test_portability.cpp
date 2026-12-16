@@ -128,3 +128,41 @@ TEST_CASE("read_contained_regular_file enforces containment and reads local file
     std::error_code ec;
     std::filesystem::remove(outside, ec);
 }
+
+TEST_CASE("parse_double_c rejects malformed numbers strictly", "[portability][hardening]") {
+    double v = 0.0;
+
+    for (std::string_view s : {"12.3 ", "12.3+", "1,2.3", "--1", "1.2.3",
+                               ".", "-", "+", "1e", "1e+", "1e-", "nan", "inf", "infinity"}) {
+        INFO("input: '" << s << "'");
+        REQUIRE_FALSE(eidos::common::parse_double_c(std::string(s), v));
+    }
+
+    REQUIRE(eidos::common::parse_double_c("0", v));
+    REQUIRE(v == 0.0);
+    REQUIRE(eidos::common::parse_double_c("-0", v));
+    REQUIRE(eidos::common::parse_double_c("1e5", v));
+    REQUIRE(v > 99999.0);
+    REQUIRE(v < 100001.0);
+    REQUIRE(eidos::common::parse_double_c("1.5e-3", v));
+    REQUIRE(v > 0.00149);
+    REQUIRE(v < 0.00151);
+}
+
+TEST_CASE("append_fixed_4 handles negative and large values", "[portability][hardening]") {
+    std::string s;
+    eidos::common::append_fixed_4(s, -1.25);
+    REQUIRE(s == "-1.2500");
+
+    s.clear();
+    eidos::common::append_fixed_4(s, 1000000.0);
+    REQUIRE(s == "1000000.0000");
+
+    s.clear();
+    eidos::common::append_fixed_4(s, 123.4);
+    REQUIRE(s == "123.4000");
+
+    s.clear();
+    eidos::common::append_fixed_4(s, 0.5);
+    REQUIRE(s == "0.5000");
+}

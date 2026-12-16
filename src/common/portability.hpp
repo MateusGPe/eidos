@@ -47,6 +47,7 @@
 
 #include <atomic>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <fstream>
@@ -232,8 +233,13 @@ namespace common {
 #if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
     const char *begin = s.data();
     const char *end = begin + s.size();
-    auto [ptr, ec] = std::from_chars(begin, end, out);
-    return ec == std::errc() && ptr == end;
+    double val = 0.0;
+    auto [ptr, ec] = std::from_chars(begin, end, val);
+    if (ec != std::errc() || ptr != end || !std::isfinite(val)) {
+        return false;
+    }
+    out = val;
+    return true;
 #else
     if (ascii_isspace(static_cast<unsigned char>(s.back()))) {
         return false;
@@ -242,7 +248,7 @@ namespace common {
         std::istringstream iss{std::string(s)};
         iss.imbue(std::locale::classic());
         double val = 0.0;
-        if (!(iss >> val)) {
+        if (!(iss >> val) || !std::isfinite(val)) {
             return false;
         }
         char trailing = '\0';

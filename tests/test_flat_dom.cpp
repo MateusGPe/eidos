@@ -19,7 +19,110 @@ std::vector<std::string_view> node_classes(const eidos::FlatDom &dom,
     return out;
 }
 
+bool hd_ingest(const std::string &html, eidos::StringInterner &interner, eidos::FlatDom &dom) {
+    Document doc;
+    REQUIRE(doc.parseMemory(html));
+    return eidos::ingest_document(doc, interner, dom);
+}
+
+uint32_t hd_find(const eidos::FlatDom &dom, const eidos::StringInterner &interner,
+                 std::string_view tag, size_t nth = 0) {
+    for (uint32_t i = 0; i < dom.nodes.size(); ++i) {
+        if (dom.nodes[i].kind == eidos::FlatNodeKind::ELEMENT &&
+            interner.resolve(dom.nodes[i].tag_id) == tag && nth-- == 0) {
+            return i;
+        }
+    }
+    return eidos::EIDOS_NO_NODE;
+}
+
 } // namespace
+TEST_CASE("Ingestion handles boolean, empty, duplicate and quoted attributes safely", "[flat_dom][hardening]") {
+    eidos::StringInterner interner;
+    eidos::FlatDom dom;
+    REQUIRE(hd_ingest(
+        "<input readonly type=\"text\" name=\"q\">"
+        "<a href=\"/a\" href=\"/b\" data-k=\"v\">link</a>"
+        "<div data-empty=\"\" title='has \"quotes\"' data-y=\"a&amp;b\">t</div>",
+        interner, dom));
+
+    REQUIRE(hd_find(dom, interner, "input") != eidos::EIDOS_NO_NODE);
+    REQUIRE(hd_find(dom, interner, "a") != eidos::EIDOS_NO_NODE);
+    const uint32_t div = hd_find(dom, interner, "div");
+    REQUIRE(div != eidos::EIDOS_NO_NODE);
+
+    // data-empty may be kept (with empty value) or dropped — both OK, but if kept the value is empty.
+    for (uint16_t i = 0; i < dom.nodes[div].attr_span_len; ++i) {
+        const auto &at = dom.attrs[dom.nodes[div].attr_span_offset + i];
+        if (interner.resolve(at.name_id) == "data-empty") {
+            REQUIRE(dom.attr_value_view(at).empty());
+        }
+    }
+}
+
+TEST_CASE("Whitespace-only text is dropped; mixed whitespace collapses to single spaces", "[flat_dom][hardening]") {
+    eidos::StringInterner interner;
+    eidos::FlatDom dom;
+    REQUIRE(hd_ingest("<div>   \t\n   <span>a</span>   \r\n   </div>", interner, dom));
+
+    for (const auto &n : dom.nodes) {
+        if (n.kind == eidos::FlatNodeKind::TEXT) {
+            REQUIRE(n.text_len > 0);
+            const auto t = dom.text_view(n);
+            REQUIRE(t.front() != ' ');
+            REQUIRE(t.back() != ' ');
+        }
+    }
+
+    eidos::FlatDom dom2;
+    REQUIRE(hd_ingest("<p>foo\t\nbar  baz</p>", interner, dom2));
+    REQUIRE(eidos::collect_subtree_text(dom2, hd_find(dom2, interner, "p")) == "foo bar baz");
+}
+
+TEST_CASE("UTF-8 text and attribute values survive ingestion byte-for-byte", "[flat_dom][hardening]") {
+    eidos::StringInterner interner;
+    eidos::FlatDom dom;
+    REQUIRE(hd_ingest(
+        "<div data-label=\"caf\xC3\xA9\">hello \xE4\xB8\x96\xE7\x95\x8C</div>",
+        interner, dom));
+
+    const uint32_t div = hd_find(dom, interner, "div");
+    REQUIRE(div != eidos::EIDOS_NO_NODE);
+
+    bool found_label = false;
+    for (uint16_t i = 0; i < dom.nodes[div].attr_span_len; ++i) {
+        const auto &at = dom.attrs[dom.nodes[div].attr_span_offset + i];
+        if (interner.resolve(at.name_id) == "data-label") {
+            found_label = true;
+            REQUIRE(dom.attr_value_view(at) == "caf\xC3\xA9");
+        }
+    }
+    REQUIRE(found_label);
+    REQUIRE(eidos::collect_subtree_text(dom, div) == "hello \xE4\xB8\x96\xE7\x95\x8C");
+}
+
+TEST_CASE("Long class lists and attribute values are preserved intact", "[flat_dom][hardening]") {
+    std::string cls;
+    for (int i = 0; i < 100; ++i) {
+        if (i) cls += ' ';
+        cls += "c" + std::to_string(i);
+    }
+    const std::string val(4096, 'x');
+    const std::string html = "<div class=\"" + cls + "\" data-big=\"" + val + "\">t</div>";
+
+    eidos::StringInterner interner;
+    eidos::FlatDom dom;
+    REQUIRE(hd_ingest(html, interner, dom));
+
+    const uint32_t div = hd_find(dom, interner, "div");
+    REQUIRE(dom.nodes[div].class_span_len == 100);
+    for (uint16_t i = 0; i < dom.nodes[div].attr_span_len; ++i) {
+        const auto &at = dom.attrs[dom.nodes[div].attr_span_offset + i];
+        if (interner.resolve(at.name_id) == "data-big") {
+            REQUIRE(dom.attr_value_view(at).size() == 4096);
+        }
+    }
+}
 
 TEST_CASE("StringInterner maps strings deterministically and resolves views", "[interner]") {
     eidos::StringInterner interner;
@@ -159,23 +262,6 @@ TEST_CASE("FlatDom handles invalid documents and deep nesting without stack over
 // ===== Hardening additions =====
 
 namespace {
-
-bool hd_ingest(const std::string &html, eidos::StringInterner &interner, eidos::FlatDom &dom) {
-    Document doc;
-    REQUIRE(doc.parseMemory(html));
-    return eidos::ingest_document(doc, interner, dom);
-}
-
-uint32_t hd_find(const eidos::FlatDom &dom, const eidos::StringInterner &interner,
-                 std::string_view tag, size_t nth = 0) {
-    for (uint32_t i = 0; i < dom.nodes.size(); ++i) {
-        if (dom.nodes[i].kind == eidos::FlatNodeKind::ELEMENT &&
-            interner.resolve(dom.nodes[i].tag_id) == tag && nth-- == 0) {
-            return i;
-        }
-    }
-    return eidos::EIDOS_NO_NODE;
-}
 
 std::vector<std::string> hd_attr_names(const eidos::FlatDom &dom, const eidos::StringInterner &interner,
                                        uint32_t idx) {

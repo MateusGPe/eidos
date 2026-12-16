@@ -36,7 +36,102 @@ std::vector<uint32_t> find_elements_by_tag_class(const eidos::FlatDom &dom,
     return indices;
 }
 
+bool fp_ingest(const std::string &html, eidos::StringInterner &interner, eidos::FlatDom &dom) {
+    Document doc;
+    REQUIRE(doc.parseMemory(html));
+    return eidos::ingest_document(doc, interner, dom);
+}
+
+uint32_t fp_find(const eidos::FlatDom &dom, const eidos::StringInterner &interner, std::string_view tag,
+                 size_t nth = 0) {
+    for (uint32_t i = 0; i < dom.nodes.size(); ++i) {
+        if (dom.nodes[i].kind == eidos::FlatNodeKind::ELEMENT &&
+            interner.resolve(dom.nodes[i].tag_id) == tag && nth-- == 0) {
+            return i;
+        }
+    }
+    return eidos::EIDOS_NO_NODE;
+}
+
 } // namespace
+TEST_CASE("is_hashed_class handles boundary lengths and pathological inputs", "[fingerprint][hardening]") {
+    // Buffer-boundary lengths — implementations typically use a stack buffer ~128 bytes.
+    for (size_t len : {64u, 127u, 128u, 129u, 255u, 256u, 257u, 1024u, 4096u}) {
+        std::string h = "css-";
+        while (h.size() < len) h += "a1b2c3d4";
+        h.resize(len);
+        (void)eidos::is_hashed_class(h);   // must not crash or read past buffer
+    }
+
+    // Zero-entropy strings are never hashes regardless of length or character class.
+    REQUIRE_FALSE(eidos::is_hashed_class("aaaaaaaaaa"));
+    REQUIRE_FALSE(eidos::is_hashed_class("00000000"));
+    REQUIRE_FALSE(eidos::is_hashed_class("ffffff"));
+    REQUIRE_FALSE(eidos::is_hashed_class("hover:aaaaaaaaaa"));
+    REQUIRE_FALSE(eidos::is_hashed_class(std::string(500, 'q')));
+
+    // Pure punctuation — no letters or digits.
+    REQUIRE_FALSE(eidos::is_hashed_class("----"));
+    REQUIRE_FALSE(eidos::is_hashed_class("...."));
+    REQUIRE_FALSE(eidos::is_hashed_class("::::"));
+
+    // Multiple bracket pairs — must not overrun the matching-bracket scan.
+    (void)eidos::is_hashed_class("w-[120px] h-[200px]");
+    (void)eidos::is_hashed_class("a[b][c][d]");
+    (void)eidos::is_hashed_class("a[b[c[d]]]");
+}
+
+TEST_CASE("Merkle hash handles wide and deep trees deterministically", "[fingerprint][hardening]") {
+    std::string wide = "<div>";
+    for (int i = 0; i < 100; ++i) wide += "<span>x</span>";
+    wide += "</div>";
+
+    std::string deep;
+    for (int i = 0; i < 100; ++i) deep += "<div>";
+    deep += "leaf";
+    for (int i = 0; i < 100; ++i) deep += "</div>";
+
+    eidos::StringInterner interner;
+    eidos::FlatDom w, d;
+    Document wd, dd;
+    REQUIRE(wd.parseMemory(wide));
+    REQUIRE(dd.parseMemory(deep));
+    REQUIRE(eidos::ingest_document(wd, interner, w));
+    REQUIRE(eidos::ingest_document(dd, interner, d));
+    eidos::compute_merkle_hashes(w);
+    eidos::compute_merkle_hashes(d);
+
+    for (const auto &n : w.nodes) REQUIRE(n.merkle_hash != 0);
+    for (const auto &n : d.nodes) REQUIRE(n.merkle_hash != 0);
+    REQUIRE(w.nodes[0].merkle_hash != d.nodes[0].merkle_hash);
+}
+
+TEST_CASE("SimHash yields distant signatures for structurally disjoint content", "[fingerprint][hardening]") {
+    eidos::StringInterner interner;
+    eidos::FlatDom a, b;
+    Document da, db;
+    REQUIRE(da.parseMemory("<div class=\"a\"><b>xyz</b><i>123</i></div>"));
+    REQUIRE(db.parseMemory("<section class=\"z\"><table><tr><td>abc</td></tr></table></section>"));
+    REQUIRE(eidos::ingest_document(da, interner, a));
+    REQUIRE(eidos::ingest_document(db, interner, b));
+    eidos::compute_simhashes(a, interner, true);
+    eidos::compute_simhashes(b, interner, true);
+
+    const uint8_t dist = eidos::hamming_distance(a.nodes[0].simhash, b.nodes[0].simhash);
+    REQUIRE(dist > 8);   // completely different trees should not collide
+}
+
+TEST_CASE("MinHash is stable for single-node subtrees across interner growth", "[fingerprint][hardening]") {
+    eidos::StringInterner interner;
+    eidos::FlatDom dom;
+    REQUIRE(fp_ingest("<div><span>x</span></div>", interner, dom));
+
+    const auto sig1 = eidos::compute_subtree_minhash(dom, fp_find(dom, interner, "span"), interner, true);
+    // Grow the interner massively; the signature must stay bit-identical.
+    for (int i = 0; i < 5000; ++i) (void)interner.intern("noise" + std::to_string(i));
+    const auto sig2 = eidos::compute_subtree_minhash(dom, fp_find(dom, interner, "span"), interner, true);
+    REQUIRE(sig1 == sig2);
+}
 
 TEST_CASE("is_hashed_class distinguishes CSS-in-JS and module hashes from semantic classes", "[fingerprint]") {
     REQUIRE(eidos::is_hashed_class("css-1a2b3c4"));
@@ -113,27 +208,6 @@ TEST_CASE("64-bit SimHash keeps similar cards within Hamming threshold and separ
 }
 
 // ===== Hardening additions =====
-
-namespace {
-
-bool fp_ingest(const std::string &html, eidos::StringInterner &interner, eidos::FlatDom &dom) {
-    Document doc;
-    REQUIRE(doc.parseMemory(html));
-    return eidos::ingest_document(doc, interner, dom);
-}
-
-uint32_t fp_find(const eidos::FlatDom &dom, const eidos::StringInterner &interner, std::string_view tag,
-                 size_t nth = 0) {
-    for (uint32_t i = 0; i < dom.nodes.size(); ++i) {
-        if (dom.nodes[i].kind == eidos::FlatNodeKind::ELEMENT &&
-            interner.resolve(dom.nodes[i].tag_id) == tag && nth-- == 0) {
-            return i;
-        }
-    }
-    return eidos::EIDOS_NO_NODE;
-}
-
-} // namespace
 
 TEST_CASE("is_hashed_class boundary tokens and BEM / utility classes", "[fingerprint][hardening]") {
     // Empty and trivially semantic tokens.

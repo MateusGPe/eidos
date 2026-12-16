@@ -6,6 +6,7 @@
 #include "mdr_cluster.hpp"
 #include <Document.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -27,7 +28,60 @@ std::vector<eidos::FlatDom> parse_all(const std::vector<std::string> &htmls,
     return doms;
 }
 
+std::vector<uint32_t> naive_suffix_array(const std::vector<uint32_t> &s) {
+    std::vector<uint32_t> sa(s.size());
+    for (uint32_t i = 0; i < sa.size(); ++i) sa[i] = i;
+    std::sort(sa.begin(), sa.end(), [&](uint32_t a, uint32_t b) {
+        return std::lexicographical_compare(s.begin() + a, s.end(), s.begin() + b, s.end());
+    });
+    return sa;
+}
+
+std::vector<uint32_t> naive_lcp(const std::vector<uint32_t> &s, const std::vector<uint32_t> &sa) {
+    std::vector<uint32_t> lcp(s.size(), 0);
+    for (size_t r = 1; r < sa.size(); ++r) {
+        uint32_t k = 0;
+        while (sa[r] + k < s.size() && sa[r - 1] + k < s.size() && s[sa[r] + k] == s[sa[r - 1] + k]) ++k;
+        lcp[r] = k;
+    }
+    return lcp;
+}
+
 } // namespace
+
+TEST_CASE("Suffix array and LCP scale to large periodic sequences", "[mdr][hardening]") {
+    std::vector<uint32_t> s(500);
+    for (size_t i = 0; i < s.size(); ++i) s[i] = static_cast<uint32_t>(i % 7);
+
+    const auto sa = eidos::build_suffix_array(s);
+    REQUIRE(sa == naive_suffix_array(s));
+    const auto lcp = eidos::build_lcp_array(s, sa);
+    REQUIRE(lcp == naive_lcp(s, sa));
+}
+
+TEST_CASE("DBSCAN handles single point, min_pts=1 and saturated eps", "[mdr][hardening]") {
+    // Single point with min_pts=2 → noise
+    REQUIRE(eidos::dbscan_simhash_clusters(std::vector<uint64_t>{0x1234ULL}, 5, 2) == std::vector<int32_t>{-1});
+
+    // Single point with min_pts=1 → its own cluster
+    REQUIRE(eidos::dbscan_simhash_clusters(std::vector<uint64_t>{0x1234ULL}, 5, 1) == std::vector<int32_t>{0});
+
+    // All-identical points with eps=0 → one cluster
+    const std::vector<uint64_t> same(10, 0xABCDULL);
+    auto r = eidos::dbscan_simhash_clusters(same, 0, 2);
+    for (int32_t l : r) REQUIRE(l == 0);
+
+    // eps=64 saturates 64-bit space → everything in one cluster
+    const std::vector<uint64_t> spread{0ULL, ~0ULL, 0x5555555555555555ULL, 0xAAAAAAAAAAAAAAAAULL};
+    auto r2 = eidos::dbscan_simhash_clusters(spread, 64, 2);
+    for (int32_t l : r2) REQUIRE(l == 0);
+}
+
+TEST_CASE("Discovery returns nullopt on DOM with one element and no repeats", "[mdr][hardening]") {
+    eidos::StringInterner interner;
+    const auto doms = parse_all({"<body><p>only one</p></body>"}, interner);
+    REQUIRE_FALSE(eidos::discover_records(doms, interner, eidos::MdrConfig{}).has_value());
+}
 
 TEST_CASE("Suffix Array and Kasai LCP produce exact arrays on known uint32_t streams", "[mdr]") {
     // Sequence: [1, 2, 1, 2, 3]
@@ -204,25 +258,6 @@ TEST_CASE("MinHash LSH clusters wrapped sibling subtrees sharing >= 60% shingles
 // ===== Hardening additions =====
 
 namespace {
-
-std::vector<uint32_t> naive_suffix_array(const std::vector<uint32_t> &s) {
-    std::vector<uint32_t> sa(s.size());
-    for (uint32_t i = 0; i < sa.size(); ++i) sa[i] = i;
-    std::sort(sa.begin(), sa.end(), [&](uint32_t a, uint32_t b) {
-        return std::lexicographical_compare(s.begin() + a, s.end(), s.begin() + b, s.end());
-    });
-    return sa;
-}
-
-std::vector<uint32_t> naive_lcp(const std::vector<uint32_t> &s, const std::vector<uint32_t> &sa) {
-    std::vector<uint32_t> lcp(s.size(), 0);
-    for (size_t r = 1; r < sa.size(); ++r) {
-        uint32_t k = 0;
-        while (sa[r] + k < s.size() && sa[r - 1] + k < s.size() && s[sa[r] + k] == s[sa[r - 1] + k]) ++k;
-        lcp[r] = k;
-    }
-    return lcp;
-}
 
 std::string card_list(int n, const char *cls = "card") {
     std::string h;
