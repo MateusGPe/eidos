@@ -76,10 +76,7 @@ SlotType infer_slot_type(
     std::string_view attr_name,
     const CompiledContext &ctx) {
     size_t non_empty = 0;
-    size_t currency_cnt = 0;
-    size_t date_cnt = 0;
-    size_t url_cnt = 0;
-    size_t num_cnt = 0;
+    std::array<size_t, kSlotTypeCount> counts{};
 
     for (const auto &v : values) {
         const std::string_view t = trim_ws(v);
@@ -87,28 +84,40 @@ SlotType infer_slot_type(
             continue;
         }
         ++non_empty;
-        switch (induction::classify_value_type(t, attr_name, ctx)) {
-            case SlotType::URL: ++url_cnt; break;
-            case SlotType::ISO_DATE: ++date_cnt; break;
-            case SlotType::CURRENCY: ++currency_cnt; break;
-            case SlotType::NUMBER: ++num_cnt; break;
-            case SlotType::TEXT:
-            case SlotType::CLASS_LIST:
-                break;
+        const SlotType st = induction::classify_value_type(t, attr_name, ctx);
+        const size_t idx = static_cast<size_t>(st);
+        if (idx < counts.size()) {
+            counts[idx] += 1;
         }
     }
 
     if (non_empty == 0) {
         return SlotType::TEXT;
     }
-    auto meets = [&](size_t cnt) noexcept {
-        return static_cast<double>(cnt) >=
+    auto meets = [&](SlotType st) noexcept {
+        return static_cast<double>(counts[static_cast<size_t>(st)]) >=
                static_cast<double>(non_empty) * static_cast<double>(ctx.type_inference_min_ratio) - 1e-9;
     };
-    if (meets(url_cnt)) return SlotType::URL;
-    if (meets(date_cnt)) return SlotType::ISO_DATE;
-    if (meets(currency_cnt)) return SlotType::CURRENCY;
-    if (meets(num_cnt)) return SlotType::NUMBER;
+    static constexpr std::array<SlotType, 13> kInferenceOrder{{
+        SlotType::UUID,
+        SlotType::IP_ADDRESS,
+        SlotType::GEO_COORDS,
+        SlotType::EMAIL,
+        SlotType::PHONE,
+        SlotType::URL,
+        SlotType::ISO_DATE,
+        SlotType::CURRENCY,
+        SlotType::PERCENTAGE,
+        SlotType::DURATION,
+        SlotType::QUANTITY,
+        SlotType::BOOLEAN,
+        SlotType::NUMBER,
+    }};
+    for (SlotType st : kInferenceOrder) {
+        if (meets(st)) {
+            return st;
+        }
+    }
     return SlotType::TEXT;
 }
 
@@ -229,6 +238,15 @@ std::string_view slot_type_name(SlotType t) noexcept {
         case SlotType::URL:        return "URL";
         case SlotType::ISO_DATE:   return "ISO_DATE";
         case SlotType::CLASS_LIST: return "CLASS_LIST";
+        case SlotType::PHONE:      return "PHONE";
+        case SlotType::EMAIL:      return "EMAIL";
+        case SlotType::QUANTITY:   return "QUANTITY";
+        case SlotType::DURATION:   return "DURATION";
+        case SlotType::BOOLEAN:    return "BOOLEAN";
+        case SlotType::PERCENTAGE: return "PERCENTAGE";
+        case SlotType::IP_ADDRESS: return "IP_ADDRESS";
+        case SlotType::UUID:       return "UUID";
+        case SlotType::GEO_COORDS: return "GEO_COORDS";
     }
     return "TEXT";
 }

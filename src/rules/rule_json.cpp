@@ -374,7 +374,7 @@ std::unique_ptr<CompiledModel> parse_rules_json_object(const jsoncons::json &roo
                     return nullptr;
                 }
                 const int64_t val = v.as<int64_t>();
-                if (val < 0 || val > static_cast<int64_t>(SlotType::CLASS_LIST)) {
+                if (val < 0 || val >= static_cast<int64_t>(kSlotTypeCount)) {
                     return nullptr;
                 }
                 sm.inferred_type = static_cast<SlotType>(val);

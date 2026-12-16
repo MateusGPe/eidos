@@ -1,6 +1,7 @@
 #pragma once
 
 #include "aligner_stm.hpp"
+#include "context/runtime_context.hpp"
 
 #include <string>
 #include <string_view>
@@ -13,6 +14,7 @@ void append_normalized_json_value(
     std::string &out,
     std::string_view raw,
     SlotType slot_type,
-    std::string_view base_url = "");
+    std::string_view base_url = "",
+    const CompiledContext *ctx = nullptr);
 
 } // namespace eidos::eval

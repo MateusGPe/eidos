@@ -68,7 +68,8 @@ inline void emit_json_slot_scalar(
             ws.json_out,
             val,
             model.slots[static_cast<size_t>(slot_id)].inferred_type,
-            ws.base_url);
+            ws.base_url,
+            RuntimeContext::global().snapshot().get());
     } else {
         append_json_escaped(ws.json_out, val);
     }

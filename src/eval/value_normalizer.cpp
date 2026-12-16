@@ -1,9 +1,11 @@
 #include "eval/value_normalizer.hpp"
 #include "common/json_escape.hpp"
+#include "common/phone_metadata.hpp"
 #include "common/portability.hpp"
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -31,8 +33,37 @@ std::string_view trim_ascii_view(std::string_view s) noexcept {
     return s;
 }
 
-bool try_parse_number_clean(std::string_view s, std::string &clean_num) {
+bool iequals(std::string_view a, std::string_view b) noexcept {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (common::ascii_tolower(static_cast<unsigned char>(a[i])) !=
+            common::ascii_tolower(static_cast<unsigned char>(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool istarts_with(std::string_view s, std::string_view prefix) noexcept {
+    return s.size() >= prefix.size() && iequals(s.substr(0, prefix.size()), prefix);
+}
+
+bool try_parse_number_clean(
+    std::string_view s,
+    std::string &clean_num,
+    const CompiledContext *ctx = nullptr) {
     s = trim_ascii_view(s);
+    if (s.empty()) return false;
+
+    // Split optional scientific exponent before mantissa separator parsing
+    std::string_view exp_part;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == 'e' || s[i] == 'E') {
+            exp_part = s.substr(i);
+            s = s.substr(0, i);
+            break;
+        }
+    }
     if (s.empty()) return false;
 
     clean_num.clear();
@@ -42,6 +73,8 @@ bool try_parse_number_clean(std::string_view s, std::string &clean_num) {
         ++i;
     }
 
+    const char dec = (ctx != nullptr) ? ctx->decimal_separator : '\0';
+    const char thou = (ctx != nullptr) ? ctx->thousands_separator : '\0';
     bool seen_digit = false;
     bool seen_dot = false;
     for (; i < s.size(); ++i) {
@@ -49,12 +82,19 @@ bool try_parse_number_clean(std::string_view s, std::string &clean_num) {
         if (is_ascii_digit(c)) {
             seen_digit = true;
             clean_num.push_back(c);
+        } else if (dec != '\0') {
+            if (c == dec) {
+                if (seen_dot) return false;
+                seen_dot = true;
+                clean_num.push_back('.');
+            } else if (c != thou) {
+                return false;
+            }
         } else if (c == '.') {
             if (seen_dot) return false;
             seen_dot = true;
             clean_num.push_back('.');
         } else if (c == ',') {
-            // Treat comma as thousands separator if followed by 3 digits, or decimal if 1-2 digits at end and no dot
             if (!seen_digit) return false;
             const size_t rem = s.size() - i - 1;
             if (!seen_dot && rem > 0 && rem <= 2 &&
@@ -62,12 +102,26 @@ bool try_parse_number_clean(std::string_view s, std::string &clean_num) {
                 seen_dot = true;
                 clean_num.push_back('.');
             }
-            // Otherwise skip thousands separator
         } else {
             return false;
         }
     }
     if (!seen_digit) return false;
+
+    if (!exp_part.empty()) {
+        if (exp_part.size() < 2) return false;
+        clean_num.push_back('e');
+        size_t ei = 1;
+        if (exp_part[ei] == '+' || exp_part[ei] == '-') {
+            clean_num.push_back(exp_part[ei]);
+            ++ei;
+        }
+        if (ei >= exp_part.size()) return false;
+        for (; ei < exp_part.size(); ++ei) {
+            if (!is_ascii_digit(exp_part[ei])) return false;
+            clean_num.push_back(exp_part[ei]);
+        }
+    }
 
     double val = 0.0;
     return common::parse_double_c(clean_num, val);
@@ -89,7 +143,11 @@ constexpr std::array<CurrencySymbol, 8> kCurrencySymbols{{
     {"\xC2\xA5", "JPY"},     // ¥
 }};
 
-bool try_parse_currency(std::string_view raw, std::string &clean_num, std::string_view &iso_code) {
+bool try_parse_currency(
+    std::string_view raw,
+    std::string &clean_num,
+    std::string_view &iso_code,
+    const CompiledContext *ctx) {
     std::string_view s = trim_ascii_view(raw);
     if (s.empty()) return false;
 
@@ -102,7 +160,6 @@ bool try_parse_currency(std::string_view raw, std::string &clean_num, std::strin
         }
     }
     if (iso_code.empty()) {
-        // Check leading 3-letter uppercase ISO code (e.g. "USD 199.00")
         if (s.size() >= 4 && is_ascii_upper(s[0]) && is_ascii_upper(s[1]) &&
             is_ascii_upper(s[2]) && common::ascii_isspace(static_cast<unsigned char>(s[3]))) {
             iso_code = s.substr(0, 3);
@@ -115,10 +172,7 @@ bool try_parse_currency(std::string_view raw, std::string &clean_num, std::strin
         }
     }
     s = trim_ascii_view(s);
-    if (!try_parse_number_clean(s, clean_num)) {
-        return false;
-    }
-    return true;
+    return try_parse_number_clean(s, clean_num, ctx);
 }
 
 bool try_normalize_iso_date(std::string_view raw, std::string &out_date) {
@@ -141,7 +195,6 @@ void resolve_url(std::string_view raw, std::string_view base_url, std::string &o
         out.assign(u);
         return;
     }
-    // Already has scheme (e.g. http:, https:, mailto:)
     const size_t colon = u.find(':');
     const size_t slash = u.find('/');
     if (colon != std::string_view::npos && (slash == std::string_view::npos || colon < slash)) {
@@ -185,9 +238,9 @@ void resolve_url(std::string_view raw, std::string_view base_url, std::string &o
 }
 
 void append_clean_json_number(std::string &out, std::string_view clean_num) {
-    // Strip trailing ".00" / trailing fractional zeros only if desired? Keep exact parsed representation:
-    // JSON requires leading digit before dot; std::from_chars already validated it.
-    if (clean_num.find('.') != std::string_view::npos) {
+    if (clean_num.find('.') != std::string_view::npos &&
+        clean_num.find('e') == std::string_view::npos &&
+        clean_num.find('E') == std::string_view::npos) {
         while (clean_num.size() > 1 && clean_num.back() == '0') {
             clean_num.remove_suffix(1);
         }
@@ -198,29 +251,266 @@ void append_clean_json_number(std::string &out, std::string_view clean_num) {
     out.append(clean_num);
 }
 
+void append_double_json(std::string &out, double val) {
+    char buf[64];
+    auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), val);
+    if (ec == std::errc{}) {
+        out.append(buf, static_cast<size_t>(ptr - buf));
+    } else {
+        out.append("0");
+    }
+}
+
+bool try_normalize_phone(std::string_view raw, const CompiledContext *ctx, std::string &out) {
+    std::string_view s = trim_ascii_view(raw);
+    if (istarts_with(s, "tel:")) {
+        s.remove_prefix(4);
+        s = trim_ascii_view(s);
+    }
+    if (s.empty()) return false;
+    const bool has_plus = (s.front() == '+');
+    std::string digits;
+    digits.reserve(16);
+    for (char c : s) {
+        if (is_ascii_digit(c)) {
+            digits.push_back(c);
+        }
+    }
+    if (digits.size() < 7 || digits.size() > 15) return false;
+    if (has_plus) {
+        out.clear();
+        out.push_back('+');
+        out.append(digits);
+        return true;
+    }
+    const std::string_view region = (ctx != nullptr && !ctx->default_phone_country.empty())
+        ? ctx->default_phone_country
+        : std::string_view("US");
+    const auto *meta = common::phone_detail::find_country_by_region(region);
+    if (meta != nullptr) {
+        std::string_view nat = digits;
+        if (!meta->national_prefix.empty() && nat.starts_with(meta->national_prefix)) {
+            const size_t stripped = nat.size() - meta->national_prefix.size();
+            if (stripped < 32 && (meta->length_bitmask & (1u << stripped)) != 0) {
+                nat.remove_prefix(meta->national_prefix.size());
+            }
+        }
+        out.clear();
+        out.push_back('+');
+        out.append(std::to_string(meta->calling_code));
+        out.append(nat);
+        return true;
+    }
+    return false;
+}
+
+bool try_normalize_email(std::string_view raw, std::string &out) {
+    std::string_view s = trim_ascii_view(raw);
+    if (istarts_with(s, "mailto:")) {
+        s.remove_prefix(7);
+        const size_t q = s.find('?');
+        if (q != std::string_view::npos) s = s.substr(0, q);
+        s = trim_ascii_view(s);
+    }
+    if (s.find('@') == std::string_view::npos) return false;
+    out.clear();
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        out.push_back(static_cast<char>(common::ascii_tolower(c)));
+    }
+    return true;
+}
+
+bool try_normalize_uuid(std::string_view raw, std::string &out) {
+    const std::string_view s = trim_ascii_view(raw);
+    if (s.size() != 36) return false;
+    out.clear();
+    out.reserve(36);
+    for (unsigned char c : s) {
+        out.push_back(static_cast<char>(common::ascii_tolower(c)));
+    }
+    return true;
+}
+
+bool try_normalize_boolean(std::string_view raw, bool &val) noexcept {
+    const std::string_view s = trim_ascii_view(raw);
+    if (iequals(s, "true") || iequals(s, "yes") || iequals(s, "on")) {
+        val = true;
+        return true;
+    }
+    if (iequals(s, "false") || iequals(s, "no") || iequals(s, "off")) {
+        val = false;
+        return true;
+    }
+    return false;
+}
+
+bool try_normalize_percentage(
+    std::string_view raw,
+    std::string &clean_num,
+    const CompiledContext *ctx) {
+    std::string_view s = trim_ascii_view(raw);
+    if (s.size() < 2 || s.back() != '%') return false;
+    s.remove_suffix(1);
+    return try_parse_number_clean(s, clean_num, ctx);
+}
+
+bool try_normalize_quantity(
+    std::string_view raw,
+    std::string &clean_num,
+    std::string_view &unit,
+    const CompiledContext *ctx) {
+    const std::string_view s = trim_ascii_view(raw);
+    size_t i = 0;
+    if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+    bool has_digit = false;
+    while (i < s.size()) {
+        const char c = s[i];
+        if (is_ascii_digit(c)) {
+            has_digit = true;
+            ++i;
+        } else if (c == '.' || c == ',') {
+            ++i;
+        } else if ((c == 'e' || c == 'E') && has_digit && i + 1 < s.size() &&
+                   (is_ascii_digit(s[i + 1]) || s[i + 1] == '+' || s[i + 1] == '-')) {
+            ++i;
+            if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+        } else {
+            break;
+        }
+    }
+    if (!has_digit || i == 0 || i >= s.size()) return false;
+    unit = trim_ascii_view(s.substr(i));
+    if (unit.empty()) return false;
+    return try_parse_number_clean(s.substr(0, i), clean_num, ctx);
+}
+
+double duration_unit_multiplier(std::string_view u) noexcept {
+    if (iequals(u, "ms")) return 0.001;
+    if (iequals(u, "s") || iequals(u, "sec") || iequals(u, "secs") ||
+        iequals(u, "second") || iequals(u, "seconds")) return 1.0;
+    if (u == "m" || iequals(u, "min") || iequals(u, "mins") ||
+        iequals(u, "minute") || iequals(u, "minutes")) return 60.0;
+    if (iequals(u, "h") || iequals(u, "hr") || iequals(u, "hrs") ||
+        iequals(u, "hour") || iequals(u, "hours")) return 3600.0;
+    if (iequals(u, "d") || iequals(u, "day") || iequals(u, "days")) return 86400.0;
+    if (iequals(u, "w") || iequals(u, "wk") || iequals(u, "wks") ||
+        iequals(u, "week") || iequals(u, "weeks")) return 604800.0;
+    return -1.0;
+}
+
+bool try_normalize_duration(std::string_view raw, double &out_seconds, const CompiledContext *ctx) {
+    const std::string_view s = trim_ascii_view(raw);
+    if (s.empty()) return false;
+
+    if (s.find(':') != std::string_view::npos) {
+        double parts[3]{0.0, 0.0, 0.0};
+        int count = 0;
+        size_t i = 0;
+        while (i < s.size()) {
+            if (count >= 3) return false;
+            const size_t colon = s.find(':', i);
+            const std::string_view seg = (colon == std::string_view::npos) ? s.substr(i) : s.substr(i, colon - i);
+            double v = 0.0;
+            if (!common::parse_double_c(seg, v) || v < 0.0) return false;
+            parts[count++] = v;
+            if (colon == std::string_view::npos) break;
+            i = colon + 1;
+        }
+        if (count == 2) {
+            out_seconds = parts[0] * 60.0 + parts[1];
+            return true;
+        }
+        if (count == 3) {
+            out_seconds = parts[0] * 3600.0 + parts[1] * 60.0 + parts[2];
+            return true;
+        }
+        return false;
+    }
+
+    double total = 0.0;
+    int tokens = 0;
+    size_t i = 0;
+    std::string clean_num;
+    while (i < s.size()) {
+        while (i < s.size() && s[i] == ' ') ++i;
+        if (i >= s.size()) break;
+        const size_t nstart = i;
+        while (i < s.size() && (is_ascii_digit(s[i]) || s[i] == '.' || s[i] == ',')) ++i;
+        if (i == nstart || !try_parse_number_clean(s.substr(nstart, i - nstart), clean_num, ctx)) {
+            return false;
+        }
+        double num_val = 0.0;
+        if (!common::parse_double_c(clean_num, num_val)) return false;
+        while (i < s.size() && s[i] == ' ') ++i;
+        const size_t ustart = i;
+        while (i < s.size() && ((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z'))) ++i;
+        const double mult = duration_unit_multiplier(s.substr(ustart, i - ustart));
+        if (mult < 0.0) return false;
+        total += num_val * mult;
+        ++tokens;
+    }
+    if (tokens == 0) return false;
+    out_seconds = total;
+    return true;
+}
+
+bool parse_geo_component(std::string_view s, char pos_hemi, char neg_hemi, double &out_val) {
+    s = trim_ascii_view(s);
+    if (s.empty()) return false;
+    double sign = 1.0;
+    const unsigned char last_up = common::ascii_toupper(static_cast<unsigned char>(s.back()));
+    if (last_up == static_cast<unsigned char>(pos_hemi)) {
+        s.remove_suffix(1);
+        s = trim_ascii_view(s);
+    } else if (last_up == static_cast<unsigned char>(neg_hemi)) {
+        sign = -1.0;
+        s.remove_suffix(1);
+        s = trim_ascii_view(s);
+    }
+    if (s.ends_with("\xC2\xB0")) {
+        s.remove_suffix(2);
+        s = trim_ascii_view(s);
+    }
+    double val = 0.0;
+    if (!common::parse_double_c(s, val)) return false;
+    out_val = (sign < 0.0 && val >= 0.0) ? -val : val;
+    return true;
+}
+
+bool try_normalize_geo_coords(std::string_view raw, double &lat, double &lon) {
+    const std::string_view s = trim_ascii_view(raw);
+    const size_t comma = s.find(',');
+    if (comma == std::string_view::npos) return false;
+    return parse_geo_component(s.substr(0, comma), 'N', 'S', lat) &&
+           parse_geo_component(s.substr(comma + 1), 'E', 'W', lon);
+}
+
 } // namespace
 
 void append_normalized_json_value(
     std::string &out,
     std::string_view raw,
     SlotType slot_type,
-    std::string_view base_url) {
+    std::string_view base_url,
+    const CompiledContext *ctx) {
 #if !EIDOS_HAS_VALUE_NORMALIZATION
     (void)slot_type;
     (void)base_url;
+    (void)ctx;
     append_json_escaped(out, raw);
 #else
     std::string scratch;
     switch (slot_type) {
     case SlotType::NUMBER:
-        if (try_parse_number_clean(raw, scratch)) {
+        if (try_parse_number_clean(raw, scratch, ctx)) {
             append_clean_json_number(out, scratch);
             return;
         }
         break;
     case SlotType::CURRENCY: {
         std::string_view iso;
-        if (try_parse_currency(raw, scratch, iso)) {
+        if (try_parse_currency(raw, scratch, iso, ctx)) {
             out.append("{\"amount\":");
             append_clean_json_number(out, scratch);
             out.append(",\"currency\":");
@@ -260,6 +550,74 @@ void append_normalized_json_value(
         }
         out.push_back(']');
         return;
+    }
+    case SlotType::PHONE:
+        if (try_normalize_phone(raw, ctx, scratch)) {
+            append_json_escaped(out, scratch);
+            return;
+        }
+        break;
+    case SlotType::EMAIL:
+        if (try_normalize_email(raw, scratch)) {
+            append_json_escaped(out, scratch);
+            return;
+        }
+        break;
+    case SlotType::QUANTITY: {
+        std::string_view unit;
+        if (try_normalize_quantity(raw, scratch, unit, ctx)) {
+            out.append("{\"value\":");
+            append_clean_json_number(out, scratch);
+            out.append(",\"unit\":");
+            append_json_escaped(out, unit);
+            out.push_back('}');
+            return;
+        }
+        break;
+    }
+    case SlotType::DURATION: {
+        double secs = 0.0;
+        if (try_normalize_duration(raw, secs, ctx)) {
+            append_double_json(out, secs);
+            return;
+        }
+        break;
+    }
+    case SlotType::BOOLEAN: {
+        bool b = false;
+        if (try_normalize_boolean(raw, b)) {
+            out.append(b ? "true" : "false");
+            return;
+        }
+        break;
+    }
+    case SlotType::PERCENTAGE:
+        if (try_normalize_percentage(raw, scratch, ctx)) {
+            append_clean_json_number(out, scratch);
+            return;
+        }
+        break;
+    case SlotType::IP_ADDRESS:
+        append_json_escaped(out, trim_ascii_view(raw));
+        return;
+    case SlotType::UUID:
+        if (try_normalize_uuid(raw, scratch)) {
+            append_json_escaped(out, scratch);
+            return;
+        }
+        break;
+    case SlotType::GEO_COORDS: {
+        double lat = 0.0;
+        double lon = 0.0;
+        if (try_normalize_geo_coords(raw, lat, lon)) {
+            out.append("{\"lat\":");
+            append_double_json(out, lat);
+            out.append(",\"lon\":");
+            append_double_json(out, lon);
+            out.push_back('}');
+            return;
+        }
+        break;
     }
     case SlotType::TEXT:
         break;

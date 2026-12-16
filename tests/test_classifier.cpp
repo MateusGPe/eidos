@@ -1,4 +1,4 @@
-﻿#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "aligner_stm.hpp"
@@ -31,7 +31,8 @@ TEST_CASE("Type detectors classify CURRENCY, NUMBER, URL, ISO_DATE, and TEXT", "
     using V = std::vector<std::string>;
     REQUIRE(eidos::infer_slot_type(V{"$10.99", "$25.00", "$5.50"}, "") == eidos::SlotType::CURRENCY);
     REQUIRE(eidos::infer_slot_type(V{"EUR 19.99", "EUR 42.00"}, "") == eidos::SlotType::CURRENCY);
-    REQUIRE(eidos::infer_slot_type(V{"42", "1,250", "99.5%"}, "") == eidos::SlotType::NUMBER);
+    REQUIRE(eidos::infer_slot_type(V{"42", "1,250", "99.5"}, "") == eidos::SlotType::NUMBER);
+    REQUIRE(eidos::infer_slot_type(V{"42%", "99.5%", "10%"}, "") == eidos::SlotType::PERCENTAGE);
     REQUIRE(eidos::infer_slot_type(V{"https://example.com/a", "/products/2"}, "href") == eidos::SlotType::URL);
     REQUIRE(eidos::infer_slot_type(V{"2026-12-01", "2026-11-15T10:30:00Z"}, "") == eidos::SlotType::ISO_DATE);
     REQUIRE(eidos::infer_slot_type(V{"Mechanical Keyboard", "Wireless Mouse"}, "") == eidos::SlotType::TEXT);
@@ -270,7 +271,8 @@ TEST_CASE("Slot type detectors honour format boundaries and the 70% majority rul
 
     // Numbers.
     REQUIRE(eidos::value_matches_slot_type("-1,250.50", SlotType::NUMBER));
-    REQUIRE(eidos::value_matches_slot_type("42%", SlotType::NUMBER));
+    REQUIRE(eidos::value_matches_slot_type("42%", SlotType::PERCENTAGE));
+    REQUIRE(!eidos::value_matches_slot_type("42%", SlotType::NUMBER));
     REQUIRE_FALSE(eidos::value_matches_slot_type("%", SlotType::NUMBER));
     REQUIRE_FALSE(eidos::value_matches_slot_type("+-5", SlotType::NUMBER));
     REQUIRE_FALSE(eidos::value_matches_slot_type(".", SlotType::NUMBER));

@@ -46,11 +46,20 @@ std::string to_pascal_case(std::string_view name) {
 
 std::string_view pydantic_type(SlotType t) noexcept {
     switch (t) {
-    case SlotType::NUMBER:     return "float | int | str";
-    case SlotType::CURRENCY:   return "dict[str, Any] | str";
+    case SlotType::NUMBER:
+    case SlotType::PERCENTAGE:
+    case SlotType::DURATION:   return "float | int | str";
+    case SlotType::BOOLEAN:    return "bool | str";
+    case SlotType::CURRENCY:
+    case SlotType::QUANTITY:   return "dict[str, Any] | str";
+    case SlotType::GEO_COORDS: return "dict[str, float] | str";
     case SlotType::CLASS_LIST: return "list[str] | str";
     case SlotType::URL:
     case SlotType::ISO_DATE:
+    case SlotType::PHONE:
+    case SlotType::EMAIL:
+    case SlotType::IP_ADDRESS:
+    case SlotType::UUID:
     case SlotType::TEXT:
         return "str";
     }
@@ -59,11 +68,20 @@ std::string_view pydantic_type(SlotType t) noexcept {
 
 std::string_view ts_type(SlotType t) noexcept {
     switch (t) {
-    case SlotType::NUMBER:     return "number | string";
+    case SlotType::NUMBER:
+    case SlotType::PERCENTAGE:
+    case SlotType::DURATION:   return "number | string";
+    case SlotType::BOOLEAN:    return "boolean | string";
     case SlotType::CURRENCY:   return "{ amount: number; currency: string | null } | string";
+    case SlotType::QUANTITY:   return "{ value: number; unit: string } | string";
+    case SlotType::GEO_COORDS: return "{ lat: number; lon: number } | string";
     case SlotType::CLASS_LIST: return "string[] | string";
     case SlotType::URL:
     case SlotType::ISO_DATE:
+    case SlotType::PHONE:
+    case SlotType::EMAIL:
+    case SlotType::IP_ADDRESS:
+    case SlotType::UUID:
     case SlotType::TEXT:
         return "string";
     }
@@ -74,10 +92,21 @@ void append_json_schema_slot(std::string &out, const SlotMetrics &sm) {
     out.push_back('{');
     switch (sm.inferred_type) {
     case SlotType::NUMBER:
+    case SlotType::PERCENTAGE:
+    case SlotType::DURATION:
         out.append("\"type\":[\"number\",\"string\"]");
+        break;
+    case SlotType::BOOLEAN:
+        out.append("\"type\":[\"boolean\",\"string\"]");
         break;
     case SlotType::CURRENCY:
         out.append("\"type\":[\"object\",\"string\"],\"properties\":{\"amount\":{\"type\":\"number\"},\"currency\":{\"type\":[\"string\",\"null\"]}}");
+        break;
+    case SlotType::QUANTITY:
+        out.append("\"type\":[\"object\",\"string\"],\"properties\":{\"value\":{\"type\":\"number\"},\"unit\":{\"type\":\"string\"}}");
+        break;
+    case SlotType::GEO_COORDS:
+        out.append("\"type\":[\"object\",\"string\"],\"properties\":{\"lat\":{\"type\":\"number\"},\"lon\":{\"type\":\"number\"}}");
         break;
     case SlotType::CLASS_LIST:
         out.append("\"type\":[\"array\",\"string\"],\"items\":{\"type\":\"string\"}");
@@ -88,6 +117,14 @@ void append_json_schema_slot(std::string &out, const SlotMetrics &sm) {
     case SlotType::ISO_DATE:
         out.append("\"type\":\"string\",\"format\":\"date\"");
         break;
+    case SlotType::EMAIL:
+        out.append("\"type\":\"string\",\"format\":\"email\"");
+        break;
+    case SlotType::UUID:
+        out.append("\"type\":\"string\",\"format\":\"uuid\"");
+        break;
+    case SlotType::IP_ADDRESS:
+    case SlotType::PHONE:
     case SlotType::TEXT:
         out.append("\"type\":\"string\"");
         break;

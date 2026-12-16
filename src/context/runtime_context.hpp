@@ -36,9 +36,13 @@ struct RuntimeContextData {
     std::vector<std::string> toolkits;
     std::vector<std::string> languages;
 
-    // Currency & type inference
+    // Currency, locale & type inference
     ListLayer currency_prefixes;
     float type_inference_min_ratio = 0.70f;
+    std::string locale = "auto";
+    std::string decimal_separator = "auto";
+    std::string thousands_separator = "auto";
+    std::string default_phone_country = "US";
 
     // Language / domain semantic cues
     ListLayer purchase_cues;
@@ -94,6 +98,9 @@ struct CompiledContext {
     std::vector<std::string_view> currency_prefixes;
     SortedExactSet currency_prefixes_set;
     float type_inference_min_ratio = 0.70f;
+    char decimal_separator = '\0';   // '\0' = auto, '.' or ','
+    char thousands_separator = '\0'; // '\0' = auto, ',', '.', or ' '
+    std::string_view default_phone_country = "US";
 
     std::vector<std::string_view> purchase_cues;
     std::vector<std::string_view> non_price_number_exclusions;
@@ -105,7 +112,7 @@ struct CompiledContext {
     std::vector<std::string_view> non_semantic_class_prefixes;
     std::vector<std::string_view> non_semantic_exact_classes;
     std::vector<std::pair<std::string_view, std::string_view>> tag_slot_names;
-    std::array<std::string_view, 6> type_slot_names{};
+    std::array<std::string_view, kSlotTypeCount> type_slot_names{};
     std::string_view default_slot_name;
 
     std::vector<std::string_view> plumbing_exact_attrs;
@@ -130,7 +137,7 @@ struct CompiledContext {
     common::FilterMatcher analytics_attr_matcher;
     common::FilterMatcher transient_class_matcher;
     common::FilterMatcher hashed_class_matcher;
-    std::array<common::FilterMatcher, 6> type_pattern_matchers;
+    std::array<common::FilterMatcher, kSlotTypeCount> type_pattern_matchers;
 
     [[nodiscard]] static std::shared_ptr<const CompiledContext> compile(
         const RuntimeContextData &data);

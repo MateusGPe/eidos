@@ -130,6 +130,7 @@ std::shared_ptr<const CompiledContext> CompiledContext::compile(const RuntimeCon
     for (const auto &[k, v] : resolved_type_slots) {
         total_bytes += v.size();
     }
+    total_bytes += data.default_phone_country.size() + 8;
 
     out->arena.reserve(total_bytes);
 
@@ -180,21 +181,87 @@ std::shared_ptr<const CompiledContext> CompiledContext::compile(const RuntimeCon
     std::sort(out->tag_slot_names.begin(), out->tag_slot_names.end(),
               [](const auto &a, const auto &b) { return a.first < b.first; });
 
+    auto slot_type_index = [&](std::string_view k) -> size_t {
+        const std::string ku = to_ascii_lower(k);
+        if (ku == "text") return static_cast<size_t>(SlotType::TEXT);
+        if (ku == "number") return static_cast<size_t>(SlotType::NUMBER);
+        if (ku == "currency") return static_cast<size_t>(SlotType::CURRENCY);
+        if (ku == "url") return static_cast<size_t>(SlotType::URL);
+        if (ku == "iso_date") return static_cast<size_t>(SlotType::ISO_DATE);
+        if (ku == "class_list") return static_cast<size_t>(SlotType::CLASS_LIST);
+        if (ku == "phone") return static_cast<size_t>(SlotType::PHONE);
+        if (ku == "email") return static_cast<size_t>(SlotType::EMAIL);
+        if (ku == "quantity") return static_cast<size_t>(SlotType::QUANTITY);
+        if (ku == "duration") return static_cast<size_t>(SlotType::DURATION);
+        if (ku == "boolean") return static_cast<size_t>(SlotType::BOOLEAN);
+        if (ku == "percentage") return static_cast<size_t>(SlotType::PERCENTAGE);
+        if (ku == "ip_address") return static_cast<size_t>(SlotType::IP_ADDRESS);
+        if (ku == "uuid") return static_cast<size_t>(SlotType::UUID);
+        if (ku == "geo_coords") return static_cast<size_t>(SlotType::GEO_COORDS);
+        return kSlotTypeCount;
+    };
+
+    // Resolve locale presets + explicit overrides
+    {
+        const std::string loc = to_ascii_lower(data.locale);
+        char preset_dec = '\0';
+        char preset_thou = '\0';
+        std::string_view preset_phone = "US";
+        if (loc == "pt-br" || loc == "pt_br" || loc == "de-de" || loc == "de_de" ||
+            loc == "es-es" || loc == "es_es" || loc == "it-it" || loc == "it_it") {
+            preset_dec = ',';
+            preset_thou = '.';
+            if (loc.starts_with("pt")) preset_phone = "BR";
+            else if (loc.starts_with("de")) preset_phone = "DE";
+            else if (loc.starts_with("es")) preset_phone = "ES";
+            else if (loc.starts_with("it")) preset_phone = "IT";
+        } else if (loc == "fr-fr" || loc == "fr_fr") {
+            preset_dec = ',';
+            preset_thou = ' ';
+            preset_phone = "FR";
+        } else if (loc == "en-us" || loc == "en_us") {
+            preset_dec = '.';
+            preset_thou = ',';
+            preset_phone = "US";
+        } else if (loc == "en-gb" || loc == "en_gb") {
+            preset_dec = '.';
+            preset_thou = ',';
+            preset_phone = "GB";
+        } else if (loc == "ja-jp" || loc == "ja_jp") {
+            preset_dec = '.';
+            preset_thou = ',';
+            preset_phone = "JP";
+        }
+
+        const std::string dec_str = to_ascii_lower(data.decimal_separator);
+        if (dec_str == ".") out->decimal_separator = '.';
+        else if (dec_str == ",") out->decimal_separator = ',';
+        else out->decimal_separator = preset_dec;
+
+        const std::string thou_str = to_ascii_lower(data.thousands_separator);
+        if (thou_str == ",") out->thousands_separator = ',';
+        else if (thou_str == ".") out->thousands_separator = '.';
+        else if (thou_str == " " || thou_str == "space") out->thousands_separator = ' ';
+        else out->thousands_separator = preset_thou;
+
+        if (!data.default_phone_country.empty() &&
+            !(data.default_phone_country == "US" && loc != "auto" && loc != "en-us" && loc != "en_us")) {
+            std::string cc;
+            cc.reserve(data.default_phone_country.size());
+            for (unsigned char c : data.default_phone_country) {
+                cc.push_back(static_cast<char>(common::ascii_toupper(c)));
+            }
+            out->default_phone_country = push_sv(cc);
+        } else {
+            out->default_phone_country = push_sv(preset_phone);
+        }
+    }
+
     for (const auto &[k, v] : resolved_type_slots) {
         if (v.empty()) continue;
-        const std::string ku = to_ascii_lower(k);
-        if (ku == "currency") {
-            out->type_slot_names[static_cast<size_t>(SlotType::CURRENCY)] = push_sv(v);
-        } else if (ku == "url") {
-            out->type_slot_names[static_cast<size_t>(SlotType::URL)] = push_sv(v);
-        } else if (ku == "iso_date") {
-            out->type_slot_names[static_cast<size_t>(SlotType::ISO_DATE)] = push_sv(v);
-        } else if (ku == "number") {
-            out->type_slot_names[static_cast<size_t>(SlotType::NUMBER)] = push_sv(v);
-        } else if (ku == "text") {
-            out->type_slot_names[static_cast<size_t>(SlotType::TEXT)] = push_sv(v);
-        } else if (ku == "class_list") {
-            out->type_slot_names[static_cast<size_t>(SlotType::CLASS_LIST)] = push_sv(v);
+        const size_t idx = slot_type_index(k);
+        if (idx < out->type_slot_names.size()) {
+            out->type_slot_names[idx] = push_sv(v);
         }
     }
     out->default_slot_name = data.default_slot_name_overridden
@@ -271,14 +338,7 @@ std::shared_ptr<const CompiledContext> CompiledContext::compile(const RuntimeCon
     out->hashed_class_matcher.compile();
 
     for (const auto &[k, patterns] : data.type_pattern_regexes) {
-        const std::string ku = to_ascii_lower(k);
-        size_t idx = out->type_pattern_matchers.size();
-        if (ku == "currency") idx = static_cast<size_t>(SlotType::CURRENCY);
-        else if (ku == "url") idx = static_cast<size_t>(SlotType::URL);
-        else if (ku == "iso_date") idx = static_cast<size_t>(SlotType::ISO_DATE);
-        else if (ku == "number") idx = static_cast<size_t>(SlotType::NUMBER);
-        else if (ku == "text") idx = static_cast<size_t>(SlotType::TEXT);
-        else if (ku == "class_list") idx = static_cast<size_t>(SlotType::CLASS_LIST);
+        const size_t idx = slot_type_index(k);
         if (idx < out->type_pattern_matchers.size()) {
             for (const auto &re : patterns) {
                 out->type_pattern_matchers[idx].add_regex(re);

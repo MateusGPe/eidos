@@ -135,6 +135,10 @@ bool RuntimeContext::load_json(std::string_view json_str, bool merge) {
             next.css_min_hash_length = def.css_min_hash_length;
             next.css_max_utility_length = def.css_max_utility_length;
             next.default_slot_name = def.default_slot_name;
+            next.locale = def.locale;
+            next.decimal_separator = def.decimal_separator;
+            next.thousands_separator = def.thousands_separator;
+            next.default_phone_country = def.default_phone_country;
         }
 
         read_string_list(doc, "toolkits", next.toolkits, merge);
@@ -166,6 +170,18 @@ bool RuntimeContext::load_json(std::string_view json_str, bool merge) {
         read_list_layer(doc, "css_hash_prefixes", next.css_hash_prefixes, merge);
         read_list_layer(doc, "css_semantic_bigrams", next.css_semantic_bigrams, merge);
 
+        if (doc.contains("locale") && doc.at("locale").is_string()) {
+            next.locale = doc.at("locale").as<std::string>();
+        }
+        if (doc.contains("decimal_separator") && doc.at("decimal_separator").is_string()) {
+            next.decimal_separator = doc.at("decimal_separator").as<std::string>();
+        }
+        if (doc.contains("thousands_separator") && doc.at("thousands_separator").is_string()) {
+            next.thousands_separator = doc.at("thousands_separator").as<std::string>();
+        }
+        if (doc.contains("default_phone_country") && doc.at("default_phone_country").is_string()) {
+            next.default_phone_country = doc.at("default_phone_country").as<std::string>();
+        }
         if (doc.contains("default_slot_name") && doc.at("default_slot_name").is_string()) {
             next.default_slot_name = doc.at("default_slot_name").as<std::string>();
             next.default_slot_name_overridden = true;
@@ -206,6 +222,10 @@ std::string RuntimeContext::save_json() const {
     doc["languages"] = copy.languages;
     doc["currency_prefixes"] = detail::resolve_list_strings(lgs, copy.currency_prefixes, [](const auto &p) { return p.currency_prefixes; });
     doc["type_inference_min_ratio"] = copy.type_inference_min_ratio;
+    doc["locale"] = copy.locale;
+    doc["decimal_separator"] = copy.decimal_separator;
+    doc["thousands_separator"] = copy.thousands_separator;
+    doc["default_phone_country"] = copy.default_phone_country;
     doc["purchase_cues"] = detail::resolve_list_strings(lgs, copy.purchase_cues, [](const auto &p) { return p.purchase_cues; });
     doc["purchase_cue_regexes"] = copy.purchase_cue_regexes;
     doc["non_price_number_exclusions"] = detail::resolve_list_strings(lgs, copy.non_price_number_exclusions, [](const auto &p) { return p.non_price_number_exclusions; });

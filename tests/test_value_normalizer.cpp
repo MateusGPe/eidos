@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "context/runtime_context.hpp"
 #include "eidos.h"
 #include "eval/value_normalizer.hpp"
 #include <jsoncons/json.hpp>
@@ -120,4 +121,67 @@ TEST_CASE("C ABI eidos_extract_html_with_options normalize_values is opt-in", "[
 #endif
 
     eidos_free_model(model);
+}
+
+TEST_CASE("ValueNormalizer normalizes extended SlotTypes and locale options", "[eval][normalizer]") {
+    eidos::RuntimeContext ctx;
+    const auto snap = ctx.snapshot();
+    std::string out;
+
+    auto norm_ctx = [&](std::string_view raw, eidos::SlotType st, const eidos::CompiledContext &c, std::string_view base = "") {
+        out.clear();
+        eidos::eval::append_normalized_json_value(out, raw, st, base, &c);
+        return jsoncons::json::parse(out);
+    };
+
+#if EIDOS_HAS_VALUE_NORMALIZATION
+    SECTION("PHONE E.164 normalization with default_phone_country") {
+        REQUIRE(norm_ctx("+1 (555) 123-4567", eidos::SlotType::PHONE, *snap).as<std::string>() == "+15551234567");
+        REQUIRE(norm_ctx("tel:+55 11 98765-4321", eidos::SlotType::PHONE, *snap).as<std::string>() == "+5511987654321");
+        REQUIRE(norm_ctx("(555) 234-5678", eidos::SlotType::PHONE, *snap).as<std::string>() == "+15552345678");
+
+        eidos::RuntimeContext br_ctx;
+        REQUIRE(br_ctx.load_json(R"({"locale": "pt-BR"})", true));
+        const auto br_snap = br_ctx.snapshot();
+        REQUIRE(norm_ctx("(11) 98765-4321", eidos::SlotType::PHONE, *br_snap).as<std::string>() == "+5511987654321");
+    }
+
+    SECTION("EMAIL, UUID, IP_ADDRESS, BOOLEAN, PERCENTAGE") {
+        REQUIRE(norm_ctx("mailto:Support@Example.COM", eidos::SlotType::EMAIL, *snap).as<std::string>() == "support@example.com");
+        REQUIRE(norm_ctx("550E8400-E29B-41D4-A716-446655440000", eidos::SlotType::UUID, *snap).as<std::string>() == "550e8400-e29b-41d4-a716-446655440000");
+        REQUIRE(norm_ctx("192.168.1.1", eidos::SlotType::IP_ADDRESS, *snap).as<std::string>() == "192.168.1.1");
+
+        REQUIRE(norm_ctx("yes", eidos::SlotType::BOOLEAN, *snap).as<bool>() == true);
+        REQUIRE(norm_ctx("OFF", eidos::SlotType::BOOLEAN, *snap).as<bool>() == false);
+
+        REQUIRE(norm_ctx("45.5%", eidos::SlotType::PERCENTAGE, *snap).as<double>() == 45.5);
+    }
+
+    SECTION("QUANTITY, DURATION, GEO_COORDS") {
+        auto q = norm_ctx("500 mg", eidos::SlotType::QUANTITY, *snap);
+        REQUIRE(q.is_object());
+        REQUIRE(q["value"].as<double>() == 500.0);
+        REQUIRE(q["unit"].as<std::string>() == "mg");
+
+        REQUIRE(norm_ctx("1h 30m", eidos::SlotType::DURATION, *snap).as<double>() == 5400.0);
+        REQUIRE(norm_ctx("00:01:30", eidos::SlotType::DURATION, *snap).as<double>() == 90.0);
+
+        auto geo = norm_ctx("37.7749° N, 122.4194° W", eidos::SlotType::GEO_COORDS, *snap);
+        REQUIRE(geo.is_object());
+        REQUIRE(geo["lat"].as<double>() == 37.7749);
+        REQUIRE(geo["lon"].as<double>() == -122.4194);
+    }
+
+    SECTION("NUMBER scientific notation and locale decimal_separator") {
+        auto sci = norm_ctx("1.5e-3", eidos::SlotType::NUMBER, *snap);
+        REQUIRE(sci.is_number());
+        REQUIRE(sci.as<double>() == 0.0015);
+
+        eidos::RuntimeContext br_ctx;
+        REQUIRE(br_ctx.load_json(R"({"locale": "pt-BR"})", true));
+        const auto br_snap = br_ctx.snapshot();
+        REQUIRE(norm_ctx("1.234,56", eidos::SlotType::NUMBER, *br_snap).as<double>() == 1234.56);
+        REQUIRE(norm_ctx("1.234", eidos::SlotType::NUMBER, *br_snap).as<int64_t>() == 1234);
+    }
+#endif
 }

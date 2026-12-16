@@ -133,3 +133,54 @@ TEST_CASE("RuntimeContext: non_semantic_class_regexes and transient_state_class_
     REQUIRE(rules_str.find("tw_text_lg") == std::string::npos);
 #endif
 }
+
+TEST_CASE("slot_type_inference: extended SlotType detectors and ambiguity rules", "[pattern_detectors]") {
+    RuntimeContext ctx;
+    const auto snap = ctx.snapshot();
+    auto infer = [&](std::vector<std::string> vals, std::string_view attr = "") {
+        return infer_slot_type(vals, attr, *snap);
+    };
+
+    SECTION("PHONE requires formatting cues or tel: attr; bare digits stay NUMBER") {
+        REQUIRE(infer({"+1 (555) 123-4567", "+55 11 98765-4321", "+44 20 7946 0958"}) == SlotType::PHONE);
+        REQUIRE(infer({"tel:+15551234567", "tel:+5511987654321"}, "href") == SlotType::PHONE);
+        REQUIRE(infer({"(555) 123-4567", "(212) 555-0199"}) == SlotType::PHONE);
+        // Bare digits without formatting cues or tel attr must remain NUMBER
+        REQUIRE(infer({"1234567890", "9876543210"}) == SlotType::NUMBER);
+    }
+
+    SECTION("EMAIL covers bare emails and mailto:") {
+        REQUIRE(infer({"alice@example.com", "bob.smith@corp.co.uk"}) == SlotType::EMAIL);
+        REQUIRE(infer({"mailto:alice@example.com", "mailto:bob@example.org"}, "href") == SlotType::EMAIL);
+        REQUIRE(infer({"not-an-email", "foo@"}) == SlotType::TEXT);
+    }
+
+    SECTION("QUANTITY (SI units & measurements) vs DURATION") {
+        REQUIRE(infer({"500 mg", "1.5 kg", "250 ml"}) == SlotType::QUANTITY);
+        REQUIRE(infer({"2.4 GHz", "10 GB", "100 W"}) == SlotType::QUANTITY);
+        REQUIRE(infer({"25 \xC2\xB0" "C", "98.6 \xC2\xB0" "F", "60 fps"}) == SlotType::QUANTITY);
+        REQUIRE(infer({"10 m", "10m", "5 km"}) == SlotType::QUANTITY);
+
+        REQUIRE(infer({"1h 30m", "2h 15m", "45m 10s"}) == SlotType::DURATION);
+        REQUIRE(infer({"02:45:10", "00:12:30"}) == SlotType::DURATION);
+        REQUIRE(infer({"45 min", "30 s", "500 ms"}) == SlotType::DURATION);
+    }
+
+    SECTION("BOOLEAN, PERCENTAGE, IP_ADDRESS, UUID, GEO_COORDS") {
+        REQUIRE(infer({"true", "false", "true"}) == SlotType::BOOLEAN);
+        REQUIRE(infer({"Yes", "No"}) == SlotType::BOOLEAN);
+        REQUIRE(infer({"1", "0", "1"}) == SlotType::NUMBER);
+
+        REQUIRE(infer({"45.5%", "-12.3%", "100%"}) == SlotType::PERCENTAGE);
+        REQUIRE(infer({"192.168.1.1", "10.0.0.1"}) == SlotType::IP_ADDRESS);
+        REQUIRE(infer({"2001:db8::1", "fe80::1ff:fe23:4567:890a"}) == SlotType::IP_ADDRESS);
+        REQUIRE(infer({"550e8400-e29b-41d4-a716-446655440000", "123e4567-e89b-12d3-a456-426614174000"}) == SlotType::UUID);
+        REQUIRE(infer({"37.7749, -122.4194", "-23.5505, -46.6333"}) == SlotType::GEO_COORDS);
+        REQUIRE(infer({"37.7749\xC2\xB0 N, 122.4194\xC2\xB0 W", "23.5505\xC2\xB0 S, 46.6333\xC2\xB0 W"}) == SlotType::GEO_COORDS);
+    }
+
+    SECTION("NUMBER supports scientific notation, floats, and integers") {
+        REQUIRE(infer({"1.5e-3", "2E+10", "-4.2e5"}) == SlotType::NUMBER);
+        REQUIRE(infer({"42", "-17", "1,234.56"}) == SlotType::NUMBER);
+    }
+}

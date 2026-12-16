@@ -18,8 +18,19 @@ enum class SlotType : uint8_t {
     CURRENCY = 2,
     URL = 3,
     ISO_DATE = 4,
-    CLASS_LIST = 5
+    CLASS_LIST = 5,
+    PHONE = 6,
+    EMAIL = 7,
+    QUANTITY = 8,
+    DURATION = 9,
+    BOOLEAN = 10,
+    PERCENTAGE = 11,
+    IP_ADDRESS = 12,
+    UUID = 13,
+    GEO_COORDS = 14
 };
+
+inline constexpr size_t kSlotTypeCount = 15;
 
 struct SlotMetrics {
     uint32_t slot_id = 0;
