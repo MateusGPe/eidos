@@ -228,33 +228,33 @@ const NORMALIZE_HTML = `<section class="listings">
 </section>`;
 
 const CSS_CANON_HTML = `<section class="list">
-  <div class="x9f1a">
-    <span class="k2b8c">Graphite Laptop Stand</span>
-    <span class="m7d4e">$54.00</span>
+  <div class="sc-x9f1a2">
+    <span class="sc-k2b8c1">Graphite Laptop Stand</span>
+    <span class="sc-m7d4e2">$54.00</span>
   </div>
-  <div class="q3p9z">
-    <span class="r8w1v">Aluminum Cable Tray</span>
-    <span class="t5n2y">$29.00</span>
+  <div class="sc-q3p9z4">
+    <span class="sc-r8w1v3">Aluminum Cable Tray</span>
+    <span class="sc-t5n2y6">$29.00</span>
   </div>
-  <div class="h4j6u">
-    <span class="c1l7s">Desk Mat Felt XL</span>
-    <span class="p9a3f">$35.00</span>
+  <div class="sc-h4j6u8">
+    <span class="sc-c1l7s5">Desk Mat Felt XL</span>
+    <span class="sc-p9a3f7">$35.00</span>
   </div>
 </section>`;
 
-const CSS_CANON_STYLES = `.x9f1a, .q3p9z, .h4j6u {
+const CSS_CANON_STYLES = `.sc-x9f1a2, .sc-q3p9z4, .sc-h4j6u8 {
   display: flex;
   flex-direction: column;
   padding: 12px;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
 }
-.k2b8c, .r8w1v, .c1l7s {
+.sc-k2b8c1, .sc-r8w1v3, .sc-c1l7s5 {
   font-size: 16px;
   font-weight: 600;
   color: #0f172a;
 }
-.m7d4e, .t5n2y, .p9a3f {
+.sc-m7d4e2, .sc-t5n2y6, .sc-p9a3f7 {
   font-size: 14px;
   font-weight: 700;
   color: #059669;
@@ -324,7 +324,7 @@ const BIND_SLOTS_JSON = `{
   "rename": {
     "title": "product_name",
     "price": "sale_price",
-    "link": "product_url"
+    "link_href": "product_url"
   },
   "required": ["product_name", "sale_price"],
   "optional": ["badge"]
