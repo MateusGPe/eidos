@@ -88,4 +88,4 @@ For every feature, bugfix, refactoring, or optimization task:
 
 • Zero Regressions: Never break public C/C++ contracts, corpus F1 accuracy, determinism, or memory safety.
 • Keep Cold Paths Simple: Keep CLI argument parsing, error formatting, and one-shot config loading straightforward and readable.
-• Minimal Dependencies: Rely on C++20 standard library primitives and existing project dependencies (lxml2-query, jsoncons); never add external dependencies unless strictly justified.
+• Minimal Dependencies: Rely on C++20 standard library primitives and existing project dependencies (lxml2-query, jsoncons, utf8proc, re2, catch2); never add external dependencies unless strictly justified.

@@ -1,0 +1,65 @@
+---
+---
+
+<div class="eidos-hero-bar">
+  <div class="eidos-hero-badges">
+    <span class="eidos-pill-badge eidos-pill-badge--accent">v0.1.0</span>
+    <span class="eidos-pill-badge">C++20 Native</span>
+    <span class="eidos-pill-badge eidos-pill-badge--green">Zero-LLM Induction</span>
+    <span class="eidos-pill-badge">Lexbor · libxml2</span>
+    <span class="eidos-pill-badge">SimHash · MDR · STM</span>
+    <span class="eidos-pill-badge">CLI · Python · C11 · WASM</span>
+  </div>
+
+  <div class="eidos-install-box" data-eidos-install>
+    <div class="eidos-install-box__tabs" role="tablist" aria-label="Install or run commands">
+      <button type="button" class="eidos-install-tab" role="tab" aria-selected="true" data-cmd="pip install eidos-html">
+        Python (eidos-html)
+      </button>
+      <button type="button" class="eidos-install-tab" role="tab" aria-selected="false" data-cmd="cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel">
+        CLI (CMake)
+      </button>
+      <button type="button" class="eidos-install-tab" role="tab" aria-selected="false" data-cmd="eidos fit train.html -o rules.json && eidos extract --model rules.json test.html">
+        Fit &amp; Extract
+      </button>
+      <button type="button" class="eidos-install-tab" role="tab" aria-selected="false" data-cmd="eidos template --model rules.json --dialect jinja2">
+        Emit Jinja2
+      </button>
+    </div>
+    <div class="eidos-install-box__cmd-row">
+      <div class="eidos-install-box__cmd">
+        <span class="eidos-install-box__prompt">$</span>
+        <span data-role="install-cmd">pip install eidos-html</span>
+      </div>
+      <button type="button" class="eidos-copy-btn" data-role="install-copy">Copy</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  document.querySelectorAll('[data-eidos-install]').forEach((box) => {
+    const tabs = box.querySelectorAll('.eidos-install-tab');
+    const cmdEl = box.querySelector('[data-role="install-cmd"]');
+    const copyBtn = box.querySelector('[data-role="install-copy"]');
+
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        tabs.forEach((t) => t.setAttribute('aria-selected', 'false'));
+        tab.setAttribute('aria-selected', 'true');
+        if (cmdEl) cmdEl.textContent = (tab as HTMLElement).dataset.cmd || '';
+      });
+    });
+
+    copyBtn?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(cmdEl?.textContent || '');
+        copyBtn.textContent = 'Copied!';
+        setTimeout(() => {
+          copyBtn.textContent = 'Copy';
+        }, 1500);
+      } catch {
+        // Ignore clipboard errors in restricted contexts
+      }
+    });
+  });
+</script>

@@ -1,0 +1,75 @@
+---
+title: Quickstart
+description: Install eidos-html in Python or build the C++20 eidos CLI in under 5 minutes.
+---
+
+## Python (`eidos-html`)
+
+Requires **Python 3.10+**.
+
+```bash
+pip install eidos-html
+# With optional MCP server support:
+pip install "eidos-html[mcp]"
+```
+
+```python
+import eidos
+
+train_html = """
+<section class="catalog">
+  <article class="card"><h3>Keyboard</h3><span>$149.99</span></article>
+  <article class="card"><h3>USB-C Hub</h3><span>$49.00</span></article>
+</section>
+"""
+
+model = eidos.fit_html([train_html])
+model = model.bind_slots({"rename": {"col_0": "title", "col_1": "price"}})
+
+print(model.extract_html(train_html))
+print(model.emit_template("jinja2"))
+```
+
+## Build from Source (C++20 CLI & Library)
+
+Eidos requires **CMake >= 3.24** and a **C++20** compiler. Dependencies (`lxml2-query`, `jsoncons`, and optionally `Catch2` / `nanobind`) are fetched automatically via CPM.
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+### Induce, Extract, and Emit Templates
+
+```bash
+# 1. Induce a schema from one or more training HTML files
+./build/bin/eidos fit tests/fixtures/01_ecommerce_cards_train.html -o rules.json
+
+# 2. Extract structured JSON records from a new HTML page
+./build/bin/eidos extract --model rules.json tests/fixtures/01_ecommerce_cards_test.html
+
+# 3. Rename slots or mark required fields on an existing model
+./build/bin/eidos bind --model rules.json --map '{"required":["col_0"]}' -o bound_rules.json
+
+# 4. Distill a page into a compact structural HTML or JSON digest
+./build/bin/eidos distill tests/fixtures/01_ecommerce_cards_train.html --format json
+
+# 5. Emit a reduced Jinja2 or Mustache template
+./build/bin/eidos template --model rules.json --dialect jinja2
+
+# 6. Export a runnable xsel2 DSL pipeline
+./build/bin/eidos export-xsel2 --model rules.json
+
+# 7. Export a JSON Schema, Pydantic v2 model, or TypeScript interface
+./build/bin/eidos export-schema --model rules.json --format pydantic
+
+# 8. Render a visual HTML debug overlay for container/slot/outlier inspection
+./build/bin/eidos inspect --model rules.json tests/fixtures/01_ecommerce_cards_test.html > overlay.html
+```
+
+## Next Steps
+
+- [Features Overview](/eidos/features/)
+- [CLI Reference](/eidos/cli/)
+- [Live WASM Playground](/eidos/playground/)

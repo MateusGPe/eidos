@@ -1,0 +1,414 @@
+---
+interface Props {
+  fullPage?: boolean;
+  compact?: boolean;
+  initialPreset?: string;
+}
+
+const { fullPage = false, compact = false, initialPreset = 'ecommerce' } = Astro.props;
+const rawBase = import.meta.env.BASE_URL || '/';
+const baseUrl = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+
+const PRESET_LABELS = [
+  { id: 'ecommerce', label: 'E-Commerce Cards' },
+  { id: 'news', label: 'News Feed' },
+  { id: 'diagnostics', label: 'Exam Gates (Diag)' },
+  { id: 'distill', label: 'DOM Distill' },
+  { id: 'jinja2', label: 'Emit Jinja2' },
+  { id: 'xsel2', label: 'Export xsel2' },
+];
+---
+
+<div
+  class:list={['eidos-pg', 'not-content', { 'eidos-pg--full': fullPage, 'eidos-pg--compact': compact }]}
+  data-base-url={baseUrl}
+  data-initial-preset={initialPreset}
+>
+  <div class="eidos-pg__toolbar">
+    <div class="eidos-pg__toolbar-left">
+      <div class="eidos-pg__pills" role="group" aria-label="Playground presets">
+        {
+          PRESET_LABELS.map((p) => (
+            <button
+              type="button"
+              class="eidos-pg__pill"
+              data-role="preset-btn"
+              data-preset={p.id}
+              aria-pressed={p.id === initialPreset ? 'true' : 'false'}
+            >
+              {p.label}
+            </button>
+          ))
+        }
+      </div>
+      <label class="eidos-pg__check">
+        <span>Action:</span>
+        <select data-role="action" class="eidos-pg__select" aria-label="Eidos operation">
+          <option value="extract">Fit + Extract JSON</option>
+          <option value="diagnostics">Fit + Extract (Diagnostics)</option>
+          <option value="rules">Fit + Save rules.json</option>
+          <option value="jinja2">Fit + Emit Jinja2</option>
+          <option value="mustache">Fit + Emit Mustache</option>
+          <option value="xsel2">Fit + Export xsel2 DSL</option>
+          <option value="distill-json">Distill (JSON)</option>
+          <option value="distill-html">Distill (HTML)</option>
+        </select>
+      </label>
+      <label class="eidos-pg__check">
+        <input type="checkbox" data-role="fullpage" />
+        <span>Iterative Full-Page</span>
+      </label>
+    </div>
+    <div class="eidos-pg__toolbar-right">
+      <span class="eidos-pg__status" data-role="status">WASM: Ready</span>
+      <button type="button" class="eidos-pg__btn" data-role="run">
+        Run in WASM
+      </button>
+    </div>
+  </div>
+
+  <div class="eidos-pg__cli">
+    <span class="eidos-pg__prompt">$</span>
+    <input
+      type="text"
+      class="eidos-pg__cmd"
+      data-role="cmd"
+      readonly
+      spellcheck="false"
+      aria-label="Equivalent eidos CLI command"
+      value="eidos fit input.html -o rules.json && eidos extract --model rules.json input.html"
+    />
+  </div>
+
+  <div class="eidos-pg__grid">
+    <div class="eidos-pg__pane">
+      <div class="eidos-pg__pane-head">
+        <span>HTML Input</span>
+      </div>
+      <div class="eidos-pg__cm" data-role="html"></div>
+    </div>
+
+    <div class="eidos-pg__pane">
+      <div class="eidos-pg__pane-head">
+        <span>Runtime Context (<code>context.json</code>)</span>
+      </div>
+      <div class="eidos-pg__cm" data-role="ctx"></div>
+    </div>
+
+    <div class="eidos-pg__pane eidos-pg__pane--out">
+      <div class="eidos-pg__pane-head">
+        <span>Output</span>
+        <span class="eidos-pg__timing" data-role="timing"></span>
+      </div>
+      <div class="eidos-pg__cm" data-role="out"></div>
+    </div>
+  </div>
+</div>
+
+<style>
+  .eidos-pg__select {
+    font-size: 0.78rem;
+    padding: 0.2rem 0.45rem;
+    border-radius: 0.35rem;
+    border: 1px solid var(--sl-color-gray-5);
+    background: var(--sl-color-bg);
+    color: var(--sl-color-text);
+  }
+</style>
+
+<script>
+  import { createEidosPlaygroundEditors, type EidosPlaygroundEditors } from './eidos-codemirror';
+
+  interface PresetSpec {
+    action: string;
+    fullPage: boolean;
+    html: string;
+    context: string;
+  }
+
+  const ECOMMERCE_HTML = `<section class="catalog-grid">
+  <article class="product-card _css_9a2f">
+    <h3 class="title">Mechanical Keyboard Pro</h3>
+    <span class="price">$149.99</span>
+    <span class="badge">In Stock</span>
+    <a class="link" href="/products/mk-pro">Details</a>
+  </article>
+  <article class="product-card _css_4b1c">
+    <h3 class="title">USB-C Multiport Hub</h3>
+    <span class="price">$49.00</span>
+    <span class="badge">In Stock</span>
+    <a class="link" href="/products/usbc-hub">Details</a>
+  </article>
+  <article class="product-card _css_8e3d">
+    <h3 class="title">4K Ultrawide Monitor</h3>
+    <span class="price">$599.00</span>
+    <span class="badge">Low Stock</span>
+    <a class="link" href="/products/4k-monitor">Details</a>
+  </article>
+</section>`;
+
+  const NEWS_HTML = `<main class="feed">
+  <div class="story">
+    <a class="headline" href="/post/eidos-v01">Eidos Induces Schemas Without LLMs</a>
+    <time datetime="2026-12-10">2026-12-10</time>
+    <span class="author">Systems Team</span>
+  </div>
+  <div class="story">
+    <a class="headline" href="/post/flatdom-arena">Inside the FlatDOM Arena</a>
+    <time datetime="2026-12-12">2026-12-12</time>
+    <span class="author">Core Engineering</span>
+  </div>
+  <div class="story">
+    <a class="headline" href="/post/stm-alignment">Simple Tree Matching at Scale</a>
+    <time datetime="2026-12-15">2026-12-15</time>
+    <span class="author">Research Group</span>
+  </div>
+</main>`;
+
+  const DEFAULT_CONTEXT = `{
+  "ignore_hashed_classes": true,
+  "min_slot_entropy": 0.0
+}`;
+
+  const PRESETS: Record<string, PresetSpec> = {
+    ecommerce: {
+      action: 'extract',
+      fullPage: false,
+      html: ECOMMERCE_HTML,
+      context: DEFAULT_CONTEXT,
+    },
+    news: {
+      action: 'extract',
+      fullPage: false,
+      html: NEWS_HTML,
+      context: DEFAULT_CONTEXT,
+    },
+    diagnostics: {
+      action: 'diagnostics',
+      fullPage: false,
+      html: ECOMMERCE_HTML,
+      context: DEFAULT_CONTEXT,
+    },
+    distill: {
+      action: 'distill-json',
+      fullPage: false,
+      html: ECOMMERCE_HTML,
+      context: DEFAULT_CONTEXT,
+    },
+    jinja2: {
+      action: 'jinja2',
+      fullPage: false,
+      html: ECOMMERCE_HTML,
+      context: DEFAULT_CONTEXT,
+    },
+    xsel2: {
+      action: 'xsel2',
+      fullPage: false,
+      html: ECOMMERCE_HTML,
+      context: DEFAULT_CONTEXT,
+    },
+  };
+
+  function cliForAction(action: string, fullPage: boolean): string {
+    const fpFlag = fullPage ? ' --iterative-full-page' : '';
+    switch (action) {
+      case 'extract':
+        return `eidos fit input.html${fpFlag} -o rules.json && eidos extract --model rules.json input.html`;
+      case 'diagnostics':
+        return `eidos fit input.html${fpFlag} -o rules.json && eidos extract --model rules.json --diagnostics input.html`;
+      case 'rules':
+        return `eidos fit input.html${fpFlag} -o rules.json && cat rules.json`;
+      case 'jinja2':
+        return `eidos fit input.html${fpFlag} -o rules.json && eidos template --model rules.json --dialect jinja2`;
+      case 'mustache':
+        return `eidos fit input.html${fpFlag} -o rules.json && eidos template --model rules.json --dialect mustache`;
+      case 'xsel2':
+        return `eidos fit input.html${fpFlag} -o rules.json && eidos export-xsel2 --model rules.json`;
+      case 'distill-json':
+        return `eidos distill input.html --format json`;
+      case 'distill-html':
+        return `eidos distill input.html --format html`;
+      default:
+        return `eidos fit input.html -o rules.json`;
+    }
+  }
+
+  let wasmModulePromise: Promise<any> | null = null;
+
+  function loadEidosWasm(baseUrl: string): Promise<any> {
+    if (wasmModulePromise) return wasmModulePromise;
+    wasmModulePromise = new Promise((resolve, reject) => {
+      const wasmDir = `${baseUrl}wasm/`;
+      const script = document.createElement('script');
+      script.src = `${wasmDir}eidos_wasm.js`;
+      script.async = true;
+      script.onload = async () => {
+        try {
+          const factory = (window as any).createEidosModule;
+          if (typeof factory !== 'function') {
+            throw new Error('createEidosModule not found on window');
+          }
+          const mod = await factory({
+            locateFile: (path: string) => `${wasmDir}${path}`,
+          });
+          resolve(mod);
+        } catch (err) {
+          reject(err);
+        }
+      };
+      script.onerror = () => reject(new Error(`Failed to load ${wasmDir}eidos_wasm.js`));
+      document.head.appendChild(script);
+    });
+    return wasmModulePromise;
+  }
+
+  function prettyJson(raw: string): string {
+    try {
+      return JSON.stringify(JSON.parse(raw), null, 2);
+    } catch {
+      return raw;
+    }
+  }
+
+  function initPlayground(root: HTMLElement) {
+    const baseUrl = root.dataset.baseUrl || '/';
+    const initialPresetId = root.dataset.initialPreset || 'ecommerce';
+    const htmlHost = root.querySelector('[data-role="html"]') as HTMLElement;
+    const ctxHost = root.querySelector('[data-role="ctx"]') as HTMLElement;
+    const outHost = root.querySelector('[data-role="out"]') as HTMLElement;
+    const actionSelect = root.querySelector('[data-role="action"]') as HTMLSelectElement;
+    const fullPageCheck = root.querySelector('[data-role="fullpage"]') as HTMLInputElement;
+    const cmdInput = root.querySelector('[data-role="cmd"]') as HTMLInputElement;
+    const statusEl = root.querySelector('[data-role="status"]') as HTMLElement;
+    const timingEl = root.querySelector('[data-role="timing"]') as HTMLElement;
+    const runBtn = root.querySelector('[data-role="run"]') as HTMLButtonElement;
+    const presetBtns = root.querySelectorAll('[data-role="preset-btn"]');
+
+    let mod: any = null;
+    let editors: EidosPlaygroundEditors;
+
+    const updateCli = () => {
+      cmdInput.value = cliForAction(actionSelect.value, fullPageCheck.checked);
+    };
+
+    const run = () => {
+      if (!mod) return;
+      const htmlText = editors.getHtml();
+      const ctxText = editors.getContext().trim();
+      const action = actionSelect.value;
+      const fullPage = fullPageCheck.checked;
+      updateCli();
+
+      const t0 = performance.now();
+      let ctx: any = null;
+      let docs: any = null;
+      let model: any = null;
+      try {
+        ctx = new mod.EidosContext();
+        if (ctxText && ctxText !== '{}') {
+          const ok = ctx.loadJson(ctxText, true);
+          if (!ok) {
+            throw new Error('Invalid RuntimeContext JSON');
+          }
+        }
+
+        if (action === 'distill-json' || action === 'distill-html') {
+          const fmt = action === 'distill-json' ? 'json' : 'html';
+          const out = mod.distillHtmlWithContext(htmlText, fmt, ctx);
+          const elapsed = (performance.now() - t0).toFixed(2);
+          timingEl.textContent = `${elapsed} ms`;
+          editors.setOutput(
+            fmt === 'json' ? prettyJson(out) : out,
+            fmt === 'json' ? 'json' : 'html',
+            false
+          );
+          return;
+        }
+
+        docs = new mod.StringList();
+        docs.push_back(htmlText);
+        model = fullPage
+          ? mod.fitHtmlBatchFullPage(docs, true, ctx)
+          : mod.fitHtmlBatchWithContext(docs, ctx);
+
+        let result = '';
+        let outMode: 'json' | 'html' | 'text' = 'json';
+        if (action === 'extract') {
+          result = prettyJson(model.extractHtmlJson(htmlText));
+        } else if (action === 'diagnostics') {
+          result = prettyJson(model.extractHtmlWithDiagnostics(htmlText));
+        } else if (action === 'rules') {
+          result = prettyJson(model.saveRulesJson());
+        } else if (action === 'jinja2') {
+          result = model.emitTemplate(0);
+          outMode = 'html';
+        } else if (action === 'mustache') {
+          result = model.emitTemplate(1);
+          outMode = 'html';
+        } else if (action === 'xsel2') {
+          result = model.exportXsel2Spec();
+          outMode = 'text';
+        }
+
+        const elapsed = (performance.now() - t0).toFixed(2);
+        timingEl.textContent = `${elapsed} ms`;
+        editors.setOutput(result, outMode, false);
+      } catch (err: any) {
+        timingEl.textContent = '';
+        editors.setOutput(`Error: ${err?.message || String(err)}`, 'text', true);
+      } finally {
+        model?.delete?.();
+        docs?.delete?.();
+        ctx?.delete?.();
+      }
+    };
+
+    editors = createEidosPlaygroundEditors(htmlHost, ctxHost, outHost, run);
+
+    const applyPreset = (id: string) => {
+      const p = PRESETS[id] || PRESETS.ecommerce;
+      presetBtns.forEach((b) =>
+        b.setAttribute('aria-pressed', (b as HTMLElement).dataset.preset === id ? 'true' : 'false')
+      );
+      actionSelect.value = p.action;
+      fullPageCheck.checked = p.fullPage;
+      editors.setHtml(p.html);
+      editors.setContext(p.context);
+      updateCli();
+      if (mod) run();
+    };
+
+    presetBtns.forEach((btn) => {
+      btn.addEventListener('click', () => applyPreset((btn as HTMLElement).dataset.preset || 'ecommerce'));
+    });
+    actionSelect.addEventListener('change', () => {
+      updateCli();
+      if (mod) run();
+    });
+    fullPageCheck.addEventListener('change', () => {
+      updateCli();
+      if (mod) run();
+    });
+    runBtn.addEventListener('click', run);
+
+    applyPreset(initialPresetId);
+
+    statusEl.textContent = 'WASM: Loading...';
+    loadEidosWasm(baseUrl)
+      .then((loaded) => {
+        mod = loaded;
+        statusEl.textContent = 'WASM: Ready';
+        run();
+      })
+      .catch((err) => {
+        statusEl.textContent = 'WASM: Unavailable';
+        editors.setOutput(
+          `Could not load eidos_wasm.wasm (${err?.message || err}).\nRun "npm run wasm" with Emscripten to build docs-site/public/wasm/eidos_wasm.{js,wasm}.`,
+          'text',
+          true
+        );
+      });
+  }
+
+  document.querySelectorAll('.eidos-pg').forEach((el) => initPlayground(el as HTMLElement));
+</script>

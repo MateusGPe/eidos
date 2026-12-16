@@ -1,0 +1,162 @@
+---
+import CodeCard from './CodeCard.astro';
+
+const rawHtml = `<section class="catalog">
+  <article class="card _x9a">
+    <h3 class="title">Mechanical Keyboard Pro</h3>
+    <span class="price">$149.99</span>
+    <a href="/p/mk-pro">View</a>
+  </article>
+  <article class="card _k2b">
+    <h3 class="title">USB-C Multiport Hub</h3>
+    <span class="price">$49.00</span>
+    <a href="/p/usbc-hub">View</a>
+  </article>
+</section>`;
+
+const fitCmd = `# 1. Induce a deterministic schema (no LLMs, no selectors)
+eidos fit catalog.html -o rules.json
+
+# 2. Extract structured records on new pages
+eidos extract --model rules.json next_page.html
+
+# 3. Or emit a reduced Jinja2 / Mustache / xsel2 pipeline
+eidos template --model rules.json --dialect jinja2
+eidos export-xsel2 --model rules.json`;
+
+const extractedJson = `{
+  "records": [
+    {
+      "col_0": "Mechanical Keyboard Pro",
+      "col_1": "$149.99",
+      "col_2": "/p/mk-pro",
+      "col_3": "View"
+    },
+    {
+      "col_0": "USB-C Multiport Hub",
+      "col_1": "$49.00",
+      "col_2": "/p/usbc-hub",
+      "col_3": "View"
+    }
+  ]
+}`;
+---
+
+<section class="eidos-hook" aria-label="Before and after induction">
+  <div class="eidos-hook__header">
+    <h2>Stop hand-writing brittle CSS selectors.</h2>
+    <p>
+      Feed Eidos raw HTML examples and let it deterministically discover repeating containers, align subtrees with
+      Simple Tree Matching, prune boilerplate by Shannon entropy, and compile a portable <code>rules.json</code> model
+      in milliseconds—with zero LLM calls.
+    </p>
+  </div>
+
+  <div class="eidos-hook__grid">
+    <CodeCard code={rawHtml} lang="html" dot="amber">
+      <Fragment slot="title">1. Raw HTML (<code>catalog.html</code>)</Fragment>
+    </CodeCard>
+
+    <CodeCard code={fitCmd} lang="bash" dot="blue" variant="accent">
+      <Fragment slot="title">2. Induce &amp; Extract (<code>eidos</code>)</Fragment>
+    </CodeCard>
+
+    <CodeCard code={extractedJson} lang="json" dot="green" variant="out">
+      <Fragment slot="title">3. Structured JSON Records</Fragment>
+    </CodeCard>
+  </div>
+
+  <div class="eidos-hook__cta-row">
+    <div class="eidos-hook__proof" aria-label="Engine highlights">
+      <span>0 LLM tokens</span>
+      <span aria-hidden="true">&middot;</span>
+      <span>100% deterministic</span>
+      <span aria-hidden="true">&middot;</span>
+      <span>FlatDOM C++20 arena</span>
+    </div>
+    <a href="#try-eidos-live-in-webassembly" class="eidos-cta-pill">
+      Test induction &amp; extraction live in the WASM playground &darr;
+    </a>
+  </div>
+</section>
+
+<section class="eidos-pillars" aria-label="Why Eidos">
+  <div class="eidos-pillar">
+    <div class="eidos-pillar__top">
+      <svg class="eidos-pillar__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+      </svg>
+      <span class="eidos-pillar__kicker">Zero-LLM Induction</span>
+    </div>
+    <h3>Merkle · SimHash · MDR · STM</h3>
+    <p>
+      Combines structural Merkle hashing, 64-bit SimHash clustering, Suffix Array + LCP repeating-region discovery,
+      and Simple Tree Matching alignment to induce schemas deterministically across platforms.
+    </p>
+  </div>
+  <div class="eidos-pillar">
+    <div class="eidos-pillar__top">
+      <svg class="eidos-pillar__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M4 7V4h16v3M9 20h6M12 4v16"/>
+      </svg>
+      <span class="eidos-pillar__kicker">Noisy-CSS Resilient</span>
+    </div>
+    <h3>Hashed Class Filter &amp; CSS Signatures</h3>
+    <p>
+      Automatically ignores CSS-in-JS / Tailwind arbitrary hashed classes, and optionally canonicalizes equivalent
+      utility classes via Lexbor CSS property signatures (<code>eidos css</code>).
+    </p>
+  </div>
+  <div class="eidos-pillar">
+    <div class="eidos-pillar__top">
+      <svg class="eidos-pillar__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+      </svg>
+      <span class="eidos-pillar__kicker">Production Guardrails</span>
+    </div>
+    <h3>Exam Gates &amp; Drift Diagnostics</h3>
+    <p>
+      Detect missing containers, SimHash structural drift, and slot fill/type violations with
+      <code>--diagnostics</code> / <code>--strict</code>, plus token-minimized DOM distillation (<code>eidos distill</code>).
+    </p>
+  </div>
+  <div class="eidos-pillar">
+    <div class="eidos-pillar__top">
+      <svg class="eidos-pillar__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>
+      </svg>
+      <span class="eidos-pillar__kicker">Embed Anywhere</span>
+    </div>
+    <h3>CLI, C11 ABI, C++20, Python &amp; WASM</h3>
+    <p>
+      Run the standalone <code>eidos</code> CLI, link the C11/C++20 static library, install <code>eidos-html</code>
+      in Python (<code>nanobind</code>), or execute <code>eidos_wasm</code> directly in the browser.
+    </p>
+  </div>
+</section>
+
+<section class="eidos-flow" aria-label="Induction pipeline">
+  <a href="/eidos/architecture/#pipeline-stages" class="eidos-flow__step">
+    <span class="eidos-flow__num">01</span>
+    <strong>FlatDOM</strong>
+    <span>Arena-backed HTML5 parse &amp; Merkle/SimHash</span>
+  </a>
+  <div class="eidos-flow__arrow" aria-hidden="true">&rarr;</div>
+  <a href="/eidos/architecture/#pipeline-stages" class="eidos-flow__step">
+    <span class="eidos-flow__num">02</span>
+    <strong>Discover</strong>
+    <span>Suffix Array + LCP (MDR) &amp; clustering</span>
+  </a>
+  <div class="eidos-flow__arrow" aria-hidden="true">&rarr;</div>
+  <a href="/eidos/architecture/#pipeline-stages" class="eidos-flow__step">
+    <span class="eidos-flow__num">03</span>
+    <strong>Align &amp; Prune</strong>
+    <span>STM tree alignment &amp; Shannon entropy</span>
+  </a>
+  <div class="eidos-flow__arrow" aria-hidden="true">&rarr;</div>
+  <a href="/eidos/cli/" class="eidos-flow__step">
+    <span class="eidos-flow__num">04</span>
+    <strong>Extract &amp; Emit</strong>
+    <span>JSON records, Jinja2, Mustache, or <code>xsel2</code></span>
+  </a>
+</section>

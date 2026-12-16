@@ -1,0 +1,140 @@
+---
+title: eidos
+description: Deterministic HTML Template Induction & Structured Extraction Engine in C++20, C11, Python, and WebAssembly.
+template: splash
+hero:
+  tagline: Automatically discover repeating or page-level data structures from raw HTML, induce deterministic schemas, and extract clean JSON—without LLMs or brittle selectors.
+  image:
+    file: ../../assets/hero-flow.svg
+    alt: Raw repeating HTML transformed by Eidos into a deterministic schema, JSON records, and Jinja2 template
+  actions:
+    - text: 5-Minute Quickstart
+      link: /eidos/quickstart/
+      icon: right-arrow
+    - text: Live WASM Playground
+      link: /eidos/playground/
+      icon: laptop
+    - text: Architecture & Algorithms
+      link: /eidos/architecture/
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard, Tabs, TabItem } from '@astrojs/starlight/components';
+import HeroVisual from '../../components/HeroVisual.astro';
+import HomeHook from '../../components/HomeHook.astro';
+import EidosPlayground from '../../components/EidosPlayground.astro';
+import IoPreview from '../../components/IoPreview.astro';
+
+<HeroVisual />
+
+<HomeHook />
+
+## Try `eidos` Live in WebAssembly
+
+Select a preset below or edit the HTML input and `RuntimeContext` JSON—it runs the real C++20 `eidos` engine (`eidos_wasm`) directly in your browser.
+
+<div class="eidos-hero-playground">
+  <EidosPlayground />
+</div>
+
+## Same Engine Across CLI, Python, C++20 &amp; WASM
+
+<Tabs>
+  <TabItem label="CLI (eidos)">
+    <IoPreview
+      leftTitle="CLI Invocation"
+      rightTitle="Extracted JSON Output"
+      leftCode={`# 1. Induce a schema from training HTML
+eidos fit train.html -o rules.json
+
+# 2. Extract structured records (with optional Exam Gates)
+eidos extract --model rules.json --diagnostics test.html
+
+# 3. Emit a reduced Jinja2 or Mustache template
+eidos template --model rules.json --dialect jinja2`}
+      rightCode={`{
+  "records": [
+    {
+      "col_0": "Mechanical Keyboard Pro",
+      "col_1": "$149.99",
+      "col_2": "/products/mk-pro"
+    }
+  ]
+}`}
+    />
+  </TabItem>
+  <TabItem label="Python (eidos-html)">
+    <IoPreview
+      leftTitle="Python (eidos)"
+      rightTitle="Returned Python dict"
+      leftLang="python"
+      leftCode={`import eidos
+
+model = eidos.fit_html([train_html])
+model = model.bind_slots({"rename": {"col_0": "title", "col_1": "price"}})
+
+result = model.extract_html(test_html)
+jinja_tpl = model.emit_template("jinja2")`}
+      rightCode={`{
+  "records": [
+    {
+      "title": "Mechanical Keyboard Pro",
+      "price": "$149.99",
+      "col_2": "/products/mk-pro"
+    }
+  ]
+}`}
+    />
+  </TabItem>
+  <TabItem label="C11 / C++20 API">
+    <IoPreview
+      leftTitle="C11 ABI (eidos.h)"
+      rightTitle="Zero-Copy Native Extraction"
+      leftLang="c"
+      leftCode={`#include "eidos.h"
+
+eidos_config_t cfg = eidos_default_config();
+const char *docs[] = { html_str };
+size_t lens[] = { html_len };
+
+eidos_model_t *m = eidos_fit_html(docs, lens, 1, &cfg);
+char *json = eidos_extract_html_json(m, test_html, test_len);
+/* ... */
+eidos_free_string(json);
+eidos_free_model(m);`}
+      rightCode={`{
+  "records": [
+    {
+      "col_0": "Mechanical Keyboard Pro",
+      "col_1": "$149.99"
+    }
+  ]
+}`}
+    />
+  </TabItem>
+</Tabs>
+
+## Explore the Documentation
+
+<CardGrid>
+  <LinkCard
+    title="CLI Reference"
+    description="Subcommands (fit, extract, bind, distill, template, export-xsel2, css), flags, and exit codes."
+    href="/eidos/cli/"
+  />
+  <LinkCard
+    title="C & C++ API Reference"
+    description="eidos.h C ABI, RuntimeContext, eidos_lxq.hpp zero-copy Document adapter, and memory ownership."
+    href="/eidos/api/"
+  />
+  <LinkCard
+    title="CSS Signatures & Canonicalization"
+    description="Lexbor-backed CSS property signature grouping and HTML class canonicalization."
+    href="/eidos/css/"
+  />
+  <LinkCard
+    title="Python & WebAssembly Bindings"
+    description="Building and using eidos-html (nanobind) and eidos_wasm (Emscripten)."
+    href="/eidos/bindings/"
+  />
+</CardGrid>
