@@ -111,9 +111,21 @@ int main(void) {
     EIDOS_CHECK(eidos_pack_toolkit_id(tk_count) == NULL);
 
     const size_t lg_count = eidos_pack_language_count();
-    EIDOS_CHECK(lg_count >= 3);
+    EIDOS_CHECK(lg_count >= 9);
     EIDOS_CHECK(eidos_pack_language_id(0) != NULL);
     EIDOS_CHECK(eidos_pack_language_id(lg_count) == NULL);
+    bool saw_es = false, saw_fr = false, saw_de = false, saw_ja = false, saw_zh = false, saw_ar = false;
+    for (size_t i = 0; i < lg_count; ++i) {
+        const char *id = eidos_pack_language_id(i);
+        EIDOS_CHECK(id != NULL);
+        if (strcmp(id, "es") == 0) saw_es = true;
+        if (strcmp(id, "fr") == 0) saw_fr = true;
+        if (strcmp(id, "de") == 0) saw_de = true;
+        if (strcmp(id, "ja") == 0) saw_ja = true;
+        if (strcmp(id, "zh") == 0) saw_zh = true;
+        if (strcmp(id, "ar") == 0) saw_ar = true;
+    }
+    EIDOS_CHECK(saw_es && saw_fr && saw_de && saw_ja && saw_zh && saw_ar);
 
     /* CSS pipeline options & NULL safety */
     eidos_extract_options_t ext_opts = eidos_default_extract_options();

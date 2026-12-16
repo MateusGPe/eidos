@@ -49,7 +49,7 @@ Built-in CSS toolkit heuristics and natural-language cues are modularized into p
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `currency_prefixes` | `string[]` | `["R$", "$", "€", "£", "¥", "₹", "USD", "EUR", "GBP", "BRL", "JPY", "CAD"]` | Currency symbols/codes recognized during `CURRENCY` slot type inference and normalization. |
+| `currency_prefixes` | `string[]` | Union of active `languages` (`en`, `pt`, `currency_global`: `$`, `€`, `£`, `¥`, `₹`, `R$`, `USD`, `EUR`, `GBP`, `BRL`, `JPY`, `CAD`, plus 60+ global glyphs & ISO 4217 codes) | Currency symbols/codes recognized during `CURRENCY` slot type inference and normalization. |
 | `type_inference_min_ratio` | `float` | `0.70` | Minimum fraction of non-empty slot values in `[0.0, 1.0]` that must match a non-text type (`CURRENCY`, `URL`, `ISO_DATE`, `NUMBER`) to infer that `SlotType`. |
 
 ### Language & Domain Semantic Cues

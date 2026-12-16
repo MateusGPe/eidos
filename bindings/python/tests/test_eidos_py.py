@@ -368,7 +368,7 @@ def test_pack_discovery_and_context_selection():
     languages = eidos.available_languages()
     assert isinstance(toolkits, list)
     assert isinstance(languages, list)
-    assert {"tailwind", "css_in_js", "core_web"}.issubset(set(toolkits))
+    assert {"css_frameworks", "css_in_js", "core_web"}.issubset(set(toolkits))
     assert {"en", "pt", "currency_global"}.issubset(set(languages))
 
     with eidos.Context() as ctx:

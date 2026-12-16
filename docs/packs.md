@@ -2,7 +2,7 @@
 
 Eidos isolates framework-specific CSS heuristics (`ToolkitPack`) and natural-language / locale cues (`LanguagePack`) into self-contained, zero-copy `constexpr` header packs under `src/packs/`.
 
-- **Built-in toolkits**: `tailwind`, `css_in_js`, `core_web`
+- **Built-in toolkits**: `css_frameworks` (Tailwind, Bootstrap, MUI/Joy UI, Ant Design, Bulma, E-Commerce CMS, Atomic CSS), `css_in_js`, `core_web`
 - **Built-in languages**: `en`, `pt`, `currency_global`
 
 Users can select active packs at runtime via `RuntimeContext` (`toolkits` / `languages`) without losing their own custom additions or overrides, or disable individual packs at compile time via CMake (`EIDOS_ENABLE_PACK_*`).
@@ -29,7 +29,7 @@ The example below walks through adding a hypothetical `bootstrap` toolkit pack.
 
 Create `src/packs/toolkits/bootstrap.hpp` with:
 - A unique `id` (`constexpr std::string_view`)
-- A unique power-of-two `bit` (`1u << N`, not colliding with existing packs: `tailwind = 1u << 0`, `css_in_js = 1u << 1`, `core_web = 1u << 2`)
+- A unique power-of-two `bit` (`1u << N`, not colliding with existing packs: `css_frameworks = 1u << 0`, `css_in_js = 1u << 1`, `core_web = 1u << 2`)
 - Static `constexpr std::array<std::string_view, ...>` tables in `.rodata`
 - `strip_variants`, `is_utility_class`, and `is_known_hash` static inline methods
 - `static constexpr ToolkitPack descriptor() noexcept`

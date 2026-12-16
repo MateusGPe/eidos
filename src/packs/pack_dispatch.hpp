@@ -1,7 +1,7 @@
 #pragma once
 
-#ifndef EIDOS_PACK_TAILWIND
-#define EIDOS_PACK_TAILWIND 1
+#ifndef EIDOS_PACK_CSS_FRAMEWORKS
+#define EIDOS_PACK_CSS_FRAMEWORKS 1
 #endif
 #ifndef EIDOS_PACK_CSS_IN_JS
 #define EIDOS_PACK_CSS_IN_JS 1
@@ -10,8 +10,8 @@
 #define EIDOS_PACK_CORE_WEB 1
 #endif
 
-#if EIDOS_PACK_TAILWIND
-#include "packs/toolkits/tailwind.hpp"
+#if EIDOS_PACK_CSS_FRAMEWORKS
+#include "packs/toolkits/css_frameworks.hpp"
 #endif
 #if EIDOS_PACK_CSS_IN_JS
 #include "packs/toolkits/css_in_js.hpp"
@@ -69,8 +69,8 @@ struct DispatcherFromList<PackList<Packs...>> {
 };
 
 using ActivePackList0 = PackList<>;
-#if EIDOS_PACK_TAILWIND
-using ActivePackList1 = ActivePackList0::append<TailwindPack>;
+#if EIDOS_PACK_CSS_FRAMEWORKS
+using ActivePackList1 = ActivePackList0::append<CssFrameworksPack>;
 #else
 using ActivePackList1 = ActivePackList0;
 #endif

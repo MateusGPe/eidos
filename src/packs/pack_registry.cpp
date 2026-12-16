@@ -1,8 +1,8 @@
 #include "packs/pack_registry.hpp"
 #include "eidos.h"
 
-#ifndef EIDOS_PACK_TAILWIND
-#define EIDOS_PACK_TAILWIND 1
+#ifndef EIDOS_PACK_CSS_FRAMEWORKS
+#define EIDOS_PACK_CSS_FRAMEWORKS 1
 #endif
 #ifndef EIDOS_PACK_CSS_IN_JS
 #define EIDOS_PACK_CSS_IN_JS 1
@@ -19,9 +19,27 @@
 #ifndef EIDOS_PACK_CURRENCY_GLOBAL
 #define EIDOS_PACK_CURRENCY_GLOBAL 1
 #endif
+#ifndef EIDOS_PACK_LANG_ES
+#define EIDOS_PACK_LANG_ES 1
+#endif
+#ifndef EIDOS_PACK_LANG_FR
+#define EIDOS_PACK_LANG_FR 1
+#endif
+#ifndef EIDOS_PACK_LANG_DE
+#define EIDOS_PACK_LANG_DE 1
+#endif
+#ifndef EIDOS_PACK_LANG_JA
+#define EIDOS_PACK_LANG_JA 1
+#endif
+#ifndef EIDOS_PACK_LANG_ZH
+#define EIDOS_PACK_LANG_ZH 1
+#endif
+#ifndef EIDOS_PACK_LANG_AR
+#define EIDOS_PACK_LANG_AR 1
+#endif
 
-#if EIDOS_PACK_TAILWIND
-#include "packs/toolkits/tailwind.hpp"
+#if EIDOS_PACK_CSS_FRAMEWORKS
+#include "packs/toolkits/css_frameworks.hpp"
 #endif
 #if EIDOS_PACK_CSS_IN_JS
 #include "packs/toolkits/css_in_js.hpp"
@@ -38,6 +56,24 @@
 #if EIDOS_PACK_CURRENCY_GLOBAL
 #include "packs/lang/currency_global.hpp"
 #endif
+#if EIDOS_PACK_LANG_ES
+#include "packs/lang/es.hpp"
+#endif
+#if EIDOS_PACK_LANG_FR
+#include "packs/lang/fr.hpp"
+#endif
+#if EIDOS_PACK_LANG_DE
+#include "packs/lang/de.hpp"
+#endif
+#if EIDOS_PACK_LANG_JA
+#include "packs/lang/ja.hpp"
+#endif
+#if EIDOS_PACK_LANG_ZH
+#include "packs/lang/zh.hpp"
+#endif
+#if EIDOS_PACK_LANG_AR
+#include "packs/lang/ar.hpp"
+#endif
 
 #include <array>
 
@@ -45,8 +81,8 @@ namespace eidos::packs {
 namespace {
 
 constexpr std::array kToolkits = {
-#if EIDOS_PACK_TAILWIND
-    TailwindPack::descriptor(),
+#if EIDOS_PACK_CSS_FRAMEWORKS
+    CssFrameworksPack::descriptor(),
 #endif
 #if EIDOS_PACK_CSS_IN_JS
     CssInJsPack::descriptor(),
@@ -57,8 +93,8 @@ constexpr std::array kToolkits = {
 };
 
 constexpr std::array kDefaultToolkitIds = {
-#if EIDOS_PACK_TAILWIND
-    TailwindPack::id,
+#if EIDOS_PACK_CSS_FRAMEWORKS
+    CssFrameworksPack::id,
 #endif
 #if EIDOS_PACK_CSS_IN_JS
     CssInJsPack::id,
@@ -77,6 +113,24 @@ constexpr std::array kLanguages = {
 #endif
 #if EIDOS_PACK_CURRENCY_GLOBAL
     CurrencyGlobalPack::descriptor(),
+#endif
+#if EIDOS_PACK_LANG_ES
+    LangEsPack::descriptor(),
+#endif
+#if EIDOS_PACK_LANG_FR
+    LangFrPack::descriptor(),
+#endif
+#if EIDOS_PACK_LANG_DE
+    LangDePack::descriptor(),
+#endif
+#if EIDOS_PACK_LANG_JA
+    LangJaPack::descriptor(),
+#endif
+#if EIDOS_PACK_LANG_ZH
+    LangZhPack::descriptor(),
+#endif
+#if EIDOS_PACK_LANG_AR
+    LangArPack::descriptor(),
 #endif
 };
 
@@ -152,14 +206,14 @@ const char *eidos_pack_toolkit_id(size_t index) {
 }
 
 size_t eidos_pack_language_count(void) {
-    return eidos::packs::kDefaultLanguageIds.size();
+    return eidos::packs::kLanguages.size();
 }
 
 const char *eidos_pack_language_id(size_t index) {
-    if (index >= eidos::packs::kDefaultLanguageIds.size()) {
+    if (index >= eidos::packs::kLanguages.size()) {
         return nullptr;
     }
-    return eidos::packs::kDefaultLanguageIds[index].data();
+    return eidos::packs::kLanguages[index].id.data();
 }
 
 } // extern "C"

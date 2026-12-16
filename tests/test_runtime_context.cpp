@@ -95,17 +95,16 @@ TEST_CASE("Custom currencies and type_inference_min_ratio decouple slot type inf
     UniqueCtx ctx(eidos_context_create());
     REQUIRE(ctx.ptr != nullptr);
 
-    const char *chf_vals[] = {"CHF 19.90", "CHF 25.00", "CHF 9.50"};
     const std::string html =
         "<ul>"
-        "<li><span class='v'>CHF 19.90</span></li>"
-        "<li><span class='v'>CHF 25.00</span></li>"
-        "<li><span class='v'>CHF 9.50</span></li>"
+        "<li><span class='v'>XAF 19.90</span></li>"
+        "<li><span class='v'>XAF 25.00</span></li>"
+        "<li><span class='v'>XAF 9.50</span></li>"
         "</ul>";
     const char *docs[] = {html.c_str()};
     const size_t lens[] = {html.size()};
 
-    // With default context, CHF is not a built-in currency prefix -> LCS strips "CHF " -> NUMBER
+    // With default context, XAF is not a built-in currency prefix -> LCS strips "XAF " -> NUMBER
     {
         eidos_config_t cfg = eidos_default_config();
         cfg.context = ctx.ptr;
@@ -121,8 +120,8 @@ TEST_CASE("Custom currencies and type_inference_min_ratio decouple slot type inf
         REQUIRE(found_number);
     }
 
-    // Add CHF at runtime -> inferred as CURRENCY
-    REQUIRE(eidos_context_add_list_item(ctx.ptr, "currency_prefixes", "CHF"));
+    // Add XAF at runtime -> inferred as CURRENCY
+    REQUIRE(eidos_context_add_list_item(ctx.ptr, "currency_prefixes", "XAF"));
     {
         eidos_config_t cfg = eidos_default_config();
         cfg.context = ctx.ptr;
@@ -149,7 +148,6 @@ TEST_CASE("Custom currencies and type_inference_min_ratio decouple slot type inf
         const auto snap = ctx.ptr->impl.snapshot();
         REQUIRE(eidos::infer_slot_type(mixed, "", *snap) == eidos::SlotType::CURRENCY);
     }
-    (void)chf_vals;
 }
 
 TEST_CASE("Custom language purchase cues, exclusions, and slot naming overrides", "[context]") {

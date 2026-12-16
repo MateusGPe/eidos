@@ -1,16 +1,11 @@
 #pragma once
 
-#include "packs/pack_types.hpp"
-
 #include <array>
 #include <string_view>
 
 namespace eidos::packs {
 
-struct TailwindPack {
-    static constexpr std::string_view id = "tailwind";
-    static constexpr uint32_t bit = 1u << 0;
-
+struct TailwindFramework {
     static constexpr std::array<std::string_view, 10> kGenericClasses = {
         "flex", "grid", "block", "inline",
         "rounded", "shadow", "border",
@@ -29,16 +24,6 @@ struct TailwindPack {
         "m-", "mx-", "my-", "mt-", "mb-", "ml-", "mr-",
         "w-", "h-", "col-", "row"
     };
-
-    static constexpr ToolkitPack descriptor() noexcept {
-        return ToolkitPack{
-            .id = id,
-            .bit = bit,
-            .generic_classes = kGenericClasses,
-            .utility_class_prefixes = kUtilityClassPrefixes,
-            .css_semantic_prefixes = kCssSemanticPrefixes,
-        };
-    }
 
     /// Strips leading Tailwind variant modifiers (e.g., "hover:", "sm:", "dark:")
     /// outside brackets, and leading "!" important flag.
