@@ -289,8 +289,8 @@ const char *eidos_pack_language_id(size_t index);
 
 | Category | Keys |
 | --- | --- |
-| **Pack selection** | `toolkits` (list, default `["tailwind", "css_in_js", "core_web"]`), `languages` (list, default `["en", "pt", "currency_global"]`) |
-| **Type inference & currency** | `currency_prefixes` (list), `type_inference_min_ratio` (float, default `0.70`), `type_pattern_regexes` (map of `SlotType` -> regex list) |
+| **Pack selection** | `toolkits` (list, default `["css_frameworks", "css_in_js", "core_web"]`), `languages` (list, default `["en", "pt", "currency_global"]`; opt-in `es`, `fr`, `de`, `ja`, `zh`, `ar` also discoverable) |
+| **Type inference, locale & currency** | `currency_prefixes` (list), `type_inference_min_ratio` (float, default `0.70`), `locale` (string, default `"auto"`), `decimal_separator` (string, default `"auto"`), `thousands_separator` (string, default `"auto"`), `default_phone_country` (string, default `"US"`), `type_pattern_regexes` (map of `SlotType` -> regex list) |
 | **Domain semantic cues** | `purchase_cues` (list), `purchase_cue_regexes` (list), `non_price_number_exclusions` (list), `non_price_number_exclusion_regexes` (list) |
 | **Slot naming** | `generic_classes` (list), `utility_class_prefixes` (list), `non_semantic_class_prefixes` (list), `non_semantic_exact_classes` (list), `non_semantic_class_regexes` (list), `tag_slot_names` (map), `type_slot_names` (map), `default_slot_name` (string, default `"slot"`) |
 | **Attribute & class filters** | `plumbing_exact_attrs` (list), `analytics_attr_prefixes` (list), `analytics_attr_regexes` (list), `transient_state_classes` (list), `transient_state_class_prefixes` (list), `transient_state_class_substrings` (list), `transient_state_class_regexes` (list), `hashed_class_regexes` (list) |

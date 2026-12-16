@@ -24,7 +24,7 @@ flowchart TD
     S4 --> S4a["Centroid selection, PTA &amp; weighted STM alignment"]
     S4 --> S5["5. Slot Classification (src/induction/classifier.cpp, slot_naming.cpp, slot_type_inference.cpp)"]
     S5 --> S5a["Normalized Shannon entropy pruning &amp; token-level LCS"]
-    S5 --> S5b["Semantic type inference (TEXT, NUMBER, CURRENCY, URL, ISO_DATE, CLASS_LIST)"]
+    S5 --> S5b["Semantic type inference (15 SlotTypes: TEXT, NUMBER, CURRENCY, PHONE, EMAIL, ...)"]
     S5 --> S5c["Context propagation &amp; labeled-seed / unique slot naming"]
     S5 --> S6["6. Compilation, Evaluation &amp; Distillation"]
     S6 --> B1["Native Evaluator (src/eval/) -&gt; JSON records + Exam Gate diagnostics"]
@@ -40,7 +40,7 @@ flowchart TD
 | Directory | Responsibility |
 | --- | --- |
 | `include/` | Public C ABI (`eidos.h`, `eidos_css.h`) and C++20 headers (`eidos_css.hpp`, `eidos_lxq.hpp`) |
-| `src/common/` | Low-level string/hex/JSON escaping, UTF-8 normalization (`utf8_text.cpp`), Aho-Corasick + RE2 `FilterMatcher`, DOM text primitives |
+| `src/common/` | Low-level string/hex/JSON escaping, UTF-8 normalization (`utf8_text.cpp`), Aho-Corasick + RE2 `FilterMatcher`, phone country metadata (`phone_metadata.hpp`), DOM text primitives |
 | `src/context/` | Thread-safe `RuntimeContext` and `CompiledContext` arena + JSON serialization |
 | `src/induction/` | Suffix array, MDR clustering, STM alignment, slot classification, pattern detectors, slot naming & type inference, schema ops |
 | `src/eval/` | Anchor locator, record extractor, value normalizer, Exam Gate diagnostics, visual HTML inspector |
@@ -73,11 +73,11 @@ flowchart TD
 `classify_schema` evaluates each `SchemaNode` using heuristics from `CompiledContext` (`RuntimeContext`):
 - Computes normalized Shannon entropy in `[0.0, 1.0]` (`compute_normalized_entropy`) and prunes slots below `min_slot_entropy` as static boilerplate.
 - Optionally splits mixed static/dynamic text nodes into intra-node micro-slots via token-level LCS (`enable_token_lcs`).
-- Infers a semantic `SlotType` (`TEXT`, `NUMBER`, `CURRENCY`, `URL`, `ISO_DATE`, `CLASS_LIST`) via configurable majority vote (`type_inference_min_ratio`, default `0.70`) and extensible `type_pattern_regexes`, with optional sibling semantic context propagation (`enable_context_propagation`).
+- Infers a semantic `SlotType` (`TEXT`, `NUMBER`, `CURRENCY`, `URL`, `ISO_DATE`, `CLASS_LIST`, `PHONE`, `EMAIL`, `QUANTITY`, `DURATION`, `BOOLEAN`, `PERCENTAGE`, `IP_ADDRESS`, `UUID`, `GEO_COORDS`) via configurable majority vote (`type_inference_min_ratio`, default `0.70`) and extensible `type_pattern_regexes`, with optional sibling semantic context propagation (`enable_context_propagation`).
 - Assigns unique, human-readable slot names, honoring `labeled_seeds` and `RuntimeContext` naming maps/filters.
 
 ### 6. Native Evaluation, Persistence, Export & Distillation
-- **Native Evaluator (`src/eval/anchor_locator.cpp`, `src/eval/record_extractor.cpp`, `src/eval/value_normalizer.cpp`, `src/eval/diagnostics.cpp`, `src/eval/inspector.cpp`, `src/ahocorasick.hpp`)**: Locates the container via `ContainerSpec` (tag, static classes/attrs, `AnchorStep` chain, and optional bottom-up landmark anchoring with Aho-Corasick) and walks the `SchemaNode` tree to emit `{"records": [...]}` (with optional typed value and URL normalization via `value_normalizer.cpp`). `eidos_extract_*_with_diag` computes container health, SimHash drift, per-slot fill rate/type conformance, cardinality delta, and deterministic Exam Gate verdicts (`healthy`, `failed_gates`), while `eidos_inspect_*` renders a visual HTML debug overlay.
+- **Native Evaluator (`src/eval/anchor_locator.cpp`, `src/eval/record_extractor.cpp`, `src/eval/value_normalizer.cpp`, `src/eval/diagnostics.cpp`, `src/eval/inspector.cpp`, `src/ahocorasick.hpp`)**: Locates the container via `ContainerSpec` (tag, static classes/attrs, `AnchorStep` chain, and optional bottom-up landmark anchoring with Aho-Corasick) and walks the `SchemaNode` tree to emit `{"records": [...]}` (with optional locale-aware typed value and URL normalization via `value_normalizer.cpp`, including E.164 phone numbers, `{value, unit}` quantities, durations in seconds, booleans, percentages, `{lat, lon}` geo coordinates, emails, and UUIDs). `eidos_extract_*_with_diag` computes container health, SimHash drift, per-slot fill rate/type conformance, cardinality delta, and deterministic Exam Gate verdicts (`healthy`, `failed_gates`), while `eidos_inspect_*` renders a visual HTML debug overlay.
 - **Rule Compiler (`src/rules/rule_json.cpp`, `src/rules/slot_binder.cpp`, `src/rules/schema_exporter.cpp`, `src/rules/xsel2_exporter.cpp`)**: Serializes/deserializes `CompiledModel` to versioned `rules.json` (`version_hash`, `parent_version`), supports immutable slot rebinding (`eidos_bind_slots`), compiles schemas to JSON Schema / Pydantic / TypeScript (`eidos_export_schema`), and exports runnable `xsel2` DSL pipelines.
 - **Template Emitter (`src/rules/template_emitter.cpp`)**: Renders the `SchemaNode` AST as a reduced Jinja2 or Mustache HTML template (splicing `regions.<name>` loops in-place for `region_ref` nodes when `enable_iterative_full_page` is enabled).
 - **DOM Distiller (`src/distiller.hpp`, `src/distiller.cpp`)**: Strips `<script>`, `<style>`, `<svg>`, comments, and hashed classes, collapsing repeating containers into a compact HTML or JSON candidate digest (`eidos_distill_html` / `eidos_distill_tree`).

@@ -45,15 +45,19 @@ Built-in CSS toolkit heuristics and natural-language cues are modularized into p
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `toolkits` | `string[]` | `["tailwind", "css_in_js", "core_web"]` | Active built-in CSS toolkit pack IDs (`eidos_pack_toolkit_id()` / `eidos.available_toolkits()`). |
-| `languages` | `string[]` | `["en", "pt", "currency_global"]` | Active built-in language/locale pack IDs (`eidos_pack_language_id()` / `eidos.available_languages()`). |
+| `toolkits` | `string[]` | `["css_frameworks", "css_in_js", "core_web"]` | Active built-in CSS toolkit pack IDs (`eidos_pack_toolkit_id()` / `eidos.available_toolkits()`). |
+| `languages` | `string[]` | `["en", "pt", "currency_global"]` | Active built-in language/locale pack IDs (opt-in packs `es`, `fr`, `de`, `ja`, `zh`, `ar` are also discoverable via `eidos_pack_language_id()` / `eidos.available_languages()`). |
 
-### Currency & Type Inference
+### Currency, Locale & Type Inference
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `currency_prefixes` | `string[]` | `["R$", "$", "€", "£", "¥", "₹", "USD", "EUR", "GBP", "BRL", "JPY", "CAD"]` | Currency symbols/codes recognized during `CURRENCY` slot type inference and normalization. |
-| `type_inference_min_ratio` | `float` | `0.70` | Minimum fraction of non-empty slot values in `[0.0, 1.0]` that must match a non-text type (`CURRENCY`, `URL`, `ISO_DATE`, `NUMBER`) to infer that `SlotType`. |
+| `currency_prefixes` | `string[]` | Union of active `languages` (`en`, `pt`, `currency_global`: `$`, `€`, `£`, `¥`, `₹`, `R$`, `USD`, `EUR`, `GBP`, `BRL`, `JPY`, `CAD`, plus 60+ global glyphs & ISO 4217 codes) | Currency symbols/codes recognized during `CURRENCY` slot type inference and normalization. |
+| `type_inference_min_ratio` | `float` | `0.70` | Minimum fraction of non-empty slot values in `[0.0, 1.0]` that must match a non-text `SlotType` (`NUMBER`, `CURRENCY`, `URL`, `ISO_DATE`, `CLASS_LIST`, `PHONE`, `EMAIL`, `QUANTITY`, `DURATION`, `BOOLEAN`, `PERCENTAGE`, `IP_ADDRESS`, `UUID`, `GEO_COORDS`) to infer that type. |
+| `locale` | `string` | `"auto"` | Locale preset (`"auto"`, `"en-US"`, `"en-GB"`, `"pt-BR"`, `"de-DE"`, `"es-ES"`, `"it-IT"`, `"fr-FR"`, `"ja-JP"`) setting default numeric separators and `default_phone_country`. |
+| `decimal_separator` | `string` | `"auto"` | Explicit decimal separator override (`"auto"`, `"."`, or `","`) for locale-aware numeric, currency, quantity, duration, and percentage parsing/normalization. |
+| `thousands_separator` | `string` | `"auto"` | Explicit thousands separator override (`"auto"`, `","`, `"."`, or `" "` / `"space"`). |
+| `default_phone_country` | `string` | `"US"` | Default ISO 3166-1 alpha-2 country code (e.g. `"US"`, `"BR"`, `"GB"`, `"DE"`, `"JP"`) used for national-format `PHONE` detection and E.164 normalization (auto-derived from `locale` unless explicitly overridden). |
 
 ### Language & Domain Semantic Cues
 
@@ -76,7 +80,7 @@ These lists and RE2 regexes guide semantic slot classification (`price`, `rating
 | `non_semantic_exact_classes` | `string[]` | `["logged-out", "logged-in", "notpremium", "displaynone"]` | Exact non-semantic class names ignored by slot naming and structural fingerprinting. |
 | `non_semantic_class_regexes` | `string[]` | `[]` | Additional RE2 regexes for non-semantic classes. |
 | `tag_slot_names` | `map<string, string>` | `{"a": "link", "dd": "detail", "dt": "term", "h1".."h6": "heading", "img": "image", "li": "item", "p": "description", "td": "cell", "th": "cell", "time": "date"}` | Fallback slot name mapping by HTML tag when no semantic class/seed name is available. |
-| `type_slot_names` | `map<string, string>` | `{"CURRENCY": "price", "ISO_DATE": "date", "NUMBER": "number", "URL": "url"}` | Fallback slot name mapping by inferred `SlotType` (`TEXT`, `NUMBER`, `CURRENCY`, `URL`, `ISO_DATE`, `CLASS_LIST`). |
+| `type_slot_names` | `map<string, string>` | `{"CURRENCY": "price", "ISO_DATE": "date", "NUMBER": "number", "URL": "url"}` | Fallback slot name mapping by inferred `SlotType` (`TEXT`, `NUMBER`, `CURRENCY`, `URL`, `ISO_DATE`, `CLASS_LIST`, `PHONE`, `EMAIL`, `QUANTITY`, `DURATION`, `BOOLEAN`, `PERCENTAGE`, `IP_ADDRESS`, `UUID`, `GEO_COORDS`). |
 | `default_slot_name` | `string` | `"slot"` | Base fallback slot name when neither tag nor type yields a name (disambiguated as `<name>_<idx>`). |
 
 ### Analytics & Plumbing Attributes
@@ -103,7 +107,7 @@ Filtered out during schema induction unless `--keep-all-attrs` (`keep_all_attrs 
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `type_pattern_regexes` | `map<string, string[]>` | `{}` | Map from `SlotType` name (`"CURRENCY"`, `"URL"`, `"ISO_DATE"`, `"NUMBER"`, `"CLASS_LIST"`, `"TEXT"`) to custom RE2 regexes that classify matching values into that type. |
+| `type_pattern_regexes` | `map<string, string[]>` | `{}` | Map from any `SlotType` name (`"TEXT"`, `"NUMBER"`, `"CURRENCY"`, `"URL"`, `"ISO_DATE"`, `"CLASS_LIST"`, `"PHONE"`, `"EMAIL"`, `"QUANTITY"`, `"DURATION"`, `"BOOLEAN"`, `"PERCENTAGE"`, `"IP_ADDRESS"`, `"UUID"`, `"GEO_COORDS"`) to custom RE2 regexes that classify matching values into that type. |
 
 ### CSS Class Classifier Heuristics
 
