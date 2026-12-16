@@ -13,6 +13,11 @@ description: Overview of Eidos's zero-LLM deterministic template induction, extr
 - **Multi-region & page-mode induction** (`--mode auto|list|page|hybrid`, `--top-k`, `--all-regions`) supporting repeating lists, multi-page detail templates, and hybrid pages.
 - **Iterative full-page template & metadata mode** (`--iterative-full-page`, `enable_iterative_full_page`) that iteratively discovers repeating regions, preserves `<head>` (`<title>`, `<meta>`) and page chrome, and emits composed full-page Jinja2/Mustache templates with spliced `regions.*` loops.
 - **Optional seed guidance & slot binding** (`--seed` / `wanted_seeds`, `--labeled-seed` / `labeled_seeds`, and `eidos bind`) to steer container discovery and bind semantic slot names and `required` flags.
-- **Deterministic drift diagnostics & Exam Gates** (`--diagnostics` / `--strict`, `eidos_extract_*_with_diag`) to detect missing containers, SimHash drift, and slot fill/type violations.
+- **Deterministic drift diagnostics & Exam Gates** (`--diagnostics` / `--strict`, `eidos_extract_*_with_diag`) to detect missing containers, SimHash drift, and slot fill/type violations before bad records enter downstream pipelines.
+- **Tiered Self-Healing with LLM (`eidos.self_healing`)** combining a zero-LLM C++20 fast path, deterministic re-induction on raw/distilled HTML, and a bounded, token-minimized LLM tool-calling loop (`EidosToolbox`) with Exam Gate verification and automatic rollback.
 - **Token-minimized DOM distillation & visual inspection** (`eidos distill`, `eidos inspect`, `eidos_distill_*`, `eidos_inspect_*`) to collapse repeating structures into compact HTML/JSON digests or render debug overlays.
 - **Multiple integration surfaces**: standalone `eidos` CLI, C11/C++20 static library (`eidos`), Python (`eidos-html` via `nanobind`, with self-healing pipeline and `eidos-mcp` server), and WebAssembly (`eidos_wasm` via Emscripten).
+
+## Competitive Positioning
+
+Unlike manual selector parsers (`Selectolax`, `BeautifulSoup`, `Parsel`, `Scrapling`), sample-based heuristic learners (`AutoScraper`), or LLM-per-page crawlers (`Crawl4AI`, `ScrapeGraphAI`), Eidos **induces deterministic templates automatically** in C++20 at zero token cost—and reserves LLM calls strictly for rare structural drift repair via `SelfHealingPipeline`. See [Python Package (`eidos-html`)](/eidos/python/) for a detailed comparison matrix.

@@ -243,14 +243,14 @@ EMSCRIPTEN_BINDINGS(eidos_wasm) {
         .function("extractHtmlJson", &WasmModel::extractHtmlJson)
         .function("extractHtmlWithCss", &WasmModel::extractHtmlWithCss)
         .function("extractHtmlWithDiagnostics", &WasmModel::extractHtmlWithDiagnostics)
-        .function("bindSlots", &WasmModel::bindSlots)
+        .function("bindSlots", &WasmModel::bindSlots, emscripten::return_value_policy::take_ownership())
         .function("emitTemplate", &WasmModel::emitTemplate)
         .function("saveRulesJson", &WasmModel::saveRulesJson)
         .function("exportXsel2Spec", &WasmModel::exportXsel2Spec);
-    emscripten::function("fitHtmlBatch", &fitHtmlBatch);
-    emscripten::function("fitHtmlBatchWithContext", &fitHtmlBatchWithContext, emscripten::allow_raw_pointers());
-    emscripten::function("fitHtmlBatchWithCss", &fitHtmlBatchWithCss, emscripten::allow_raw_pointers());
-    emscripten::function("fitHtmlBatchFullPage", &fitHtmlBatchFullPage, emscripten::allow_raw_pointers());
+    emscripten::function("fitHtmlBatch", &fitHtmlBatch, emscripten::return_value_policy::take_ownership());
+    emscripten::function("fitHtmlBatchWithContext", &fitHtmlBatchWithContext, emscripten::allow_raw_pointers(), emscripten::return_value_policy::take_ownership());
+    emscripten::function("fitHtmlBatchWithCss", &fitHtmlBatchWithCss, emscripten::allow_raw_pointers(), emscripten::return_value_policy::take_ownership());
+    emscripten::function("fitHtmlBatchFullPage", &fitHtmlBatchFullPage, emscripten::allow_raw_pointers(), emscripten::return_value_policy::take_ownership());
     emscripten::function("distillHtml", &distillHtml);
     emscripten::function("distillHtmlWithContext", &distillHtmlWithContext, emscripten::allow_raw_pointers());
     emscripten::function("distillHtmlWithCss", &distillHtmlWithCss, emscripten::allow_raw_pointers());

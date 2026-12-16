@@ -9,6 +9,8 @@ Eidos provides optional language bindings in [`bindings/python/eidos_py.cpp`](..
 
 ## Python (`eidos` / `_eidos_py` via `nanobind`)
 
+> **Full Python Package Documentation:** See [Python Package (`eidos-html`)](/eidos/python/) for the complete `eidos-html` API reference (`FitConfig`, `DiagConfig`, `DistillConfig`, `CssConfig`), tiered LLM self-healing (`SelfHealingPipeline`), `EidosToolbox`, `eidos-mcp`, and competitive positioning.
+
 ### Installing & Building
 
 Install from PyPI (or build from source with `scikit-build-core`):

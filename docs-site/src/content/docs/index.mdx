@@ -71,10 +71,10 @@ eidos template --model rules.json --dialect jinja2`}
       leftCode={`import eidos
 
 model = eidos.fit_html([train_html])
-model = model.bind_slots({"rename": {"col_0": "title", "col_1": "price"}})
+model = model.bind_slots_dict({"rename": {"col_0": "title", "col_1": "price"}})
 
 result = model.extract_html(test_html)
-jinja_tpl = model.emit_template("jinja2")`}
+jinja_tpl = model.emit_template(eidos.TemplateDialect.JINJA2)`}
       rightCode={`{
   "records": [
     {
@@ -119,7 +119,7 @@ eidos_free_model(m);`}
 <CardGrid>
   <LinkCard
     title="CLI Reference"
-    description="Subcommands (fit, extract, bind, distill, template, export-xsel2, css), flags, and exit codes."
+    description="Subcommands (run, fit, extract, bind, distill, template, export-xsel2, export-schema, inspect, context, css, completions), flags, and exit codes."
     href="/eidos/cli/"
   />
   <LinkCard
@@ -131,6 +131,11 @@ eidos_free_model(m);`}
     title="CSS Signatures & Canonicalization"
     description="Lexbor-backed CSS property signature grouping and HTML class canonicalization."
     href="/eidos/css/"
+  />
+  <LinkCard
+    title="Python Package (eidos-html)"
+    description="Full Python API, tiered LLM self-healing pipeline, Exam Gates, MCP server, and competitive positioning."
+    href="/eidos/python/"
   />
   <LinkCard
     title="Python & WebAssembly Bindings"

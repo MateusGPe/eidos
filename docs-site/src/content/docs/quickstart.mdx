@@ -24,10 +24,10 @@ train_html = """
 """
 
 model = eidos.fit_html([train_html])
-model = model.bind_slots({"rename": {"col_0": "title", "col_1": "price"}})
+model = model.bind_slots_dict({"rename": {"col_0": "title", "col_1": "price"}})
 
 print(model.extract_html(train_html))
-print(model.emit_template("jinja2"))
+print(model.emit_template(eidos.TemplateDialect.JINJA2))
 ```
 
 ## Build from Source (C++20 CLI & Library)

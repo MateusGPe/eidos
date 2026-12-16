@@ -25,7 +25,7 @@
 [![Live WASM Playground](https://img.shields.io/badge/Try_It_Live-WASM_Playground-blue?style=for-the-badge)](https://mateusgpe.github.io/eidos/playground/)
 [![Full Documentation](https://img.shields.io/badge/Read_the_Docs-eidos_Manual-green?style=for-the-badge)](https://mateusgpe.github.io/eidos/)
 
-**[Try the Live WASM Playground](https://mateusgpe.github.io/eidos/playground/) · [Read the Full Documentation](https://mateusgpe.github.io/eidos/) · [CLI Reference](docs/cli.md) · [Architecture](docs/architecture.md)**
+**[Try the Live WASM Playground](https://mateusgpe.github.io/eidos/playground/) · [Read the Full Documentation](https://mateusgpe.github.io/eidos/) · [Python Package Docs](docs/python.md) · [CLI Reference](docs/cli.md) · [Architecture](docs/architecture.md)**
 
 ---
 
@@ -52,10 +52,10 @@ train_html = """
 """
 
 model = eidos.fit_html([train_html])
-model = model.bind_slots({"rename": {"col_0": "title", "col_1": "price"}})
+model = model.bind_slots_dict({"rename": {"col_0": "title", "col_1": "price"}})
 
 print(model.extract_html(train_html))
-print(model.emit_template("jinja2"))
+print(model.emit_template(eidos.TemplateDialect.JINJA2))
 ```
 
 ### CLI (`eidos`)
@@ -75,13 +75,25 @@ eidos export-schema --model rules.json --format pydantic
 
 ## Why `eidos`?
 
-| Capability | `eidos` | LLM-Based Scrapers | Manual CSS / XPath Selectors | Heuristic / Readability Parsers |
-| --- | --- | --- | --- | --- |
-| **Schema Discovery** | **Automatic & deterministic** (Merkle + SimHash + MDR + STM) | Prompt-dependent, non-deterministic | Manual authoring & maintenance | Fixed article/main-content heuristics |
-| **Token & API Cost** | **Zero LLM calls** (runs offline on CPU / WASM) | High per-page token cost & latency | Zero | Zero |
-| **Noisy / Hashed CSS** | **Resilient** (auto-filters hashed classes + Lexbor CSS signatures) | Tolerant, but slow | Breaks when class hashes rotate | Often drops repeating card grids |
-| **Drift Detection** | **Built-in Exam Gates** (`--diagnostics` / `--strict`) | Silent hallucinations | Silent empty fields | None |
-| **Compiled Outputs** | **JSON, `rules.json`, Jinja2, Mustache, JSON Schema / Pydantic / TS, `xsel2` DSL** | JSON only | Code only | Text / HTML only |
+| Capability | `eidos` (`eidos-html`) | Adaptive Parsers (`Scrapling`) | Heuristic Learners (`AutoScraper`) | Manual Parsers (`Selectolax` / `BS4` / `Scrapy`) | LLM Crawlers (`Crawl4AI` / `ScrapeGraphAI`) |
+| --- | --- | --- | --- | --- | --- |
+| **Schema Discovery** | **Automatic & deterministic** (Merkle + SimHash + MDR + STM) | Manual initial CSS/XPath selectors | Learned from user-supplied sample values | Manual authoring & maintenance | Prompt / schema-driven via LLM |
+| **Token & API Cost** | **Zero LLM calls on steady state** (C++20 / WASM); optional LLM only on drift | Zero | Zero | Zero | High per-page token cost & latency |
+| **Noisy / Hashed CSS** | **Resilient** (auto-filters hashed classes + Lexbor CSS signatures) | Relocates via element similarity | Fragile on major DOM redesigns | Breaks when class hashes rotate | Tolerant, but slow |
+| **Self-Healing & Drift** | **Exam Gates + Tiered Self-Healing** (deterministic re-fit → bounded LLM tool loop + rollback) | Element-fingerprint fallback on selector miss | Re-matches learned path heuristics | Silent empty fields | Native semantic tolerance (may hallucinate) |
+| **Compiled Outputs** | **JSON, `rules.json`, Jinja2, Mustache, JSON Schema / Pydantic / TS, `xsel2` DSL** | Extracted nodes / text | Rule JSON | Code / raw DOM nodes | Markdown / LLM JSON |
+
+> **Where `eidos` fits:** `eidos` is a **deterministic induction and structured extraction engine**, not an anti-bot HTTP fetcher or headless browser. Pair it with `Playwright` (`eidos.integrations.fit_playwright` / `extract_playwright`), `Scrapy`, `httpx`, or `curl_cffi` for fetching, and let `eidos` eliminate selector authoring and per-page LLM costs.
+
+### Tiered Self-Healing with LLM (`eidos.self_healing`)
+
+When a site redesigns and **Exam Gates** (`DiagConfig`) flag drift, `SelfHealingPipeline` repairs the model in three tiers—without dumping raw HTML into an LLM on every page:
+
+1. **Tier 1 — Zero-LLM Fast Path:** Extracts deterministically in C++20 and validates `diagnostics.healthy` + `target_slots` coverage.
+2. **Tier 2 — Deterministic Re-Induction:** Attempts local `fit_html` re-induction on raw and distilled HTML with case-insensitive slot alignment.
+3. **Tier 3 — Bounded LLM Tool-Calling Loop:** Escalates to a provider-agnostic `LLMToolCaller` (`openai_tool_schemas` / `anthropic_tool_schemas`) operating on a compact `eidos_distill` digest via `EidosToolbox` (`eidos_distill`, `eidos_fit`, `eidos_bind_slots`, `eidos_extract`), verifying Exam Gates before promoting the new model (or rolling back on failure).
+
+See [Python Package (`eidos-html`)](docs/python.md) and [`examples/self_healing_pipeline.py`](examples/self_healing_pipeline.py).
 
 ---
 
@@ -215,12 +227,15 @@ eidos extract --help
 | `EIDOS_BUILD_CLI` | `ON` | Build the standalone `eidos` CLI executable |
 | `EIDOS_BUILD_TESTS` | `ON` | Build Catch2 unit, corpus, C ABI, and CLI tests |
 | `EIDOS_BUILD_BENCHMARKS` | `ON` | Build `eidos_bench` performance benchmarks |
-| `EIDOS_BUILD_PYTHON` | `OFF` | Build Python `eidos_py` module via `nanobind` |
+| `EIDOS_BUILD_PYTHON` | `OFF` | Build Python `_eidos_py` module via `nanobind` |
 | `EIDOS_BUILD_WASM` | `OFF` | Build WebAssembly module (auto-enabled under Emscripten) |
 | `EIDOS_SANITIZE` | `OFF` | Enable AddressSanitizer and UndefinedBehaviorSanitizer |
 | `EIDOS_SUPPRESS_THIRD_PARTY_WARNINGS` | `ON` | Suppress compiler warnings in third-party dependencies |
 | `EIDOS_ENABLE_RE2` | `ON` | Enable RE2 regex support in filters and pattern detectors |
 | `EIDOS_ENABLE_UTF8PROC` | `ON` | Enable `utf8proc` UTF-8 normalization and case-folding |
+| `EIDOS_ENABLE_VALUE_NORMALIZATION` | `ON` | Enable typed value normalization during extraction |
+| `EIDOS_ENABLE_SCHEMA_EXPORT` | `ON` | Enable JSON Schema / Pydantic / TypeScript schema export |
+| `EIDOS_ENABLE_INSPECT_OVERLAY` | `ON` | Enable visual HTML debug overlay for `inspect` and `distill` |
 | `EIDOS_ENABLE_CSS_SIGNATURES` | `ON` (Lexbor) / `OFF` (libxml2) | Build Lexbor-gated CSS property signature & canonicalization submodule (`eidos_css`) |
 | `LXML2_QUERY_BACKEND` | `LEXBOR` | DOM parser backend for `lxml2-query`: `LEXBOR` or `LIBXML2` |
 
@@ -243,7 +258,8 @@ cmake --build build --target eidos_bench --parallel
 
 ## Documentation
 
-- **[CLI Reference](docs/cli.md)** — Subcommands (`fit`, `extract`, `bind`, `distill`, `template`, `export-xsel2`, `export-schema`, `inspect`, `css`), flags, defaults, JSON payloads, and exit codes.
+- **[Python Package (`eidos-html`)](docs/python.md)** — Full Python API (`FitConfig`, `DiagConfig`, `DistillConfig`, `CssConfig`), tiered LLM self-healing (`SelfHealingPipeline`), `EidosToolbox`, `eidos-mcp`, and competitive positioning.
+- **[CLI Reference](docs/cli.md)** — Subcommands (`run`, `fit`, `extract`, `bind`, `distill`, `template`, `export-xsel2`, `export-schema`, `inspect`, `context`, `css`, `completions`), flags, defaults, JSON payloads, and exit codes.
 - **[C & C++ API Reference](docs/api.md)** — `eidos.h` C ABI, `RuntimeContext` (`eidos_context_t`), `eidos_lxq.hpp` zero-copy `Document` adapter, memory ownership, and extraction options.
 - **[CSS Signatures & Canonicalization](docs/css.md)** — `eidos_css.h` / `eidos_css.hpp` API, `eidos css` CLI, property-signature grouping, and HTML class canonicalization.
 - **[RuntimeContext & Heuristics](docs/context.md)** — `context.json` schema, currency/purchase/transient-class configuration, custom `SlotType` regexes, and domain presets.

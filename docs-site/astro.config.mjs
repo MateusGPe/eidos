@@ -38,6 +38,7 @@ export default defineConfig({
           label: 'Reference',
           items: [
             { label: 'CLI Reference', slug: 'cli' },
+            { label: 'Python Package (eidos-html)', slug: 'python' },
             { label: 'C & C++ API', slug: 'api' },
             { label: 'CSS Signatures', slug: 'css' },
             { label: 'RuntimeContext & Heuristics', slug: 'context' },
