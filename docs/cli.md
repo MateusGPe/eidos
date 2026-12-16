@@ -113,6 +113,15 @@ eidos fit <html1> [html2 ...] [options]
 | `--no-landmark-anchoring` | `false` | Disable bottom-up landmark + Aho-Corasick anchoring. |
 | `--no-context-propagation` | `false` | Disable sibling semantic context boost. |
 | `--no-dedup-mirror-attrs` | `false` | Keep attributes that are 100% identical to node text. |
+| `--apted` | `false` | Enable bounded AP-TED cross-depth alignment (`apted_max_nodes=512`). |
+| `--disjunctive` | `false` | Enable FiVaTech-style disjunctive (`OR` / variant) schema induction. |
+| `--unordered-siblings` | `false` | Enable Hungarian unordered sibling alignment during STM. |
+| `--robust-locators` | `false` | Synthesize Robula+ / Montoto robust container locators for drift resilience. |
+| `--bipartite-slot-matching` | `false` | Enable Hungarian bipartite slot matching under DOM mutations (also supported on `extract` / `run`). |
+| `--sais` | `false` | Use O(N) SA-IS suffix array construction for repeating-region discovery. |
+| `--hdbscan` | `false` | Use HDBSCAN SimHash clustering instead of fixed-radius DBSCAN. |
+| `--exalg-trinity` | `false` | Enable EXALG / Trinity multi-page chrome pruning in `page` mode. |
+| `--cetd` | `false` | Enable Composite Text Density (CETD) boilerplate removal. |
 | `--context <file>` | *(none)* | Merge a [RuntimeContext](context.md) JSON overlay (`merge = true`; repeatable). |
 | `--context-replace <file>` | *(none)* | Replace `RuntimeContext` from a JSON file (`merge = false`; repeatable). |
 | `--context-set <k=v>` | *(none)* | Override a single `RuntimeContext` key (JSON value or scalar; repeatable). |
@@ -170,6 +179,7 @@ eidos extract [options] [--model] <rules.json> [html_file ...|-]
 | `--strict` | `false` | Enforce Exam Gates (exit `2` on failure) while keeping `{"records":[...]}` stdout. |
 | `--normalize` | `false` | Normalize extracted values into typed JSON (numbers, currency objects, ISO dates, resolved URLs). |
 | `--base-url <url>` | *(none)* | Base URL used to resolve relative links when `--normalize` is enabled. |
+| `--bipartite-slot-matching` | `false` | Enable Hungarian bipartite slot matching to recover reordered/mutated slots at extraction time. |
 | `--min-fill-rate <float>` | `0.90` | Exam Gate minimum required slot fill rate in `[0.0, 1.0]`. |
 | `--min-type-conformance <float>` | `0.80` | Exam Gate minimum slot type conformance in `[0.0, 1.0]`. |
 | `--max-simhash-hamming <n>` | `0` | Exam Gate max SimHash Hamming distance (`0` uses the model's `simhash_max_hamming`). |
@@ -295,6 +305,7 @@ eidos distill [html_file|-] [options]
 | `--max-text <n>` | `120` | Maximum characters per text node. |
 | `--max-bytes <n>` | `16384` | Maximum output size in bytes. |
 | `--keep-hashed-classes` | `false` | Retain CSS-in-JS / utility hash classes instead of filtering them out. |
+| `--cetd` | `false` | Enable Composite Text Density (CETD) visual-block boilerplate removal to prune link-heavy nav/footer chrome. |
 | `--context <file>` | *(none)* | Merge a [RuntimeContext](context.md) JSON overlay (`merge = true`; repeatable). |
 | `--context-replace <file>` | *(none)* | Replace `RuntimeContext` from a JSON file (`merge = false`; repeatable). |
 | `--context-set <k=v>` | *(none)* | Override a single `RuntimeContext` key (JSON value or scalar; repeatable). |

@@ -153,16 +153,21 @@ Embind exports:
 - **`fitHtmlBatchWithContext(html_docs: StringList, ctx: EidosContext | null) -> EidosModel`**
 - **`fitHtmlBatchWithCss(html_docs: StringList, css_buffers: StringList, enable_css_canonicalization: boolean, ctx: EidosContext | null) -> EidosModel`**
 - **`fitHtmlBatchFullPage(html_docs: StringList, enable_iterative_full_page: boolean, ctx: EidosContext | null) -> EidosModel`**
+- **`fitHtmlBatchConfigured(html_docs: StringList, css_buffers: StringList, fit_cfg: FitConfig, wanted_seeds: StringList, labeled_seeds: LabeledSeedList, ctx: EidosContext | null) -> EidosModel`**
+  Accepts `defaultFitConfig()` with overrides including `enableAptedAlignment`, `aptedMaxNodes`, `enableDisjunctiveSchemas`, `enableUnorderedSiblingAlignment`, `enableRobustLocators`, `enableBipartiteSlotMatching`, `enableSaisSuffixArray`, `enableHdbscanClustering`, `enableMultipageExalgTrinity`, and `enableCetdBoilerplateRemoval`.
 - **`distillHtml(html: string, format: string) -> string`**
   Distills `html` (`"html"` or `"json"`).
 - **`distillHtmlWithContext(html: string, format: string, ctx: EidosContext | null) -> string`**
 - **`distillHtmlWithCss(html: string, format: string, css_buffers: StringList, enable_css_canonicalization: boolean, ctx: EidosContext | null) -> string`**
+- **`distillHtmlConfigured(html: string, format: string, css_buffers: StringList, enable_css_canonicalization: boolean, enable_cetd_boilerplate_removal: boolean, ctx: EidosContext | null) -> string`**
 - **`EidosModel.extractHtmlJson(html: string) -> string`**
   Returns JSON `{"records": [...]}` (falls back to `'{"records":[]}'` on failure).
 - **`EidosModel.extractHtmlWithCss(html: string, css_buffers: StringList) -> string`**
   Extracts records with CSS property-signature canonicalization enabled.
+- **`EidosModel.extractHtmlConfigured(html: string, css_buffers: StringList, normalize_values: boolean, base_url: string, enable_bipartite_slot_matching: boolean) -> string`**
 - **`EidosModel.extractHtmlWithDiagnostics(html: string) -> string`**
   Returns JSON `{"records":[...],"diagnostics":{...}}`.
+- **`EidosModel.extractHtmlWithDiagConfigured(html: string, css_buffers: StringList, normalize_values: boolean, base_url: string, enable_bipartite_slot_matching: boolean, diag_cfg: DiagConfig) -> string`**
 - **`EidosModel.bindSlots(mappingJson: string) -> EidosModel`**
   Returns a new immutable `EidosModel` with updated slot names/flags.
 - **`EidosModel.emitTemplate(dialect: number) -> string`**

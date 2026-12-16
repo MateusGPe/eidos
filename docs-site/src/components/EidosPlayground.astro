@@ -156,6 +156,14 @@ const presetGroups = getPresetGroups();
         <input type="checkbox" data-ext="normalizeValues" />
         <span>Normalize Values</span>
       </label>
+      <label class="eidos-pg__check">
+        <input type="checkbox" data-ext="enableBipartiteSlotMatching" />
+        <span>Bipartite Slot Matching (Extract)</span>
+      </label>
+      <label class="eidos-pg__check">
+        <input type="checkbox" data-distill="enableCetdBoilerplateRemoval" />
+        <span>CETD Boilerplate Removal (Distill)</span>
+      </label>
     </div>
 
     <div class="eidos-pg__adv-row">
@@ -196,6 +204,21 @@ const presetGroups = getPresetGroups();
         <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableWeightedStm" checked /><span>Weighted STM</span></label>
         <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableLandmarkAnchoring" checked /><span>Landmark Anchoring</span></label>
         <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableContextPropagation" checked /><span>Context Propagation</span></label>
+      </div>
+      <div class="eidos-pg__adv-row">
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableAptedAlignment" /><span>AP-TED Alignment</span></label>
+        <label class="eidos-pg__field">
+          <span>AP-TED Max Nodes</span>
+          <input type="number" data-cfg="aptedMaxNodes" min="16" max="4096" step="16" value="512" class="eidos-pg__num" />
+        </label>
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableDisjunctiveSchemas" /><span>Disjunctive Schemas (FiVaTech)</span></label>
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableUnorderedSiblingAlignment" /><span>Unordered Siblings (Hungarian)</span></label>
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableRobustLocators" /><span>Robust Locators (Robula+)</span></label>
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableBipartiteSlotMatching" /><span>Bipartite Slot Matching (Fit)</span></label>
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableSaisSuffixArray" /><span>SA-IS Suffix Array</span></label>
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableHdbscanClustering" /><span>HDBSCAN Clustering</span></label>
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableMultipageExalgTrinity" /><span>EXALG / Trinity Multi-Page</span></label>
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableCetdBoilerplateRemoval" /><span>CETD Boilerplate Removal (Fit)</span></label>
       </div>
     </details>
   </div>
@@ -279,18 +302,24 @@ const presetGroups = getPresetGroups();
     normalize: boolean;
     baseUrl: string;
     hasExtra: boolean;
+    fitFlags?: string[];
+    extBipartite?: boolean;
+    distillCetd?: boolean;
   }): string {
     const flags: string[] = [];
     if (opts.fitMode > 0) flags.push(`--mode ${FIT_MODES[opts.fitMode]}`);
     if (opts.topK > 1) flags.push(`--top-k ${opts.topK}`);
     if (opts.fullPage) flags.push('--iterative-full-page');
     if (opts.hasCss) flags.push('--css styles.css');
+    if (opts.fitFlags?.length) flags.push(...opts.fitFlags);
     const fitInputs = opts.hasExtra && opts.fitMode === 2 ? 'doc1.html doc2.html doc3.html' : 'input.html';
     const fitCmd = `eidos fit ${fitInputs}${flags.length ? ' ' + flags.join(' ') : ''} -o rules.json`;
     const bindCmd = opts.hasBind ? ' && eidos bind --model rules.json --map bind.json -o rules.json' : '';
     const testTarget = opts.hasExtra && opts.fitMode !== 2 ? 'test.html' : 'input.html';
     const normFlags =
-      (opts.normalize ? ' --normalize' : '') + (opts.baseUrl ? ` --base-url "${opts.baseUrl}"` : '');
+      (opts.normalize ? ' --normalize' : '') +
+      (opts.baseUrl ? ` --base-url "${opts.baseUrl}"` : '') +
+      (opts.extBipartite ? ' --bipartite-slot-matching' : '');
 
     switch (opts.action) {
       case 'extract':
@@ -312,9 +341,9 @@ const presetGroups = getPresetGroups();
       case 'xsel2':
         return `${fitCmd}${bindCmd} && eidos export-xsel2 --model rules.json`;
       case 'distill-json':
-        return `eidos distill input.html${opts.hasCss ? ' --css styles.css' : ''} --format json`;
+        return `eidos distill input.html${opts.hasCss ? ' --css styles.css' : ''}${opts.distillCetd ? ' --cetd' : ''} --format json`;
       case 'distill-html':
-        return `eidos distill input.html${opts.hasCss ? ' --css styles.css' : ''} --format html`;
+        return `eidos distill input.html${opts.hasCss ? ' --css styles.css' : ''}${opts.distillCetd ? ' --cetd' : ''} --format html`;
       default:
         return fitCmd;
     }
@@ -404,6 +433,7 @@ const presetGroups = getPresetGroups();
 
     const cfgEl = (name: string) => root.querySelector(`[data-cfg="${name}"]`) as HTMLInputElement | HTMLSelectElement;
     const extEl = (name: string) => root.querySelector(`[data-ext="${name}"]`) as HTMLInputElement;
+    const distillEl = (name: string) => root.querySelector(`[data-distill="${name}"]`) as HTMLInputElement;
     const diagEl = (name: string) => root.querySelector(`[data-diag="${name}"]`) as HTMLInputElement;
     const seedEl = (name: string) => root.querySelector(`[data-seed="${name}"]`) as HTMLInputElement;
 
@@ -436,8 +466,20 @@ const presetGroups = getPresetGroups();
         enableWeightedStm: (cfgEl('enableWeightedStm') as HTMLInputElement).checked,
         enableLandmarkAnchoring: (cfgEl('enableLandmarkAnchoring') as HTMLInputElement).checked,
         enableContextPropagation: (cfgEl('enableContextPropagation') as HTMLInputElement).checked,
+        enableAptedAlignment: (cfgEl('enableAptedAlignment') as HTMLInputElement).checked,
+        aptedMaxNodes: Math.max(16, parseInt(cfgEl('aptedMaxNodes').value, 10) || 512),
+        enableDisjunctiveSchemas: (cfgEl('enableDisjunctiveSchemas') as HTMLInputElement).checked,
+        enableUnorderedSiblingAlignment: (cfgEl('enableUnorderedSiblingAlignment') as HTMLInputElement).checked,
+        enableRobustLocators: (cfgEl('enableRobustLocators') as HTMLInputElement).checked,
+        enableBipartiteSlotMatching: (cfgEl('enableBipartiteSlotMatching') as HTMLInputElement).checked,
+        enableSaisSuffixArray: (cfgEl('enableSaisSuffixArray') as HTMLInputElement).checked,
+        enableHdbscanClustering: (cfgEl('enableHdbscanClustering') as HTMLInputElement).checked,
+        enableMultipageExalgTrinity: (cfgEl('enableMultipageExalgTrinity') as HTMLInputElement).checked,
+        enableCetdBoilerplateRemoval: (cfgEl('enableCetdBoilerplateRemoval') as HTMLInputElement).checked,
         normalizeValues,
         baseUrlVal,
+        extractBipartiteSlotMatching: extEl('enableBipartiteSlotMatching').checked,
+        distillCetdBoilerplateRemoval: distillEl('enableCetdBoilerplateRemoval').checked,
         diag: {
           minRequiredFillRate: parseFloat(diagEl('minRequiredFillRate').value) || 0.9,
           minTypeConformance: parseFloat(diagEl('minTypeConformance').value) || 0.8,
@@ -453,6 +495,16 @@ const presetGroups = getPresetGroups();
       const hasCss = panelState.css && editors.getCss().trim().length > 0;
       const hasBind = panelState.bind && editors.getBindJson().trim().length > 0;
       const hasExtra = panelState.extraHtml && editors.getExtraHtml().trim().length > 0;
+      const fitFlags: string[] = [];
+      if (ui.enableAptedAlignment) fitFlags.push('--apted');
+      if (ui.enableDisjunctiveSchemas) fitFlags.push('--disjunctive');
+      if (ui.enableUnorderedSiblingAlignment) fitFlags.push('--unordered-siblings');
+      if (ui.enableRobustLocators) fitFlags.push('--robust-locators');
+      if (ui.enableBipartiteSlotMatching) fitFlags.push('--bipartite-slot-matching');
+      if (ui.enableSaisSuffixArray) fitFlags.push('--sais');
+      if (ui.enableHdbscanClustering) fitFlags.push('--hdbscan');
+      if (ui.enableMultipageExalgTrinity) fitFlags.push('--exalg-trinity');
+      if (ui.enableCetdBoilerplateRemoval) fitFlags.push('--cetd');
       cmdInput.value = cliForState({
         action: actionSelect.value,
         fitMode: ui.fitMode,
@@ -463,6 +515,9 @@ const presetGroups = getPresetGroups();
         normalize: ui.normalizeValues,
         baseUrl: ui.baseUrlVal,
         hasExtra,
+        fitFlags,
+        extBipartite: ui.extractBipartiteSlotMatching,
+        distillCetd: ui.distillCetdBoilerplateRemoval,
       });
     };
 
@@ -502,9 +557,17 @@ const presetGroups = getPresetGroups();
 
         if (action === 'distill-json' || action === 'distill-html') {
           const fmt = action === 'distill-json' ? 'json' : 'html';
-          const out = cssText
-            ? mod.distillHtmlWithCss(htmlText, fmt, cssList, ui.enableCssCanonicalization, ctx)
-            : mod.distillHtmlWithContext(htmlText, fmt, ctx);
+          const out =
+            cssText || ui.distillCetdBoilerplateRemoval
+              ? mod.distillHtmlConfigured(
+                  htmlText,
+                  fmt,
+                  cssList,
+                  ui.enableCssCanonicalization,
+                  ui.distillCetdBoilerplateRemoval,
+                  ctx
+                )
+              : mod.distillHtmlWithContext(htmlText, fmt, ctx);
           const elapsed = (performance.now() - t0).toFixed(2);
           timingEl.textContent = `${elapsed} ms`;
           editors.setOutput(
@@ -568,6 +631,16 @@ const presetGroups = getPresetGroups();
           enableCssCanonicalization: ui.enableCssCanonicalization || cssText.length > 0,
           enableIterativeFullPage: ui.enableIterativeFullPage,
           deduplicateTextMirrorAttrs: ui.deduplicateTextMirrorAttrs,
+          enableAptedAlignment: ui.enableAptedAlignment,
+          aptedMaxNodes: ui.aptedMaxNodes,
+          enableDisjunctiveSchemas: ui.enableDisjunctiveSchemas,
+          enableUnorderedSiblingAlignment: ui.enableUnorderedSiblingAlignment,
+          enableRobustLocators: ui.enableRobustLocators,
+          enableBipartiteSlotMatching: ui.enableBipartiteSlotMatching,
+          enableSaisSuffixArray: ui.enableSaisSuffixArray,
+          enableHdbscanClustering: ui.enableHdbscanClustering,
+          enableMultipageExalgTrinity: ui.enableMultipageExalgTrinity,
+          enableCetdBoilerplateRemoval: ui.enableCetdBoilerplateRemoval,
         });
 
         model = mod.fitHtmlBatchConfigured(docs, cssList, fitCfg, wantedList, labeledList, ctx);
@@ -583,16 +656,23 @@ const presetGroups = getPresetGroups();
         let outMode: 'json' | 'html' | 'text' = 'json';
         if (action === 'extract') {
           result = prettyJson(
-            activeModel.extractHtmlWithOptions(targetHtml, cssList, ui.normalizeValues, ui.baseUrlVal)
-          );
-        } else if (action === 'diagnostics') {
-          const diagCfg = Object.assign(mod.defaultDiagConfig(), ui.diag);
-          result = prettyJson(
-            activeModel.extractHtmlWithDiagOptions(
+            activeModel.extractHtmlConfigured(
               targetHtml,
               cssList,
               ui.normalizeValues,
               ui.baseUrlVal,
+              ui.extractBipartiteSlotMatching
+            )
+          );
+        } else if (action === 'diagnostics') {
+          const diagCfg = Object.assign(mod.defaultDiagConfig(), ui.diag);
+          result = prettyJson(
+            activeModel.extractHtmlWithDiagConfigured(
+              targetHtml,
+              cssList,
+              ui.normalizeValues,
+              ui.baseUrlVal,
+              ui.extractBipartiteSlotMatching,
               diagCfg
             )
           );
@@ -674,10 +754,24 @@ const presetGroups = getPresetGroups();
       (cfgEl('enableWeightedStm') as HTMLInputElement).checked = fc.enableWeightedStm ?? true;
       (cfgEl('enableLandmarkAnchoring') as HTMLInputElement).checked = fc.enableLandmarkAnchoring ?? true;
       (cfgEl('enableContextPropagation') as HTMLInputElement).checked = fc.enableContextPropagation ?? true;
+      (cfgEl('enableAptedAlignment') as HTMLInputElement).checked = fc.enableAptedAlignment ?? false;
+      cfgEl('aptedMaxNodes').value = String(fc.aptedMaxNodes ?? 512);
+      (cfgEl('enableDisjunctiveSchemas') as HTMLInputElement).checked = fc.enableDisjunctiveSchemas ?? false;
+      (cfgEl('enableUnorderedSiblingAlignment') as HTMLInputElement).checked = fc.enableUnorderedSiblingAlignment ?? false;
+      (cfgEl('enableRobustLocators') as HTMLInputElement).checked = fc.enableRobustLocators ?? false;
+      (cfgEl('enableBipartiteSlotMatching') as HTMLInputElement).checked = fc.enableBipartiteSlotMatching ?? false;
+      (cfgEl('enableSaisSuffixArray') as HTMLInputElement).checked = fc.enableSaisSuffixArray ?? false;
+      (cfgEl('enableHdbscanClustering') as HTMLInputElement).checked = fc.enableHdbscanClustering ?? false;
+      (cfgEl('enableMultipageExalgTrinity') as HTMLInputElement).checked = fc.enableMultipageExalgTrinity ?? false;
+      (cfgEl('enableCetdBoilerplateRemoval') as HTMLInputElement).checked = fc.enableCetdBoilerplateRemoval ?? false;
 
       const eo = p.extractOptions || {};
       extEl('normalizeValues').checked = eo.normalizeValues ?? false;
       extEl('baseUrl').value = eo.baseUrl ?? '';
+      extEl('enableBipartiteSlotMatching').checked = eo.enableBipartiteSlotMatching ?? false;
+
+      const dcDistill = p.distillConfig || {};
+      distillEl('enableCetdBoilerplateRemoval').checked = dcDistill.enableCetdBoilerplateRemoval ?? false;
 
       const dc = p.diagConfig || {};
       diagEl('minRequiredFillRate').value = String(dc.minRequiredFillRate ?? 0.9);
@@ -723,7 +817,7 @@ const presetGroups = getPresetGroups();
       updateCli();
       if (mod) run();
     });
-    root.querySelectorAll('[data-cfg], [data-ext], [data-diag], [data-seed]').forEach((el) => {
+    root.querySelectorAll('[data-cfg], [data-ext], [data-distill], [data-diag], [data-seed]').forEach((el) => {
       el.addEventListener('change', () => {
         updateCli();
         if (mod) run();

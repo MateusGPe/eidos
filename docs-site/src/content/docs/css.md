@@ -23,9 +23,9 @@ flowchart LR
     M --> F["FlatDOM &rarr; SimHash / MDR / Evaluator"]
 ```
 
-1. **Parsing (`src/css/css_parser.cpp`)**: Parses external CSS buffers, embedded `<style>` blocks, inline `style="..."` attributes (optional), and optionally local relative `<link rel="stylesheet">` files under `base_dir`.
+1. **Parsing & Value Normalization (`src/css/css_parser.cpp`, `src/css/css_value_norm.cpp`)**: Parses external CSS buffers, embedded `<style>` blocks, inline `style="..."` attributes (optional), and local relative `<link rel="stylesheet">` files under `base_dir`. Recurses into `@media`, `@container`, `@layer`, and `@supports` blocks, attributes declarations to subject compound selectors, scopes pseudo-classes and pseudo-elements (including Lexbor `BAD_STYLE` recovery for `::before`/`::after`), and normalizes CSS values deterministically (hex expansion, zero-unit stripping, quote normalization, and redundant vendor-prefix removal).
 2. **Class Classification (`src/css/class_classifier.cpp`)**: Scores each class token using structural, bundler, statistical, and DOM occurrence signals (`classify_class_token`, `is_random_or_minified_class`) to distinguish obfuscated/minified tokens from semantic classes.
-3. **Grouping & Matching (`src/css/css_clustering.cpp`)**: Computes a canonical 64-bit FNV-1a `prop_hash` over sorted CSS declarations and weighted Jaccard similarity (`min_prop_jaccard`, default `0.75`) combined with HTML usage SimHash Hamming distance (`max_simhash_hamming`, default `14`).
+3. **Grouping & Matching (`src/css/css_clustering.cpp`)**: Computes a canonical 64-bit FNV-1a `prop_hash` over sorted normalized CSS declarations with an $O(1)$ `prop_hash` matching index, anchor/complete-linkage clustering, weighted Jaccard similarity (`min_prop_jaccard`, default `0.75`), HTML usage SimHash Hamming distance (`max_simhash_hamming`, default `14`), and context-hashed `group_id` disambiguation so identical CSS declarations in different DOM contexts (e.g. `<aside>` vs. `<main>`) do not collide.
 4. **DOM Canonicalization (`canonicalize_flat_dom_classes`)**: Replaces mapped volatile class tokens in `FlatDom` with deterministic `eidos-css:<group_id>` tokens before SimHash fingerprinting, clustering, or extraction.
 
 ---

@@ -5,7 +5,7 @@ description: Overview of Eidos's zero-LLM deterministic template induction, extr
 
 ## Core Capabilities
 
-- **Zero-LLM, deterministic schema induction** using structural Merkle hashing, 64-bit SimHash clustering, Suffix Array + LCP repeating-region discovery, and Simple Tree Matching (STM) alignment.
+- **Zero-LLM, deterministic schema induction** using structural Merkle hashing, 64-bit SimHash clustering, Suffix Array + LCP repeating-region discovery, and Simple Tree Matching (STM) alignment—plus opt-in **bounded AP-TED** (`--apted`), **FiVaTech disjunctive schemas** (`--disjunctive`), **Hungarian unordered sibling & bipartite slot matching** (`--unordered-siblings`, `--bipartite-slot-matching`), **Robula+ robust locators** (`--robust-locators`), **SA-IS / HDBSCAN / EXALG-Trinity** (`--sais`, `--hdbscan`, `--exalg-trinity`), and **CETD boilerplate removal** (`--cetd`).
 - **Resilient to noisy CSS** with automatic filtering of CSS-in-JS / CSS Module / Tailwind arbitrary hashed classes (`--keep-hashed-classes` / `ignore_hashed_classes`), plus optional **CSS property signature canonicalization** (`eidos css`, `eidos_css.h`) when built with the Lexbor backend.
 - **Entropy-based boilerplate pruning** (`min_slot_entropy`), semantic slot type inference across 15 `SlotType`s (`TEXT`, `NUMBER`, `CURRENCY`, `URL`, `ISO_DATE`, `CLASS_LIST`, `PHONE`, `EMAIL`, `QUANTITY`, `DURATION`, `BOOLEAN`, `PERCENTAGE`, `IP_ADDRESS`, `UUID`, `GEO_COORDS`), and optional locale-aware typed value & URL normalization (`--normalize`, `--base-url`).
 - **Schema compilation** to **JSON Schema** (Draft 2020-12), **Pydantic v2**, or **TypeScript** interfaces (`eidos export-schema`).

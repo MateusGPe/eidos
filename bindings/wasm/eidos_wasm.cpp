@@ -182,11 +182,12 @@ public:
         return out;
     }
 
-    [[nodiscard]] std::string extractHtmlWithOptions(
+    [[nodiscard]] std::string extractHtmlConfigured(
         const std::string &html,
         const std::vector<std::string> &css_buffers,
         bool normalize_values,
-        const std::string &base_url) const {
+        const std::string &base_url,
+        bool enable_bipartite_slot_matching) const {
         std::vector<const char *> ptrs;
         std::vector<size_t> lens;
         ptrs.reserve(css_buffers.size());
@@ -201,11 +202,20 @@ public:
         opts.css_buffers_count = ptrs.size();
         opts.normalize_values = normalize_values;
         opts.base_url = base_url.empty() ? nullptr : base_url.c_str();
+        opts.enable_bipartite_slot_matching = enable_bipartite_slot_matching;
         char *raw = eidos_extract_html_with_options(model_.get(), html.data(), html.size(), &opts);
         if (!raw) return "{\"records\":[]}";
         std::string out(raw);
         eidos_free_string(raw);
         return out;
+    }
+
+    [[nodiscard]] std::string extractHtmlWithOptions(
+        const std::string &html,
+        const std::vector<std::string> &css_buffers,
+        bool normalize_values,
+        const std::string &base_url) const {
+        return extractHtmlConfigured(html, css_buffers, normalize_values, base_url, false);
     }
 
     [[nodiscard]] std::string extractHtmlWithDiagnostics(const std::string &html) const {
@@ -216,11 +226,12 @@ public:
         return out;
     }
 
-    [[nodiscard]] std::string extractHtmlWithDiagOptions(
+    [[nodiscard]] std::string extractHtmlWithDiagConfigured(
         const std::string &html,
         const std::vector<std::string> &css_buffers,
         bool normalize_values,
         const std::string &base_url,
+        bool enable_bipartite_slot_matching,
         const WasmDiagConfig &diag_cfg) const {
         std::vector<const char *> ptrs;
         std::vector<size_t> lens;
@@ -245,11 +256,22 @@ public:
         opts.diag_cfg = &dcfg;
         opts.normalize_values = normalize_values;
         opts.base_url = base_url.empty() ? nullptr : base_url.c_str();
+        opts.enable_bipartite_slot_matching = enable_bipartite_slot_matching;
         char *raw = eidos_extract_html_with_diag_options(model_.get(), html.data(), html.size(), &opts);
         if (!raw) return "{\"records\":[],\"diagnostics\":{\"healthy\":false}}";
         std::string out(raw);
         eidos_free_string(raw);
         return out;
+    }
+
+    [[nodiscard]] std::string extractHtmlWithDiagOptions(
+        const std::string &html,
+        const std::vector<std::string> &css_buffers,
+        bool normalize_values,
+        const std::string &base_url,
+        const WasmDiagConfig &diag_cfg) const {
+        return extractHtmlWithDiagConfigured(
+            html, css_buffers, normalize_values, base_url, false, diag_cfg);
     }
 
     [[nodiscard]] WasmModel bindSlots(const std::string &mappingJson) const {
@@ -467,11 +489,12 @@ std::string distillHtml(const std::string &html, const std::string &format) {
     return distillHtmlWithContext(html, format, nullptr);
 }
 
-std::string distillHtmlWithCss(
+std::string distillHtmlConfigured(
     const std::string &html,
     const std::string &format,
     const std::vector<std::string> &css_buffers,
     bool enable_css_canonicalization,
+    bool enable_cetd_boilerplate_removal,
     const WasmContext *ctx) {
     std::vector<const char *> css_ptrs;
     std::vector<size_t> css_lens;
@@ -485,6 +508,7 @@ std::string distillHtmlWithCss(
     cfg.format = (format == "json") ? EIDOS_DISTILL_JSON : EIDOS_DISTILL_HTML;
     cfg.context = ctx ? ctx->raw() : nullptr;
     cfg.enable_css_canonicalization = enable_css_canonicalization;
+    cfg.enable_cetd_boilerplate_removal = enable_cetd_boilerplate_removal;
     cfg.css_buffers = css_ptrs.empty() ? nullptr : css_ptrs.data();
     cfg.css_lens = css_lens.empty() ? nullptr : css_lens.data();
     cfg.css_buffers_count = css_ptrs.size();
@@ -493,6 +517,16 @@ std::string distillHtmlWithCss(
     std::string out(raw);
     eidos_free_string(raw);
     return out;
+}
+
+std::string distillHtmlWithCss(
+    const std::string &html,
+    const std::string &format,
+    const std::vector<std::string> &css_buffers,
+    bool enable_css_canonicalization,
+    const WasmContext *ctx) {
+    return distillHtmlConfigured(
+        html, format, css_buffers, enable_css_canonicalization, false, ctx);
 }
 
 std::vector<std::string> collectPackIds(size_t (*count_fn)(void), const char *(*id_fn)(size_t)) {
@@ -571,8 +605,10 @@ EMSCRIPTEN_BINDINGS(eidos_wasm) {
         .function("extractHtmlJson", &WasmModel::extractHtmlJson)
         .function("extractHtmlWithCss", &WasmModel::extractHtmlWithCss)
         .function("extractHtmlWithOptions", &WasmModel::extractHtmlWithOptions)
+        .function("extractHtmlConfigured", &WasmModel::extractHtmlConfigured)
         .function("extractHtmlWithDiagnostics", &WasmModel::extractHtmlWithDiagnostics)
         .function("extractHtmlWithDiagOptions", &WasmModel::extractHtmlWithDiagOptions)
+        .function("extractHtmlWithDiagConfigured", &WasmModel::extractHtmlWithDiagConfigured)
         .function("bindSlots", &WasmModel::bindSlots, emscripten::return_value_policy::take_ownership())
         .function("exportSchema", &WasmModel::exportSchema)
         .function("emitTemplate", &WasmModel::emitTemplate)
@@ -586,6 +622,7 @@ EMSCRIPTEN_BINDINGS(eidos_wasm) {
     emscripten::function("distillHtml", &distillHtml);
     emscripten::function("distillHtmlWithContext", &distillHtmlWithContext, emscripten::allow_raw_pointers());
     emscripten::function("distillHtmlWithCss", &distillHtmlWithCss, emscripten::allow_raw_pointers());
+    emscripten::function("distillHtmlConfigured", &distillHtmlConfigured, emscripten::allow_raw_pointers());
     emscripten::function("availableToolkits", &availableToolkits);
     emscripten::function("availableLanguages", &availableLanguages);
 }

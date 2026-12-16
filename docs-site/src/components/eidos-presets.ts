@@ -17,6 +17,16 @@ export interface FitConfigOverrides {
   enableWeightedStm?: boolean;
   enableLandmarkAnchoring?: boolean;
   enableContextPropagation?: boolean;
+  enableAptedAlignment?: boolean;
+  aptedMaxNodes?: number;
+  enableDisjunctiveSchemas?: boolean;
+  enableUnorderedSiblingAlignment?: boolean;
+  enableRobustLocators?: boolean;
+  enableBipartiteSlotMatching?: boolean;
+  enableSaisSuffixArray?: boolean;
+  enableHdbscanClustering?: boolean;
+  enableMultipageExalgTrinity?: boolean;
+  enableCetdBoilerplateRemoval?: boolean;
 }
 
 export interface DiagConfigOverrides {
@@ -30,6 +40,11 @@ export interface DiagConfigOverrides {
 export interface ExtractOptionsOverrides {
   normalizeValues?: boolean;
   baseUrl?: string;
+  enableBipartiteSlotMatching?: boolean;
+}
+
+export interface DistillConfigOverrides {
+  enableCetdBoilerplateRemoval?: boolean;
 }
 
 export interface LabeledSeedSpec {
@@ -52,6 +67,7 @@ export interface PresetSpec {
   labeledSeeds?: LabeledSeedSpec[];
   fitConfig?: FitConfigOverrides;
   extractOptions?: ExtractOptionsOverrides;
+  distillConfig?: DistillConfigOverrides;
   diagConfig?: DiagConfigOverrides;
   showPanels?: {
     config?: boolean;
@@ -545,6 +561,322 @@ export const PRESETS: PresetSpec[] = [
     action: 'xsel2',
     html: ECOMMERCE_HTML,
     context: DEFAULT_CONTEXT,
+  },
+  {
+    id: 'apted-alignment',
+    group: 'Alignment & Clustering',
+    label: 'AP-TED Cross-Depth Alignment',
+    action: 'extract',
+    html: `<div class="catalog">
+  <div class="item">
+    <h2 class="title">Item Alpha</h2>
+    <span class="price">$19.99</span>
+  </div>
+  <div class="item">
+    <h2 class="title">Item Beta</h2>
+    <div class="promo-wrap" data-promo="1"><span class="price">$29.99</span></div>
+  </div>
+  <div class="item">
+    <h2 class="title">Item Gamma</h2>
+    <span class="price">$39.99</span>
+  </div>
+  <div class="item">
+    <h2 class="title">Item Delta</h2>
+    <div class="promo-wrap" data-promo="2"><span class="price">$49.99</span></div>
+  </div>
+</div>`,
+    context: DEFAULT_CONTEXT,
+    fitConfig: { enableAptedAlignment: true, aptedMaxNodes: 512 },
+    showPanels: { config: true },
+  },
+  {
+    id: 'unordered-siblings',
+    group: 'Alignment & Clustering',
+    label: 'Unordered Siblings (Hungarian)',
+    action: 'extract',
+    html: `<div class="cards">
+  <div class="card">
+    <h3 class="title">Alpha</h3>
+    <span class="badge">NEW</span>
+    <span class="price">$10</span>
+  </div>
+  <div class="card">
+    <h3 class="title">Beta</h3>
+    <span class="price">$20</span>
+    <span class="badge">SALE</span>
+  </div>
+  <div class="card">
+    <h3 class="title">Gamma</h3>
+    <span class="badge">HOT</span>
+    <span class="price">$30</span>
+  </div>
+  <div class="card">
+    <h3 class="title">Delta</h3>
+    <span class="price">$40</span>
+    <span class="badge">TOP</span>
+  </div>
+</div>`,
+    context: DEFAULT_CONTEXT,
+    fitConfig: { enableUnorderedSiblingAlignment: true },
+    showPanels: { config: true },
+  },
+  {
+    id: 'disjunctive-schemas',
+    group: 'Alignment & Clustering',
+    label: 'Disjunctive Schemas (FiVaTech)',
+    action: 'extract',
+    html: `<div class="feed">
+  <div class="card">
+    <h2 class="product-title">Laptop Pro</h2>
+    <span class="product-price">$1299</span>
+  </div>
+  <div class="card">
+    <div class="ad-banner">Sponsored Offer</div>
+    <a class="cta-link" href="https://example.com/deal">Claim Deal</a>
+  </div>
+  <div class="card">
+    <h2 class="product-title">Tablet Air</h2>
+    <span class="product-price">$599</span>
+  </div>
+  <div class="card">
+    <div class="ad-banner">Holiday Promo</div>
+    <a class="cta-link" href="https://example.com/holiday">Shop Now</a>
+  </div>
+</div>`,
+    context: DEFAULT_CONTEXT,
+    fitConfig: { enableDisjunctiveSchemas: true, similarityThreshold: 0.5 },
+    showPanels: { config: true },
+  },
+  {
+    id: 'sais-hdbscan',
+    group: 'Alignment & Clustering',
+    label: 'SA-IS + HDBSCAN Discovery',
+    action: 'extract',
+    html: `<div class="products">
+  <div class="item"><h3>Item 1</h3><span>$11</span></div>
+  <div class="item"><h3>Item 2</h3><span>$22</span></div>
+  <div class="item"><h3>Item 3</h3><span>$33</span></div>
+  <div class="item"><h3>Item 4</h3><span>$44</span></div>
+</div>`,
+    context: DEFAULT_CONTEXT,
+    fitConfig: { enableSaisSuffixArray: true, enableHdbscanClustering: true },
+    showPanels: { config: true },
+  },
+  {
+    id: 'exalg-trinity',
+    group: 'Modes & Multi-Doc',
+    label: 'EXALG / Trinity Multi-Page',
+    action: 'extract',
+    html: `<html><body>
+  <header class="site-hdr"><a href="/">Shop</a><span>Help</span></header>
+  <main class="detail">
+    <h1 class="prod-name">Widget Pro</h1>
+    <div class="prod-price">$99.00</div>
+    <div class="prod-sku">SKU-1001</div>
+  </main>
+  <footer class="site-ftr">Copyright 2026</footer>
+</body></html>`,
+    extraHtml: `<html><body>
+  <header class="site-hdr"><a href="/">Shop</a><span>Help</span></header>
+  <main class="detail">
+    <h1 class="prod-name">Gadget Mini</h1>
+    <div class="prod-price">$49.50</div>
+    <div class="prod-sku">SKU-2002</div>
+  </main>
+  <footer class="site-ftr">Copyright 2026</footer>
+</body></html>
+${DOC_SEPARATOR}
+<html><body>
+  <header class="site-hdr"><a href="/">Shop</a><span>Help</span></header>
+  <main class="detail">
+    <h1 class="prod-name">Sensor Max</h1>
+    <div class="prod-price">$149.00</div>
+    <div class="prod-sku">SKU-3003</div>
+  </main>
+  <footer class="site-ftr">Copyright 2026</footer>
+</body></html>`,
+    context: DEFAULT_CONTEXT,
+    fitConfig: { fitMode: 2, enableMultipageExalgTrinity: true },
+    showPanels: { config: true, extraHtml: true },
+  },
+  {
+    id: 'robust-locators',
+    group: 'Drift Resilience',
+    label: 'Robula+ Robust Locators',
+    action: 'extract',
+    html: `<html><body>
+  <main id="app-main">
+    <section class="feed-shell" data-testid="product-grid" aria-label="Featured Products">
+      <div class="card"><h2 class="title">Alpha</h2><span class="price">$10</span></div>
+      <div class="card"><h2 class="title">Beta</h2><span class="price">$20</span></div>
+      <div class="card"><h2 class="title">Gamma</h2><span class="price">$30</span></div>
+    </section>
+  </main>
+</body></html>`,
+    extraHtml: `<html><body>
+  <div class="new-layout">
+    <div class="inner-shell">
+      <div class="renamed-grid" data-testid="product-grid" aria-label="Featured Products">
+        <div class="card"><h2 class="title">Delta</h2><span class="price">$40</span></div>
+        <div class="card"><h2 class="title">Epsilon</h2><span class="price">$50</span></div>
+      </div>
+    </div>
+  </div>
+</body></html>`,
+    context: DEFAULT_CONTEXT,
+    fitConfig: { enableRobustLocators: true },
+    showPanels: { config: true, extraHtml: true },
+  },
+  {
+    id: 'bipartite-matching',
+    group: 'Drift Resilience',
+    label: 'Bipartite Slot Matching',
+    action: 'extract',
+    html: `<div class="catalog">
+  <div class="item">
+    <h2 class="title">Alpha</h2>
+    <span class="badge">NEW</span>
+    <span class="price">$10.00</span>
+  </div>
+  <div class="item">
+    <h2 class="title">Beta</h2>
+    <span class="badge">SALE</span>
+    <span class="price">$20.00</span>
+  </div>
+  <div class="item">
+    <h2 class="title">Gamma</h2>
+    <span class="badge">HOT</span>
+    <span class="price">$30.00</span>
+  </div>
+</div>`,
+    extraHtml: `<div class="catalog">
+  <div class="item">
+    <div class="promo">Flash</div>
+    <span class="price">$40.00</span>
+    <h2 class="title">Delta</h2>
+    <span class="badge">TOP</span>
+  </div>
+  <div class="item">
+    <div class="promo">Deal</div>
+    <span class="price">$50.00</span>
+    <h2 class="title">Epsilon</h2>
+    <span class="badge">VIP</span>
+  </div>
+</div>`,
+    context: DEFAULT_CONTEXT,
+    extractOptions: { enableBipartiteSlotMatching: true },
+    showPanels: { config: true, extraHtml: true },
+  },
+  {
+    id: 'cetd-distill',
+    group: 'Diagnostics, Binding & Distill',
+    label: 'CETD Boilerplate Removal',
+    action: 'distill-html',
+    html: `<html><body>
+  <div class="top-nav">
+    <a href="/1">Home</a> <a href="/2">News</a> <a href="/3">Sports</a>
+    <a href="/4">Tech</a> <a href="/5">Science</a> <a href="/6">Culture</a>
+    <a href="/7">Opinion</a> <a href="/8">Video</a> <a href="/9">Podcasts</a>
+  </div>
+  <article class="main-story">
+    <h1>Breakthrough in Deterministic Extraction</h1>
+    <p>Researchers demonstrated a linear-time structural parser capable of isolating main article prose from dense navigation chrome without relying on visual rendering engines.</p>
+    <p>The composite text density metric evaluates character-to-tag ratios weighted against hyperlink density across nested visual blocks.</p>
+  </article>
+  <div class="footer-links">
+    <a href="/a">Privacy</a> <a href="/b">Terms</a> <a href="/c">Advertise</a>
+    <a href="/d">Jobs</a> <a href="/e">Contact</a> <a href="/f">Help</a>
+  </div>
+</body></html>`,
+    context: DEFAULT_CONTEXT,
+    distillConfig: { enableCetdBoilerplateRemoval: true },
+    showPanels: { config: true },
+  },
+  {
+    id: 'css-modules-collision',
+    group: 'CSS, Context & Packs',
+    label: 'CSS Modules & @layer Scoping',
+    action: 'extract',
+    html: `<!DOCTYPE html>
+<html>
+<head><title>Jobs v1</title></head>
+<body>
+<aside>
+  <section class="sidebar-promo">
+    <div class="Promo_box__p1q2r"><p>Hire engineers fast</p><a href="/post">Post a job</a><button type="button">Get Started</button></div>
+  </section>
+</aside>
+<main>
+  <div class="JobCard_list__x9y8z">
+    <article class="JobCard_root__a1b2c">
+      <h2 class="JobCard_title__d3e4f">Senior Systems Engineer</h2>
+      <div class="JobCard_box__m3n4o">
+        <span class="JobCard_company__g5h6i">HeliosDB</span>
+        <span class="JobCard_salary__j7k8l">$195,000</span>
+      </div>
+    </article>
+    <article class="JobCard_root__a1b2c">
+      <h2 class="JobCard_title__d3e4f">Compiler Engineer</h2>
+      <div class="JobCard_box__m3n4o">
+        <span class="JobCard_company__g5h6i">VectorLang</span>
+        <span class="JobCard_salary__j7k8l">$210,000</span>
+      </div>
+    </article>
+    <article class="JobCard_root__a1b2c">
+      <h2 class="JobCard_title__d3e4f">Kernel Developer</h2>
+      <div class="JobCard_box__m3n4o">
+        <span class="JobCard_company__g5h6i">NetCore</span>
+        <span class="JobCard_salary__j7k8l">$185,000</span>
+      </div>
+    </article>
+  </div>
+</main>
+</body>
+</html>`,
+    extraHtml: `<!DOCTYPE html>
+<html>
+<head><title>Jobs v2</title></head>
+<body>
+<aside>
+  <section class="sidebar-promo">
+    <div class="Promo_box__z9y8x"><p>Hire engineers fast</p><a href="/post">Post a job</a><button type="button">Get Started</button></div>
+  </section>
+</aside>
+<main>
+  <div class="JobCard_list__k1l2m">
+    <article class="JobCard_root__q1w2e">
+      <h2 class="JobCard_title__r3t4y">Distributed Systems Lead</h2>
+      <div class="JobCard_box__u5i6o">
+        <span class="JobCard_company__p7a8s">AtlasKV</span>
+        <span class="JobCard_salary__d9f0g">$225,000</span>
+      </div>
+    </article>
+    <article class="JobCard_root__q1w2e">
+      <h2 class="JobCard_title__r3t4y">Storage Engine Engineer</h2>
+      <div class="JobCard_box__u5i6o">
+        <span class="JobCard_company__p7a8s">ChronosDB</span>
+        <span class="JobCard_salary__d9f0g">$205,000</span>
+      </div>
+    </article>
+  </div>
+</main>
+</body>
+</html>`,
+    css: `@layer components {
+  .JobCard_root__a1b2c, .JobCard_root__q1w2e { display: flex; flex-direction: column; padding: 16px; border: 1px solid #e2e8f0; border-radius: 6px; background-color: #ffffff; }
+  @supports (display: grid) {
+    .JobCard_list__x9y8z, .JobCard_list__k1l2m { display: grid; gap: 16px; }
+  }
+  .JobCard_title__d3e4f, .JobCard_title__r3t4y { font-size: 18px; font-weight: 700; color: #0f172a; }
+  .JobCard_company__g5h6i, .JobCard_company__p7a8s { font-size: 14px; font-weight: 600; color: #334155; }
+  .JobCard_salary__j7k8l, .JobCard_salary__d9f0g { font-size: 14px; font-weight: 600; color: #059669; }
+}
+.Promo_box__p1q2r, .Promo_box__z9y8x, .JobCard_box__m3n4o, .JobCard_box__u5i6o {
+  display: flex; padding: 12px; border: 1px solid #cbd5e1; background-color: #f8fafc;
+}`,
+    context: DEFAULT_CONTEXT,
+    fitConfig: { enableCssCanonicalization: true },
+    showPanels: { config: true, extraHtml: true, css: true },
   },
 ];
 

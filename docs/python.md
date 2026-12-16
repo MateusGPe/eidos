@@ -263,6 +263,16 @@ Supports context-manager (`with model:`), `.close()`, and `.is_closed`.
 | `enable_weighted_stm` | Enable weighted Simple Tree Matching (`bool`) |
 | `enable_landmark_anchoring` | Enable landmark anchoring (`bool`) |
 | `enable_context_propagation` | Enable context propagation (`bool`) |
+| `enable_apted_alignment` | Enable bounded AP-TED cross-depth alignment (`bool`, default `False`) |
+| `apted_max_nodes` | Node cap per tree for AP-TED (`int`, default `512`) |
+| `enable_disjunctive_schemas` | Enable FiVaTech-style disjunctive (`OR`/variant) schema induction (`bool`, default `False`) |
+| `enable_unordered_sibling_alignment` | Enable Hungarian unordered sibling alignment (`bool`, default `False`) |
+| `enable_robust_locators` | Synthesize Robula+ / Montoto robust container locators (`bool`, default `False`) |
+| `enable_bipartite_slot_matching` | Enable Hungarian bipartite slot matching on DOM drift (`bool`, default `False`) |
+| `enable_sais_suffix_array` | Use O(N) SA-IS suffix array construction (`bool`, default `False`) |
+| `enable_hdbscan_clustering` | Use HDBSCAN SimHash clustering (`bool`, default `False`) |
+| `enable_multipage_exalg_trinity` | Enable EXALG / Trinity multi-page chrome pruning (`bool`, default `False`) |
+| `enable_cetd_boilerplate_removal` | Enable CETD visual-block boilerplate removal (`bool`, default `False`) |
 
 #### `DiagConfig` (Exam Gates)
 
@@ -276,7 +286,7 @@ Supports context-manager (`with model:`), `.close()`, and `.is_closed`.
 
 #### `DistillConfig` & `CssConfig`
 
-- **`DistillConfig`**: `top_k_containers`, `max_instances_per_container`, `max_text_chars`, `max_output_bytes`, `ignore_hashed_classes`, `format` (`DistillFormat.HTML | JSON | OVERLAY_HTML`), `enable_css_canonicalization`.
+- **`DistillConfig`**: `top_k_containers`, `max_instances_per_container`, `max_text_chars`, `max_output_bytes`, `ignore_hashed_classes`, `format` (`DistillFormat.HTML | JSON | OVERLAY_HTML`), `enable_css_canonicalization`, `enable_cetd_boilerplate_removal`.
 - **`CssConfig`** *(Lexbor builds)*: `min_prop_jaccard`, `max_simhash_hamming`, `include_inline_styles`, `resolve_local_links`, `base_dir`, `detect_minified`.
 
 ---
