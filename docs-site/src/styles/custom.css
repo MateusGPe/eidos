@@ -1280,3 +1280,118 @@ pre,
     height: 280px;
   }
 }
+
+.eidos-pg [hidden] {
+  display: none !important;
+}
+
+.eidos-pg__select {
+  font-size: 0.78rem;
+  padding: 0.22rem 0.45rem;
+  border-radius: 0.35rem;
+  border: 1px solid var(--sl-color-gray-5);
+  background: var(--sl-color-bg);
+  color: var(--sl-color-text);
+}
+
+.eidos-pg__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.eidos-pg__chip {
+  appearance: none;
+  border: 1px dashed var(--sl-color-gray-5);
+  background: transparent;
+  color: var(--sl-color-gray-2);
+  border-radius: 0.35rem;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.eidos-pg__chip:hover {
+  border-color: var(--sl-color-accent);
+  color: var(--sl-color-text);
+}
+
+.eidos-pg__chip[aria-pressed='true'] {
+  border-style: solid;
+  border-color: var(--sl-color-accent);
+  background: color-mix(in srgb, var(--sl-color-accent) 16%, transparent);
+  color: var(--sl-color-text);
+}
+
+.eidos-pg__adv {
+  padding: 0.65rem 0.85rem;
+  border-bottom: 1px solid var(--sl-color-hairline);
+  background: color-mix(in srgb, var(--sl-color-bg-sidebar) 55%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.eidos-pg__adv-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1rem;
+}
+
+.eidos-pg__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+  color: var(--sl-color-gray-2);
+}
+
+.eidos-pg__field--wide {
+  flex: 1 1 220px;
+}
+
+.eidos-pg__num,
+.eidos-pg__text {
+  font-size: 0.76rem;
+  font-family: var(--sl-font-mono);
+  padding: 0.2rem 0.42rem;
+  border-radius: 0.35rem;
+  border: 1px solid var(--sl-color-gray-5);
+  background: var(--sl-color-bg);
+  color: var(--sl-color-text);
+}
+
+.eidos-pg__num {
+  width: 4.5rem;
+}
+
+.eidos-pg__text {
+  flex: 1 1 auto;
+  min-width: 140px;
+}
+
+.eidos-pg__algos {
+  font-size: 0.75rem;
+  color: var(--sl-color-gray-2);
+}
+
+.eidos-pg__algos summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 0.35rem;
+}
+
+.eidos-pg__extra-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1px;
+  border-top: 1px solid var(--sl-color-hairline);
+  background: var(--sl-color-hairline);
+}
+
+.eidos-pg__pane--extra .eidos-pg__cm {
+  height: 170px;
+}

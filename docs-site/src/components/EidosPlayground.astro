@@ -1,4 +1,6 @@
 ---
+import { PRESETS, getPresetGroups } from './eidos-presets';
+
 interface Props {
   fullPage?: boolean;
   compact?: boolean;
@@ -9,26 +11,21 @@ const { fullPage = false, compact = false, initialPreset = 'ecommerce' } = Astro
 const rawBase = import.meta.env.BASE_URL || '/';
 const baseUrl = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
 
-const PRESET_LABELS = [
-  { id: 'ecommerce', label: 'E-Commerce Cards' },
-  { id: 'news', label: 'News Feed' },
-  { id: 'diagnostics', label: 'Exam Gates (Diag)' },
-  { id: 'distill', label: 'DOM Distill' },
-  { id: 'jinja2', label: 'Emit Jinja2' },
-  { id: 'xsel2', label: 'Export xsel2' },
-];
+const quickPills = PRESETS.filter((p) => p.quickPill);
+const presetGroups = getPresetGroups();
 ---
 
 <div
   class:list={['eidos-pg', 'not-content', { 'eidos-pg--full': fullPage, 'eidos-pg--compact': compact }]}
   data-base-url={baseUrl}
   data-initial-preset={initialPreset}
+  data-full-page={fullPage ? 'true' : 'false'}
 >
   <div class="eidos-pg__toolbar">
     <div class="eidos-pg__toolbar-left">
-      <div class="eidos-pg__pills" role="group" aria-label="Playground presets">
+      <div class="eidos-pg__pills" role="group" aria-label="Quick presets">
         {
-          PRESET_LABELS.map((p) => (
+          quickPills.map((p) => (
             <button
               type="button"
               class="eidos-pg__pill"
@@ -41,12 +38,33 @@ const PRESET_LABELS = [
           ))
         }
       </div>
+
+      <label class="eidos-pg__check">
+        <span>All Examples:</span>
+        <select data-role="preset-select" class="eidos-pg__select" aria-label="All playground examples">
+          {
+            presetGroups.map((g) => (
+              <optgroup label={g.group}>
+                {g.items.map((p) => (
+                  <option value={p.id} selected={p.id === initialPreset}>
+                    {p.label}
+                  </option>
+                ))}
+              </optgroup>
+            ))
+          }
+        </select>
+      </label>
+
       <label class="eidos-pg__check">
         <span>Action:</span>
         <select data-role="action" class="eidos-pg__select" aria-label="Eidos operation">
           <option value="extract">Fit + Extract JSON</option>
           <option value="diagnostics">Fit + Extract (Diagnostics)</option>
           <option value="rules">Fit + Save rules.json</option>
+          <option value="schema-json">Export JSON Schema</option>
+          <option value="schema-pydantic">Export Pydantic v2</option>
+          <option value="schema-ts">Export TypeScript</option>
           <option value="jinja2">Fit + Emit Jinja2</option>
           <option value="mustache">Fit + Emit Mustache</option>
           <option value="xsel2">Fit + Export xsel2 DSL</option>
@@ -54,17 +72,132 @@ const PRESET_LABELS = [
           <option value="distill-html">Distill (HTML)</option>
         </select>
       </label>
-      <label class="eidos-pg__check">
-        <input type="checkbox" data-role="fullpage" />
-        <span>Iterative Full-Page</span>
-      </label>
+
+      <div class="eidos-pg__chips" role="group" aria-label="Toggle advanced panels">
+        <button type="button" class="eidos-pg__chip" data-role="toggle-panel" data-panel="config" aria-pressed="false">
+          + Config
+        </button>
+        <button type="button" class="eidos-pg__chip" data-role="toggle-panel" data-panel="extraHtml" aria-pressed="false">
+          + Batch/Test HTML
+        </button>
+        <button type="button" class="eidos-pg__chip" data-role="toggle-panel" data-panel="css" aria-pressed="false">
+          + CSS
+        </button>
+        <button type="button" class="eidos-pg__chip" data-role="toggle-panel" data-panel="bind" aria-pressed="false">
+          + Bind Slots
+        </button>
+      </div>
     </div>
+
     <div class="eidos-pg__toolbar-right">
       <span class="eidos-pg__status" data-role="status">WASM: Ready</span>
       <button type="button" class="eidos-pg__btn" data-role="run">
         Run in WASM
       </button>
     </div>
+  </div>
+
+  <!-- Prepended Advanced Config Panel -->
+  <div class="eidos-pg__adv" data-role="panel-config" hidden>
+    <div class="eidos-pg__adv-row">
+      <label class="eidos-pg__field">
+        <span>Fit Mode</span>
+        <select data-cfg="fitMode" class="eidos-pg__select">
+          <option value="0">auto</option>
+          <option value="1">list</option>
+          <option value="2">page</option>
+          <option value="3">hybrid</option>
+        </select>
+      </label>
+      <label class="eidos-pg__field">
+        <span>Top-K Regions</span>
+        <input type="number" data-cfg="topKRegions" min="1" max="16" step="1" value="1" class="eidos-pg__num" />
+      </label>
+      <label class="eidos-pg__field">
+        <span>Sim Threshold</span>
+        <input type="number" data-cfg="similarityThreshold" min="0" max="1" step="0.05" value="0.65" class="eidos-pg__num" />
+      </label>
+      <label class="eidos-pg__field">
+        <span>SimHash Bits</span>
+        <input type="number" data-cfg="simhashMaxHamming" min="0" max="64" step="1" value="12" class="eidos-pg__num" />
+      </label>
+      <label class="eidos-pg__field">
+        <span>Min Entropy</span>
+        <input type="number" data-cfg="minSlotEntropy" min="0" max="5" step="0.05" value="0.0" class="eidos-pg__num" />
+      </label>
+      <label class="eidos-pg__field eidos-pg__field--wide">
+        <span>Base URL</span>
+        <input type="text" data-ext="baseUrl" placeholder="https://example.com/page" class="eidos-pg__text" />
+      </label>
+    </div>
+
+    <div class="eidos-pg__adv-row">
+      <label class="eidos-pg__check">
+        <input type="checkbox" data-cfg="ignoreHashedClasses" checked />
+        <span>Ignore Hashed Classes</span>
+      </label>
+      <label class="eidos-pg__check">
+        <input type="checkbox" data-cfg="enableIterativeFullPage" />
+        <span>Iterative Full-Page</span>
+      </label>
+      <label class="eidos-pg__check">
+        <input type="checkbox" data-cfg="enableCssCanonicalization" />
+        <span>CSS Canonicalization</span>
+      </label>
+      <label class="eidos-pg__check">
+        <input type="checkbox" data-cfg="keepAllAttrs" />
+        <span>Keep All Attrs</span>
+      </label>
+      <label class="eidos-pg__check">
+        <input type="checkbox" data-cfg="deduplicateTextMirrorAttrs" checked />
+        <span>Dedup Mirror Attrs</span>
+      </label>
+      <label class="eidos-pg__check">
+        <input type="checkbox" data-ext="normalizeValues" />
+        <span>Normalize Values</span>
+      </label>
+    </div>
+
+    <div class="eidos-pg__adv-row">
+      <label class="eidos-pg__field eidos-pg__field--wide">
+        <span>Wanted Seeds (comma-separated)</span>
+        <input type="text" data-seed="wanted" placeholder="e.g. KVM Switch 4K, $89.00" class="eidos-pg__text" />
+      </label>
+      <label class="eidos-pg__field eidos-pg__field--wide">
+        <span>Labeled Seeds (JSON)</span>
+        <input type="text" data-seed="labeled" placeholder='[{"slotName":"price","values":["$89.00"]}]' class="eidos-pg__text" />
+      </label>
+      <label class="eidos-pg__field">
+        <span>Min Fill Rate</span>
+        <input type="number" data-diag="minRequiredFillRate" min="0" max="1" step="0.05" value="0.9" class="eidos-pg__num" />
+      </label>
+      <label class="eidos-pg__field">
+        <span>Min Type Conf</span>
+        <input type="number" data-diag="minTypeConformance" min="0" max="1" step="0.05" value="0.8" class="eidos-pg__num" />
+      </label>
+      <label class="eidos-pg__field">
+        <span>Min Records</span>
+        <input type="number" data-diag="minRecordCount" min="0" max="100" step="1" value="1" class="eidos-pg__num" />
+      </label>
+      <label class="eidos-pg__field">
+        <span>Max Drop Ratio</span>
+        <input type="number" data-diag="maxCardinalityDropRatio" min="0" max="1" step="0.05" value="0.0" class="eidos-pg__num" />
+      </label>
+    </div>
+
+    <details class="eidos-pg__algos">
+      <summary>Algorithm Pipeline Toggles</summary>
+      <div class="eidos-pg__adv-row">
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableWrapperContraction" checked /><span>Wrapper Contraction</span></label>
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableDbscanClustering" checked /><span>DBSCAN Clustering</span></label>
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableTokenLcs" checked /><span>Token LCS</span></label>
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enablePartialTreeAlignment" checked /><span>Partial Tree Alignment</span></label>
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableMinhashLsh" checked /><span>MinHash LSH</span></label>
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableWeightedStm" checked /><span>Weighted STM</span></label>
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableLandmarkAnchoring" checked /><span>Landmark Anchoring</span></label>
+        <label class="eidos-pg__check"><input type="checkbox" data-cfg="enableContextPropagation" checked /><span>Context Propagation</span></label>
+      </div>
+    </details>
   </div>
 
   <div class="eidos-pg__cli">
@@ -80,6 +213,7 @@ const PRESET_LABELS = [
     />
   </div>
 
+  <!-- Maintained 3-Pane Grid -->
   <div class="eidos-pg__grid">
     <div class="eidos-pg__pane">
       <div class="eidos-pg__pane-head">
@@ -103,133 +237,86 @@ const PRESET_LABELS = [
       <div class="eidos-pg__cm" data-role="out"></div>
     </div>
   </div>
-</div>
 
-<style>
-  .eidos-pg__select {
-    font-size: 0.78rem;
-    padding: 0.2rem 0.45rem;
-    border-radius: 0.35rem;
-    border: 1px solid var(--sl-color-gray-5);
-    background: var(--sl-color-bg);
-    color: var(--sl-color-text);
-  }
-</style>
+  <!-- Appended Secondary Panels -->
+  <div class="eidos-pg__extra-grid" data-role="extra-grid" hidden>
+    <div class="eidos-pg__pane eidos-pg__pane--extra" data-role="panel-extraHtml" hidden>
+      <div class="eidos-pg__pane-head">
+        <span>Batch / Test HTML (<code>doc2.html</code>)</span>
+      </div>
+      <div class="eidos-pg__cm" data-role="extraHtml"></div>
+    </div>
+
+    <div class="eidos-pg__pane eidos-pg__pane--extra" data-role="panel-css" hidden>
+      <div class="eidos-pg__pane-head">
+        <span>External CSS (<code>styles.css</code>)</span>
+      </div>
+      <div class="eidos-pg__cm" data-role="css"></div>
+    </div>
+
+    <div class="eidos-pg__pane eidos-pg__pane--extra" data-role="panel-bind" hidden>
+      <div class="eidos-pg__pane-head">
+        <span>Slot Binding (<code>bind.json</code>)</span>
+      </div>
+      <div class="eidos-pg__cm" data-role="bind"></div>
+    </div>
+  </div>
+</div>
 
 <script>
   import { createEidosPlaygroundEditors, type EidosPlaygroundEditors } from './eidos-codemirror';
+  import { DOC_SEPARATOR, PRESET_MAP } from './eidos-presets';
 
-  interface PresetSpec {
+  const FIT_MODES = ['auto', 'list', 'page', 'hybrid'];
+
+  function cliForState(opts: {
     action: string;
+    fitMode: number;
+    topK: number;
     fullPage: boolean;
-    html: string;
-    context: string;
-  }
+    hasCss: boolean;
+    hasBind: boolean;
+    normalize: boolean;
+    baseUrl: string;
+    hasExtra: boolean;
+  }): string {
+    const flags: string[] = [];
+    if (opts.fitMode > 0) flags.push(`--mode ${FIT_MODES[opts.fitMode]}`);
+    if (opts.topK > 1) flags.push(`--top-k ${opts.topK}`);
+    if (opts.fullPage) flags.push('--iterative-full-page');
+    if (opts.hasCss) flags.push('--css styles.css');
+    const fitInputs = opts.hasExtra && opts.fitMode === 2 ? 'doc1.html doc2.html doc3.html' : 'input.html';
+    const fitCmd = `eidos fit ${fitInputs}${flags.length ? ' ' + flags.join(' ') : ''} -o rules.json`;
+    const bindCmd = opts.hasBind ? ' && eidos bind --model rules.json --map bind.json -o rules.json' : '';
+    const testTarget = opts.hasExtra && opts.fitMode !== 2 ? 'test.html' : 'input.html';
+    const normFlags =
+      (opts.normalize ? ' --normalize' : '') + (opts.baseUrl ? ` --base-url "${opts.baseUrl}"` : '');
 
-  const ECOMMERCE_HTML = `<section class="catalog-grid">
-  <article class="product-card _css_9a2f">
-    <h3 class="title">Mechanical Keyboard Pro</h3>
-    <span class="price">$149.99</span>
-    <span class="badge">In Stock</span>
-    <a class="link" href="/products/mk-pro">Details</a>
-  </article>
-  <article class="product-card _css_4b1c">
-    <h3 class="title">USB-C Multiport Hub</h3>
-    <span class="price">$49.00</span>
-    <span class="badge">In Stock</span>
-    <a class="link" href="/products/usbc-hub">Details</a>
-  </article>
-  <article class="product-card _css_8e3d">
-    <h3 class="title">4K Ultrawide Monitor</h3>
-    <span class="price">$599.00</span>
-    <span class="badge">Low Stock</span>
-    <a class="link" href="/products/4k-monitor">Details</a>
-  </article>
-</section>`;
-
-  const NEWS_HTML = `<main class="feed">
-  <div class="story">
-    <a class="headline" href="/post/eidos-v01">Eidos Induces Schemas Without LLMs</a>
-    <time datetime="2026-12-10">2026-12-10</time>
-    <span class="author">Systems Team</span>
-  </div>
-  <div class="story">
-    <a class="headline" href="/post/flatdom-arena">Inside the FlatDOM Arena</a>
-    <time datetime="2026-12-12">2026-12-12</time>
-    <span class="author">Core Engineering</span>
-  </div>
-  <div class="story">
-    <a class="headline" href="/post/stm-alignment">Simple Tree Matching at Scale</a>
-    <time datetime="2026-12-15">2026-12-15</time>
-    <span class="author">Research Group</span>
-  </div>
-</main>`;
-
-  const DEFAULT_CONTEXT = `{
-  "ignore_hashed_classes": true,
-  "min_slot_entropy": 0.0
-}`;
-
-  const PRESETS: Record<string, PresetSpec> = {
-    ecommerce: {
-      action: 'extract',
-      fullPage: false,
-      html: ECOMMERCE_HTML,
-      context: DEFAULT_CONTEXT,
-    },
-    news: {
-      action: 'extract',
-      fullPage: false,
-      html: NEWS_HTML,
-      context: DEFAULT_CONTEXT,
-    },
-    diagnostics: {
-      action: 'diagnostics',
-      fullPage: false,
-      html: ECOMMERCE_HTML,
-      context: DEFAULT_CONTEXT,
-    },
-    distill: {
-      action: 'distill-json',
-      fullPage: false,
-      html: ECOMMERCE_HTML,
-      context: DEFAULT_CONTEXT,
-    },
-    jinja2: {
-      action: 'jinja2',
-      fullPage: false,
-      html: ECOMMERCE_HTML,
-      context: DEFAULT_CONTEXT,
-    },
-    xsel2: {
-      action: 'xsel2',
-      fullPage: false,
-      html: ECOMMERCE_HTML,
-      context: DEFAULT_CONTEXT,
-    },
-  };
-
-  function cliForAction(action: string, fullPage: boolean): string {
-    const fpFlag = fullPage ? ' --iterative-full-page' : '';
-    switch (action) {
+    switch (opts.action) {
       case 'extract':
-        return `eidos fit input.html${fpFlag} -o rules.json && eidos extract --model rules.json input.html`;
+        return `${fitCmd}${bindCmd} && eidos extract --model rules.json${normFlags} ${testTarget}`;
       case 'diagnostics':
-        return `eidos fit input.html${fpFlag} -o rules.json && eidos extract --model rules.json --diagnostics input.html`;
+        return `${fitCmd}${bindCmd} && eidos extract --model rules.json --diagnostics${normFlags} ${testTarget}`;
       case 'rules':
-        return `eidos fit input.html${fpFlag} -o rules.json && cat rules.json`;
+        return `${fitCmd}${bindCmd} && cat rules.json`;
+      case 'schema-json':
+        return `${fitCmd}${bindCmd} && eidos export-schema --model rules.json --format json-schema`;
+      case 'schema-pydantic':
+        return `${fitCmd}${bindCmd} && eidos export-schema --model rules.json --format pydantic`;
+      case 'schema-ts':
+        return `${fitCmd}${bindCmd} && eidos export-schema --model rules.json --format typescript`;
       case 'jinja2':
-        return `eidos fit input.html${fpFlag} -o rules.json && eidos template --model rules.json --dialect jinja2`;
+        return `${fitCmd}${bindCmd} && eidos template --model rules.json --dialect jinja2`;
       case 'mustache':
-        return `eidos fit input.html${fpFlag} -o rules.json && eidos template --model rules.json --dialect mustache`;
+        return `${fitCmd}${bindCmd} && eidos template --model rules.json --dialect mustache`;
       case 'xsel2':
-        return `eidos fit input.html${fpFlag} -o rules.json && eidos export-xsel2 --model rules.json`;
+        return `${fitCmd}${bindCmd} && eidos export-xsel2 --model rules.json`;
       case 'distill-json':
-        return `eidos distill input.html --format json`;
+        return `eidos distill input.html${opts.hasCss ? ' --css styles.css' : ''} --format json`;
       case 'distill-html':
-        return `eidos distill input.html --format html`;
+        return `eidos distill input.html${opts.hasCss ? ' --css styles.css' : ''} --format html`;
       default:
-        return `eidos fit input.html -o rules.json`;
+        return fitCmd;
     }
   }
 
@@ -276,33 +363,129 @@ const PRESET_LABELS = [
     const htmlHost = root.querySelector('[data-role="html"]') as HTMLElement;
     const ctxHost = root.querySelector('[data-role="ctx"]') as HTMLElement;
     const outHost = root.querySelector('[data-role="out"]') as HTMLElement;
+    const extraHtmlHost = root.querySelector('[data-role="extraHtml"]') as HTMLElement;
+    const cssHost = root.querySelector('[data-role="css"]') as HTMLElement;
+    const bindHost = root.querySelector('[data-role="bind"]') as HTMLElement;
+
     const actionSelect = root.querySelector('[data-role="action"]') as HTMLSelectElement;
-    const fullPageCheck = root.querySelector('[data-role="fullpage"]') as HTMLInputElement;
+    const presetSelect = root.querySelector('[data-role="preset-select"]') as HTMLSelectElement;
     const cmdInput = root.querySelector('[data-role="cmd"]') as HTMLInputElement;
     const statusEl = root.querySelector('[data-role="status"]') as HTMLElement;
     const timingEl = root.querySelector('[data-role="timing"]') as HTMLElement;
     const runBtn = root.querySelector('[data-role="run"]') as HTMLButtonElement;
     const presetBtns = root.querySelectorAll('[data-role="preset-btn"]');
+    const panelBtns = root.querySelectorAll('[data-role="toggle-panel"]');
+
+    const extraGrid = root.querySelector('[data-role="extra-grid"]') as HTMLElement;
+    const panelEls: Record<string, HTMLElement> = {
+      config: root.querySelector('[data-role="panel-config"]') as HTMLElement,
+      extraHtml: root.querySelector('[data-role="panel-extraHtml"]') as HTMLElement,
+      css: root.querySelector('[data-role="panel-css"]') as HTMLElement,
+      bind: root.querySelector('[data-role="panel-bind"]') as HTMLElement,
+    };
+
+    const panelState: Record<string, boolean> = {
+      config: false,
+      extraHtml: false,
+      css: false,
+      bind: false,
+    };
+
+    const syncPanels = () => {
+      for (const [k, el] of Object.entries(panelEls)) {
+        if (el) el.hidden = !panelState[k];
+      }
+      panelBtns.forEach((btn) => {
+        const key = (btn as HTMLElement).dataset.panel || '';
+        btn.setAttribute('aria-pressed', panelState[key] ? 'true' : 'false');
+      });
+      extraGrid.hidden = !(panelState.extraHtml || panelState.css || panelState.bind);
+    };
+
+    const cfgEl = (name: string) => root.querySelector(`[data-cfg="${name}"]`) as HTMLInputElement | HTMLSelectElement;
+    const extEl = (name: string) => root.querySelector(`[data-ext="${name}"]`) as HTMLInputElement;
+    const diagEl = (name: string) => root.querySelector(`[data-diag="${name}"]`) as HTMLInputElement;
+    const seedEl = (name: string) => root.querySelector(`[data-seed="${name}"]`) as HTMLInputElement;
 
     let mod: any = null;
     let editors: EidosPlaygroundEditors;
 
+    const readUiConfig = () => {
+      const fitMode = parseInt(cfgEl('fitMode').value, 10) || 0;
+      const topKRegions = Math.max(1, parseInt(cfgEl('topKRegions').value, 10) || 1);
+      const normalizeValues = extEl('normalizeValues').checked;
+      const baseUrlVal = extEl('baseUrl').value.trim();
+      const enableIterativeFullPage = (cfgEl('enableIterativeFullPage') as HTMLInputElement).checked;
+      const enableCssCanonicalization = (cfgEl('enableCssCanonicalization') as HTMLInputElement).checked;
+      return {
+        fitMode,
+        topKRegions,
+        similarityThreshold: parseFloat(cfgEl('similarityThreshold').value) || 0.65,
+        simhashMaxHamming: parseInt(cfgEl('simhashMaxHamming').value, 10) || 12,
+        minSlotEntropy: parseFloat(cfgEl('minSlotEntropy').value) || 0.0,
+        ignoreHashedClasses: (cfgEl('ignoreHashedClasses') as HTMLInputElement).checked,
+        keepAllAttrs: (cfgEl('keepAllAttrs') as HTMLInputElement).checked,
+        deduplicateTextMirrorAttrs: (cfgEl('deduplicateTextMirrorAttrs') as HTMLInputElement).checked,
+        enableCssCanonicalization,
+        enableIterativeFullPage,
+        enableWrapperContraction: (cfgEl('enableWrapperContraction') as HTMLInputElement).checked,
+        enableDbscanClustering: (cfgEl('enableDbscanClustering') as HTMLInputElement).checked,
+        enableTokenLcs: (cfgEl('enableTokenLcs') as HTMLInputElement).checked,
+        enablePartialTreeAlignment: (cfgEl('enablePartialTreeAlignment') as HTMLInputElement).checked,
+        enableMinhashLsh: (cfgEl('enableMinhashLsh') as HTMLInputElement).checked,
+        enableWeightedStm: (cfgEl('enableWeightedStm') as HTMLInputElement).checked,
+        enableLandmarkAnchoring: (cfgEl('enableLandmarkAnchoring') as HTMLInputElement).checked,
+        enableContextPropagation: (cfgEl('enableContextPropagation') as HTMLInputElement).checked,
+        normalizeValues,
+        baseUrlVal,
+        diag: {
+          minRequiredFillRate: parseFloat(diagEl('minRequiredFillRate').value) || 0.9,
+          minTypeConformance: parseFloat(diagEl('minTypeConformance').value) || 0.8,
+          maxSimhashHamming: 0,
+          minRecordCount: parseInt(diagEl('minRecordCount').value, 10) || 1,
+          maxCardinalityDropRatio: parseFloat(diagEl('maxCardinalityDropRatio').value) || 0.0,
+        },
+      };
+    };
+
     const updateCli = () => {
-      cmdInput.value = cliForAction(actionSelect.value, fullPageCheck.checked);
+      const ui = readUiConfig();
+      const hasCss = panelState.css && editors.getCss().trim().length > 0;
+      const hasBind = panelState.bind && editors.getBindJson().trim().length > 0;
+      const hasExtra = panelState.extraHtml && editors.getExtraHtml().trim().length > 0;
+      cmdInput.value = cliForState({
+        action: actionSelect.value,
+        fitMode: ui.fitMode,
+        topK: ui.topKRegions,
+        fullPage: ui.enableIterativeFullPage,
+        hasCss: hasCss || ui.enableCssCanonicalization,
+        hasBind,
+        normalize: ui.normalizeValues,
+        baseUrl: ui.baseUrlVal,
+        hasExtra,
+      });
     };
 
     const run = () => {
       if (!mod) return;
       const htmlText = editors.getHtml();
       const ctxText = editors.getContext().trim();
+      const extraText = editors.getExtraHtml().trim();
+      const cssText = editors.getCss().trim();
+      const bindText = editors.getBindJson().trim();
       const action = actionSelect.value;
-      const fullPage = fullPageCheck.checked;
+      const ui = readUiConfig();
       updateCli();
 
       const t0 = performance.now();
       let ctx: any = null;
       let docs: any = null;
+      let cssList: any = null;
+      let wantedList: any = null;
+      let labeledList: any = null;
       let model: any = null;
+      let boundModel: any = null;
+
       try {
         ctx = new mod.EidosContext();
         if (ctxText && ctxText !== '{}') {
@@ -312,9 +495,16 @@ const PRESET_LABELS = [
           }
         }
 
+        cssList = new mod.StringList();
+        if (cssText) {
+          cssList.push_back(cssText);
+        }
+
         if (action === 'distill-json' || action === 'distill-html') {
           const fmt = action === 'distill-json' ? 'json' : 'html';
-          const out = mod.distillHtmlWithContext(htmlText, fmt, ctx);
+          const out = cssText
+            ? mod.distillHtmlWithCss(htmlText, fmt, cssList, ui.enableCssCanonicalization, ctx)
+            : mod.distillHtmlWithContext(htmlText, fmt, ctx);
           const elapsed = (performance.now() - t0).toFixed(2);
           timingEl.textContent = `${elapsed} ms`;
           editors.setOutput(
@@ -327,26 +517,103 @@ const PRESET_LABELS = [
 
         docs = new mod.StringList();
         docs.push_back(htmlText);
-        model = fullPage
-          ? mod.fitHtmlBatchFullPage(docs, true, ctx)
-          : mod.fitHtmlBatchWithContext(docs, ctx);
+        const isMultiDocFit = ui.fitMode === 2 && extraText.length > 0;
+        if (isMultiDocFit) {
+          for (const part of extraText.split(DOC_SEPARATOR)) {
+            const trimmed = part.trim();
+            if (trimmed) docs.push_back(trimmed);
+          }
+        }
+
+        wantedList = new mod.StringList();
+        const wantedRaw = seedEl('wanted').value.trim();
+        if (wantedRaw) {
+          for (const s of wantedRaw.split(',')) {
+            const t = s.trim();
+            if (t) wantedList.push_back(t);
+          }
+        }
+
+        labeledList = new mod.LabeledSeedList();
+        const labeledRaw = seedEl('labeled').value.trim();
+        if (labeledRaw) {
+          const parsed = JSON.parse(labeledRaw);
+          if (Array.isArray(parsed)) {
+            for (const entry of parsed) {
+              if (!entry?.slotName || !Array.isArray(entry.values)) continue;
+              const vals = new mod.StringList();
+              for (const v of entry.values) vals.push_back(String(v));
+              labeledList.push_back({ slotName: String(entry.slotName), values: vals });
+              vals.delete();
+            }
+          }
+        }
+
+        const fitCfg = Object.assign(mod.defaultFitConfig(), {
+          similarityThreshold: ui.similarityThreshold,
+          simhashMaxHamming: ui.simhashMaxHamming,
+          ignoreHashedClasses: ui.ignoreHashedClasses,
+          minSlotEntropy: ui.minSlotEntropy,
+          enableWrapperContraction: ui.enableWrapperContraction,
+          enableDbscanClustering: ui.enableDbscanClustering,
+          enableTokenLcs: ui.enableTokenLcs,
+          enablePartialTreeAlignment: ui.enablePartialTreeAlignment,
+          enableMinhashLsh: ui.enableMinhashLsh,
+          enableWeightedStm: ui.enableWeightedStm,
+          enableLandmarkAnchoring: ui.enableLandmarkAnchoring,
+          enableContextPropagation: ui.enableContextPropagation,
+          fitMode: ui.fitMode,
+          topKRegions: ui.topKRegions,
+          keepAllAttrs: ui.keepAllAttrs,
+          enableCssCanonicalization: ui.enableCssCanonicalization || cssText.length > 0,
+          enableIterativeFullPage: ui.enableIterativeFullPage,
+          deduplicateTextMirrorAttrs: ui.deduplicateTextMirrorAttrs,
+        });
+
+        model = mod.fitHtmlBatchConfigured(docs, cssList, fitCfg, wantedList, labeledList, ctx);
+        let activeModel = model;
+        if (bindText && panelState.bind) {
+          boundModel = model.bindSlots(bindText);
+          activeModel = boundModel;
+        }
+
+        const targetHtml = !isMultiDocFit && extraText.length > 0 ? extraText : htmlText;
 
         let result = '';
         let outMode: 'json' | 'html' | 'text' = 'json';
         if (action === 'extract') {
-          result = prettyJson(model.extractHtmlJson(htmlText));
+          result = prettyJson(
+            activeModel.extractHtmlWithOptions(targetHtml, cssList, ui.normalizeValues, ui.baseUrlVal)
+          );
         } else if (action === 'diagnostics') {
-          result = prettyJson(model.extractHtmlWithDiagnostics(htmlText));
+          const diagCfg = Object.assign(mod.defaultDiagConfig(), ui.diag);
+          result = prettyJson(
+            activeModel.extractHtmlWithDiagOptions(
+              targetHtml,
+              cssList,
+              ui.normalizeValues,
+              ui.baseUrlVal,
+              diagCfg
+            )
+          );
         } else if (action === 'rules') {
-          result = prettyJson(model.saveRulesJson());
+          result = prettyJson(activeModel.saveRulesJson());
+        } else if (action === 'schema-json') {
+          result = prettyJson(activeModel.exportSchema(0));
+        } else if (action === 'schema-pydantic') {
+          result = activeModel.exportSchema(1);
+          outMode = 'text';
+        } else if (action === 'schema-ts') {
+          result = activeModel.exportSchema(2);
+          outMode = 'text';
         } else if (action === 'jinja2') {
-          result = model.emitTemplate(0);
+          result = activeModel.emitTemplate(0);
           outMode = 'html';
         } else if (action === 'mustache') {
-          result = model.emitTemplate(1);
+          result = activeModel.emitTemplate(1);
           outMode = 'html';
         } else if (action === 'xsel2') {
-          result = model.exportXsel2Spec();
+          result = activeModel.exportXsel2Spec();
           outMode = 'text';
         }
 
@@ -357,23 +624,82 @@ const PRESET_LABELS = [
         timingEl.textContent = '';
         editors.setOutput(`Error: ${err?.message || String(err)}`, 'text', true);
       } finally {
+        boundModel?.delete?.();
         model?.delete?.();
+        labeledList?.delete?.();
+        wantedList?.delete?.();
+        cssList?.delete?.();
         docs?.delete?.();
         ctx?.delete?.();
       }
     };
 
-    editors = createEidosPlaygroundEditors(htmlHost, ctxHost, outHost, run);
+    editors = createEidosPlaygroundEditors(
+      {
+        html: htmlHost,
+        ctx: ctxHost,
+        out: outHost,
+        extraHtml: extraHtmlHost,
+        css: cssHost,
+        bind: bindHost,
+      },
+      run
+    );
 
     const applyPreset = (id: string) => {
-      const p = PRESETS[id] || PRESETS.ecommerce;
+      const p = PRESET_MAP[id] || PRESET_MAP.ecommerce;
       presetBtns.forEach((b) =>
-        b.setAttribute('aria-pressed', (b as HTMLElement).dataset.preset === id ? 'true' : 'false')
+        b.setAttribute('aria-pressed', (b as HTMLElement).dataset.preset === p.id ? 'true' : 'false')
       );
+      presetSelect.value = p.id;
       actionSelect.value = p.action;
-      fullPageCheck.checked = p.fullPage;
+
+      // Reset config inputs to defaults, then apply preset overrides
+      const fc = p.fitConfig || {};
+      cfgEl('fitMode').value = String(fc.fitMode ?? 0);
+      cfgEl('topKRegions').value = String(fc.topKRegions ?? 1);
+      cfgEl('similarityThreshold').value = String(fc.similarityThreshold ?? 0.65);
+      cfgEl('simhashMaxHamming').value = String(fc.simhashMaxHamming ?? 12);
+      cfgEl('minSlotEntropy').value = String(fc.minSlotEntropy ?? 0.0);
+      (cfgEl('ignoreHashedClasses') as HTMLInputElement).checked = fc.ignoreHashedClasses ?? true;
+      (cfgEl('enableIterativeFullPage') as HTMLInputElement).checked = fc.enableIterativeFullPage ?? false;
+      (cfgEl('enableCssCanonicalization') as HTMLInputElement).checked = fc.enableCssCanonicalization ?? false;
+      (cfgEl('keepAllAttrs') as HTMLInputElement).checked = fc.keepAllAttrs ?? false;
+      (cfgEl('deduplicateTextMirrorAttrs') as HTMLInputElement).checked = fc.deduplicateTextMirrorAttrs ?? true;
+      (cfgEl('enableWrapperContraction') as HTMLInputElement).checked = fc.enableWrapperContraction ?? true;
+      (cfgEl('enableDbscanClustering') as HTMLInputElement).checked = fc.enableDbscanClustering ?? true;
+      (cfgEl('enableTokenLcs') as HTMLInputElement).checked = fc.enableTokenLcs ?? true;
+      (cfgEl('enablePartialTreeAlignment') as HTMLInputElement).checked = fc.enablePartialTreeAlignment ?? true;
+      (cfgEl('enableMinhashLsh') as HTMLInputElement).checked = fc.enableMinhashLsh ?? true;
+      (cfgEl('enableWeightedStm') as HTMLInputElement).checked = fc.enableWeightedStm ?? true;
+      (cfgEl('enableLandmarkAnchoring') as HTMLInputElement).checked = fc.enableLandmarkAnchoring ?? true;
+      (cfgEl('enableContextPropagation') as HTMLInputElement).checked = fc.enableContextPropagation ?? true;
+
+      const eo = p.extractOptions || {};
+      extEl('normalizeValues').checked = eo.normalizeValues ?? false;
+      extEl('baseUrl').value = eo.baseUrl ?? '';
+
+      const dc = p.diagConfig || {};
+      diagEl('minRequiredFillRate').value = String(dc.minRequiredFillRate ?? 0.9);
+      diagEl('minTypeConformance').value = String(dc.minTypeConformance ?? 0.8);
+      diagEl('minRecordCount').value = String(dc.minRecordCount ?? 1);
+      diagEl('maxCardinalityDropRatio').value = String(dc.maxCardinalityDropRatio ?? 0.0);
+
+      seedEl('wanted').value = (p.wantedSeeds || []).join(', ');
+      seedEl('labeled').value = p.labeledSeeds ? JSON.stringify(p.labeledSeeds) : '';
+
       editors.setHtml(p.html);
       editors.setContext(p.context);
+      editors.setExtraHtml(p.extraHtml || '');
+      editors.setCss(p.css || '');
+      editors.setBindJson(p.bindJson || '');
+
+      panelState.config = Boolean(p.showPanels?.config);
+      panelState.extraHtml = Boolean(p.showPanels?.extraHtml);
+      panelState.css = Boolean(p.showPanels?.css);
+      panelState.bind = Boolean(p.showPanels?.bind);
+      syncPanels();
+
       updateCli();
       if (mod) run();
     };
@@ -381,13 +707,27 @@ const PRESET_LABELS = [
     presetBtns.forEach((btn) => {
       btn.addEventListener('click', () => applyPreset((btn as HTMLElement).dataset.preset || 'ecommerce'));
     });
+    presetSelect.addEventListener('change', () => applyPreset(presetSelect.value));
+    panelBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = (btn as HTMLElement).dataset.panel || '';
+        if (key in panelState) {
+          panelState[key] = !panelState[key];
+          syncPanels();
+          updateCli();
+        }
+      });
+    });
+
     actionSelect.addEventListener('change', () => {
       updateCli();
       if (mod) run();
     });
-    fullPageCheck.addEventListener('change', () => {
-      updateCli();
-      if (mod) run();
+    root.querySelectorAll('[data-cfg], [data-ext], [data-diag], [data-seed]').forEach((el) => {
+      el.addEventListener('change', () => {
+        updateCli();
+        if (mod) run();
+      });
     });
     runBtn.addEventListener('click', run);
 

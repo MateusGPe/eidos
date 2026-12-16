@@ -57,13 +57,24 @@ export interface EidosPlaygroundEditors {
   setHtml: (v: string) => void;
   getContext: () => string;
   setContext: (v: string) => void;
+  getExtraHtml: () => string;
+  setExtraHtml: (v: string) => void;
+  getCss: () => string;
+  setCss: (v: string) => void;
+  getBindJson: () => string;
+  setBindJson: (v: string) => void;
   setOutput: (v: string, mode?: 'json' | 'html' | 'text', isError?: boolean) => void;
 }
 
 export function createEidosPlaygroundEditors(
-  htmlHost: HTMLElement,
-  ctxHost: HTMLElement,
-  outHost: HTMLElement,
+  hosts: {
+    html: HTMLElement;
+    ctx: HTMLElement;
+    out: HTMLElement;
+    extraHtml?: HTMLElement | null;
+    css?: HTMLElement | null;
+    bind?: HTMLElement | null;
+  },
   onRun: () => void
 ): EidosPlaygroundEditors {
   const themeCompartment = new Compartment();
@@ -81,36 +92,29 @@ export function createEidosPlaygroundEditors(
     },
   ]);
 
-  const htmlView = new EditorView({
-    parent: htmlHost,
-    state: EditorState.create({
-      doc: '',
-      extensions: [
-        basicSetup,
-        html(),
-        runKeymap,
-        sharedLayoutTheme,
-        themeCompartment.of(currentThemeExt()),
-      ],
-    }),
-  });
+  const makeEditable = (parent: HTMLElement, doc: string, langExt: any[]) =>
+    new EditorView({
+      parent,
+      state: EditorState.create({
+        doc,
+        extensions: [
+          basicSetup,
+          ...langExt,
+          runKeymap,
+          sharedLayoutTheme,
+          themeCompartment.of(currentThemeExt()),
+        ],
+      }),
+    });
 
-  const ctxView = new EditorView({
-    parent: ctxHost,
-    state: EditorState.create({
-      doc: '{}',
-      extensions: [
-        basicSetup,
-        json(),
-        runKeymap,
-        sharedLayoutTheme,
-        themeCompartment.of(currentThemeExt()),
-      ],
-    }),
-  });
+  const htmlView = makeEditable(hosts.html, '', [html()]);
+  const ctxView = makeEditable(hosts.ctx, '{}', [json()]);
+  const extraHtmlView = hosts.extraHtml ? makeEditable(hosts.extraHtml, '', [html()]) : null;
+  const cssView = hosts.css ? makeEditable(hosts.css, '', []) : null;
+  const bindView = hosts.bind ? makeEditable(hosts.bind, '', [json()]) : null;
 
   const outView = new EditorView({
-    parent: outHost,
+    parent: hosts.out,
     state: EditorState.create({
       doc: 'Loading eidos_wasm.wasm...',
       extensions: [
@@ -124,9 +128,13 @@ export function createEidosPlaygroundEditors(
     }),
   });
 
+  const allViews = [htmlView, ctxView, outView, extraHtmlView, cssView, bindView].filter(
+    (v): v is EditorView => v !== null
+  );
+
   const observer = new MutationObserver(() => {
     const ext = currentThemeExt();
-    for (const view of [htmlView, ctxView, outView]) {
+    for (const view of allViews) {
       view.dispatch({ effects: themeCompartment.reconfigure(ext) });
     }
   });
@@ -135,7 +143,8 @@ export function createEidosPlaygroundEditors(
     attributeFilter: ['data-theme'],
   });
 
-  const replaceDoc = (view: EditorView, value: string) => {
+  const replaceDoc = (view: EditorView | null, value: string) => {
+    if (!view) return;
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: value },
     });
@@ -146,8 +155,14 @@ export function createEidosPlaygroundEditors(
     setHtml: (v: string) => replaceDoc(htmlView, v),
     getContext: () => ctxView.state.doc.toString(),
     setContext: (v: string) => replaceDoc(ctxView, v),
+    getExtraHtml: () => extraHtmlView?.state.doc.toString() ?? '',
+    setExtraHtml: (v: string) => replaceDoc(extraHtmlView, v),
+    getCss: () => cssView?.state.doc.toString() ?? '',
+    setCss: (v: string) => replaceDoc(cssView, v),
+    getBindJson: () => bindView?.state.doc.toString() ?? '',
+    setBindJson: (v: string) => replaceDoc(bindView, v),
     setOutput: (v: string, mode: 'json' | 'html' | 'text' = 'json', isError = false) => {
-      outHost.dataset.error = isError ? 'true' : 'false';
+      hosts.out.dataset.error = isError ? 'true' : 'false';
       const langExt = isError || mode === 'text' ? [] : mode === 'html' ? html() : json();
       outView.dispatch({
         effects: outLangCompartment.reconfigure(langExt),
