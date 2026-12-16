@@ -241,3 +241,23 @@ TEST_CASE("distill_dom respects top_k_containers across multiple distinct lists"
     REQUIRE(h2.find("<section class=\"catalog\">") != std::string::npos);
     REQUIRE(h2.find("<ul>") != std::string::npos);
 }
+
+TEST_CASE("Distiller handles empty, whitespace-only, and script-only documents cleanly", "[distiller][adversarial]") {
+    eidos_distill_config_t cfg = eidos_default_distill_config();
+    cfg.format = EIDOS_DISTILL_JSON;
+    REQUIRE(eidos_distill_html("", 0, &cfg) == nullptr);
+    REQUIRE(eidos_distill_html(nullptr, 0, &cfg) == nullptr);
+    REQUIRE(eidos_distill_html("   \n\t ", 6, &cfg) == nullptr);
+
+    const std::string script_only = "<html><head><script>1+1</script><style>a{}</style></head><body></body></html>";
+    {
+        char *out = eidos_distill_html(script_only.data(), script_only.size(), &cfg);
+        REQUIRE(out != nullptr);
+        const auto parsed = jsoncons::json::parse(out);
+        eidos_free_string(out);
+        REQUIRE(parsed.contains("candidates"));
+    }
+
+    cfg.format = EIDOS_DISTILL_HTML;
+    REQUIRE(eidos_distill_html("", 0, &cfg) == nullptr);
+}

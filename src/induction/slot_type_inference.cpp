@@ -58,9 +58,15 @@ float compute_normalized_entropy(std::span<const std::string> values) {
     if (counts.size() <= 1) {
         return 0.0f;
     }
+    std::vector<size_t> freqs;
+    freqs.reserve(counts.size());
+    for (const auto &[_, c] : counts) {
+        freqs.push_back(c);
+    }
+    std::sort(freqs.begin(), freqs.end());
     double h = 0.0;
     const double dn = static_cast<double>(n);
-    for (const auto &[_, c] : counts) {
+    for (size_t c : freqs) {
         const double p = static_cast<double>(c) / dn;
         h -= p * std::log2(p);
     }

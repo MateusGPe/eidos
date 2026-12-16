@@ -16,7 +16,9 @@ std::vector<int32_t> solve_hungarian_assignment(
     }
 
     const uint32_t n = std::max(rows, cols);
-    const int64_t kInf = std::numeric_limits<int64_t>::max() / 4;
+    constexpr int64_t kMaxCost = std::numeric_limits<int64_t>::max() / 16;
+    constexpr int64_t kInf = std::numeric_limits<int64_t>::max() / 4;
+    const int64_t eff_reject = std::clamp(reject_cost, -kMaxCost, kMaxCost);
 
     // 1-indexed potentials and matching arrays for classic O(n^3) Kuhn-Munkres.
     std::vector<int64_t> u(n + 1, 0);
@@ -28,9 +30,13 @@ std::vector<int32_t> solve_hungarian_assignment(
 
     auto get_cost = [&](uint32_t r1, uint32_t c1) -> int64_t {
         if (r1 <= rows && c1 <= cols) {
-            return cost_matrix[static_cast<size_t>(r1 - 1) * cols + (c1 - 1)];
+            const int64_t raw = cost_matrix[static_cast<size_t>(r1 - 1) * cols + (c1 - 1)];
+            if (raw >= reject_cost) {
+                return eff_reject;
+            }
+            return std::clamp(raw, -kMaxCost, eff_reject);
         }
-        return reject_cost;
+        return eff_reject;
     };
 
     for (uint32_t i = 1; i <= n; ++i) {

@@ -262,3 +262,16 @@ TEST_CASE("RuntimeContext add_list_item persists across subsequent language/tool
     eidos_free_string(saved_c);
     REQUIRE(saved.find("\"CHF\"") != std::string::npos);
 }
+
+TEST_CASE("RuntimeContext handles malformed JSON and unknown list keys gracefully", "[context][adversarial]") {
+    UniqueCtx ctx(eidos_context_create());
+    REQUIRE(ctx.ptr != nullptr);
+
+    const std::string bad_json = "{not valid json";
+    REQUIRE_FALSE(eidos_context_load_json(ctx.ptr, bad_json.data(), bad_json.size(), true));
+    REQUIRE_FALSE(eidos_context_load_json(ctx.ptr, nullptr, 0, true));
+    REQUIRE_FALSE(eidos_context_add_list_item(ctx.ptr, "nonexistent_list_key", "foo"));
+    const char *items[] = {"a"};
+    REQUIRE_FALSE(eidos_context_set_list(ctx.ptr, "nonexistent_list_key", items, 1));
+    REQUIRE_FALSE(eidos_context_set_list(ctx.ptr, nullptr, items, 1));
+}

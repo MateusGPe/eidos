@@ -96,8 +96,6 @@ std::vector<int32_t> hdbscan_simhash_clusters(
     std::vector<uint32_t> uf(n);
     std::iota(uf.begin(), uf.end(), 0);
     std::vector<size_t> comp_size(n, 1);
-    std::vector<int32_t> comp_cluster(n, -1);
-
     auto find_root = [&](uint32_t x) {
         while (uf[x] != x) {
             uf[x] = uf[uf[x]];
@@ -108,20 +106,8 @@ std::vector<int32_t> hdbscan_simhash_clusters(
 
     std::vector<CondensedNode> tree;
     tree.push_back(CondensedNode{-1, {}, 0.0, 0.0, false}); // root cluster 0
-    for (size_t i = 0; i < n; ++i) {
-        comp_cluster[i] = 0;
-    }
 
-    // Track point -> deepest cluster assignment as we split top-down?
-    // Since Union-Find builds bottom-up, we record each point's cluster at each split
-    // by maintaining component member lists (deterministic, O(N log N) with small-to-large).
-    std::vector<std::vector<uint32_t>> members(n);
-    for (size_t i = 0; i < n; ++i) {
-        members[i].push_back(static_cast<uint32_t>(i));
-    }
-
-    // First, build the dendrogram splits in bottom-up order, then assign condensed IDs top-down.
-    // Simpler & exact: record dendrogram merges, then traverse top-down from root!
+    // Record dendrogram merges, then traverse top-down from root!
     struct MergeNode {
         int32_t left = -1;
         int32_t right = -1;
@@ -158,20 +144,40 @@ std::vector<int32_t> hdbscan_simhash_clusters(
     const int32_t root_d = comp_dnode[find_root(0)];
     std::vector<int32_t> point_cluster(n, 0);
 
-    auto collect_leaves = [&](auto &self, int32_t d_idx, int32_t cid) -> void {
-        if (d_idx < static_cast<int32_t>(n)) {
-            point_cluster[static_cast<size_t>(d_idx)] = cid;
-            return;
+    std::vector<int32_t> leaf_stack;
+    auto collect_leaves = [&](int32_t start_d, int32_t cid) -> void {
+        leaf_stack.clear();
+        leaf_stack.push_back(start_d);
+        while (!leaf_stack.empty()) {
+            const int32_t d_idx = leaf_stack.back();
+            leaf_stack.pop_back();
+            if (d_idx < static_cast<int32_t>(n)) {
+                point_cluster[static_cast<size_t>(d_idx)] = cid;
+            } else {
+                leaf_stack.push_back(dendro[d_idx].right);
+                leaf_stack.push_back(dendro[d_idx].left);
+            }
         }
-        self(self, dendro[d_idx].left, cid);
-        self(self, dendro[d_idx].right, cid);
     };
 
-    auto build_condensed = [&](auto &self, int32_t d_idx, int32_t cur_cid, double parent_lam) -> void {
+    struct BuildFrame {
+        int32_t d_idx;
+        int32_t cur_cid;
+        double parent_lam;
+    };
+    std::vector<BuildFrame> build_stack;
+    build_stack.push_back(BuildFrame{root_d, 0, 0.0});
+    while (!build_stack.empty()) {
+        const BuildFrame f = build_stack.back();
+        build_stack.pop_back();
+        const int32_t d_idx = f.d_idx;
+        const int32_t cur_cid = f.cur_cid;
+        const double parent_lam = f.parent_lam;
+
         if (d_idx < static_cast<int32_t>(n)) {
             point_cluster[static_cast<size_t>(d_idx)] = cur_cid;
             tree[cur_cid].stability += (parent_lam - tree[cur_cid].birth_lambda);
-            return;
+            continue;
         }
         const MergeNode &mn = dendro[d_idx];
         const uint32_t l_sz = dendro[mn.left].size;
@@ -186,34 +192,33 @@ std::vector<int32_t> hdbscan_simhash_clusters(
             tree.push_back(CondensedNode{cur_cid, {}, mn.lambda, 0.0, false});
             tree[cur_cid].children.push_back(l_cid);
             tree[cur_cid].children.push_back(r_cid);
-            self(self, mn.left, l_cid, mn.lambda);
-            self(self, mn.right, r_cid, mn.lambda);
+            build_stack.push_back(BuildFrame{mn.right, r_cid, mn.lambda});
+            build_stack.push_back(BuildFrame{mn.left, l_cid, mn.lambda});
         } else if (l_big) {
+            build_stack.push_back(BuildFrame{mn.left, cur_cid, mn.lambda});
             if (dendro[mn.left].lambda == mn.lambda || mn.lambda == parent_lam) {
-                self(self, mn.right, cur_cid, mn.lambda);
+                build_stack.push_back(BuildFrame{mn.right, cur_cid, mn.lambda});
             } else {
                 tree[cur_cid].stability += static_cast<double>(r_sz) * (mn.lambda - tree[cur_cid].birth_lambda);
-                collect_leaves(collect_leaves, mn.right, -1);
+                collect_leaves(mn.right, -1);
             }
-            self(self, mn.left, cur_cid, mn.lambda);
         } else if (r_big) {
+            build_stack.push_back(BuildFrame{mn.right, cur_cid, mn.lambda});
             if (dendro[mn.right].lambda == mn.lambda || mn.lambda == parent_lam) {
-                self(self, mn.left, cur_cid, mn.lambda);
+                build_stack.push_back(BuildFrame{mn.left, cur_cid, mn.lambda});
             } else {
                 tree[cur_cid].stability += static_cast<double>(l_sz) * (mn.lambda - tree[cur_cid].birth_lambda);
-                collect_leaves(collect_leaves, mn.left, -1);
+                collect_leaves(mn.left, -1);
             }
-            self(self, mn.right, cur_cid, mn.lambda);
         } else {
             tree[cur_cid].stability += static_cast<double>(mn.size) * (mn.lambda - tree[cur_cid].birth_lambda);
-            collect_leaves(collect_leaves, d_idx, cur_cid);
+            collect_leaves(d_idx, cur_cid);
         }
-    };
-
-    build_condensed(build_condensed, root_d, 0, 0.0);
+    }
 
     // 4. Bottom-up stability selection (Excess of Mass)
     std::vector<double> subtree_stab(tree.size(), 0.0);
+    std::vector<int32_t> deselect_stack;
     for (size_t i = tree.size(); i-- > 0;) {
         if (tree[i].children.empty()) {
             subtree_stab[i] = tree[i].stability;
@@ -226,14 +231,18 @@ std::vector<int32_t> hdbscan_simhash_clusters(
             if (i > 0 && tree[i].stability > child_sum) {
                 subtree_stab[i] = tree[i].stability;
                 tree[i].selected = true;
-                // Deselect descendants
-                auto deselect = [&](auto &self, int32_t cid) -> void {
+                deselect_stack.clear();
+                for (int32_t ch : tree[i].children) {
+                    deselect_stack.push_back(ch);
+                }
+                while (!deselect_stack.empty()) {
+                    const int32_t cid = deselect_stack.back();
+                    deselect_stack.pop_back();
+                    tree[cid].selected = false;
                     for (int32_t ch : tree[cid].children) {
-                        tree[ch].selected = false;
-                        self(self, ch);
+                        deselect_stack.push_back(ch);
                     }
-                };
-                deselect(deselect, static_cast<int32_t>(i));
+                }
             } else {
                 subtree_stab[i] = child_sum;
             }

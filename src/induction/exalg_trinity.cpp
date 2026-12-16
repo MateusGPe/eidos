@@ -132,21 +132,28 @@ std::vector<FlatDom> exalg_trinity_prune_chrome(
                 to_unlink.push_back(u);
             }
         }
-        auto neutralize_subtree = [&](auto &self, uint32_t node) -> void {
-            for (uint32_t c = dom.nodes[node].first_child_idx;
-                 c != EIDOS_NO_NODE;) {
-                const uint32_t nxt = dom.nodes[c].next_sibling_idx;
-                self(self, c);
-                c = nxt;
+        std::vector<uint32_t> stack;
+        auto neutralize_subtree = [&](uint32_t root) -> void {
+            stack.clear();
+            stack.push_back(root);
+            while (!stack.empty()) {
+                const uint32_t node = stack.back();
+                stack.pop_back();
+                for (uint32_t c = dom.nodes[node].first_child_idx;
+                     c != EIDOS_NO_NODE;) {
+                    const uint32_t nxt = dom.nodes[c].next_sibling_idx;
+                    stack.push_back(c);
+                    c = nxt;
+                }
+                dom.nodes[node].kind = FlatNodeKind::TEXT;
+                dom.nodes[node].tag_id = 0;
+                dom.nodes[node].text_len = 0;
+                dom.nodes[node].first_child_idx = EIDOS_NO_NODE;
             }
-            dom.nodes[node].kind = FlatNodeKind::TEXT;
-            dom.nodes[node].tag_id = 0;
-            dom.nodes[node].text_len = 0;
-            dom.nodes[node].first_child_idx = EIDOS_NO_NODE;
         };
         for (uint32_t u : to_unlink) {
             unlink_node(dom, u);
-            neutralize_subtree(neutralize_subtree, u);
+            neutralize_subtree(u);
         }
     }
     return out;

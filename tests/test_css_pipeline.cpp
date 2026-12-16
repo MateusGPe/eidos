@@ -206,4 +206,35 @@ TEST_CASE("CSS pipeline integration handles adversarial null/empty CSS buffers s
     eidos_free_model(model);
 }
 
+TEST_CASE("CSS pipeline handles !important cascade, @supports/@layer, and malformed rules", "[css][pipeline][edge]") {
+    const std::string css = R"(
+        .card { color: red !important; padding: 8px; }
+        .card { color: blue; padding: 16px; }
+        @supports (display: grid) {
+            .grid-box { display: grid; gap: 12px; }
+        }
+        @layer components {
+            .btn-prim { background: #0055ff; border-radius: 4px; }
+        }
+        .broken { color: ; : 10px;
+    )";
+    const std::string html = R"(<html><body><div class="card grid-box btn-prim">Hi</div></body></html>)";
+    const char *csss[] = {css.c_str()};
+    const size_t clens[] = {css.size()};
+    const char *htmls[] = {html.c_str()};
+    const size_t hlens[] = {html.size()};
+
+    eidos_css_config_t cfg = eidos_css_default_config();
+    eidos_css_store_t *store = eidos_css_analyze(csss, clens, 1, htmls, hlens, 1, nullptr, &cfg);
+    REQUIRE(store != nullptr);
+
+    char *json_str = eidos_css_export_json(store);
+    REQUIRE(json_str != nullptr);
+    const std::string js(json_str);
+    eidos_css_free_string(json_str);
+    REQUIRE(js.find("card") != std::string::npos);
+    REQUIRE(js.find("red") != std::string::npos);
+    eidos_css_store_free(store);
+}
+
 #endif

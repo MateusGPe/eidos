@@ -355,6 +355,10 @@ void walk_rule(
     std::string_view at_scope,
     size_t depth,
     std::unordered_map<std::string, std::vector<CssDeclaration>> &out_class_decls) {
+    constexpr size_t kMaxCssNestingDepth = 32;
+    if (depth > kMaxCssNestingDepth) {
+        return;
+    }
     for (const lxb_css_rule_t *cur = rule; cur != nullptr; cur = cur->next) {
         switch (cur->type) {
             case LXB_CSS_RULE_LIST: {
