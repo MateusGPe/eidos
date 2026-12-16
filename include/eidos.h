@@ -66,6 +66,16 @@ typedef struct {
     const eidos_css_config_t *css_config; /* Optional CSS config (NULL => defaults) */
     bool enable_iterative_full_page;   /* Default: false (iterative region + head/meta full-page mode) */
     bool deduplicate_text_mirror_attrs;/* Default: true (skip attrs 100% identical to node text) */
+    bool enable_apted_alignment;       /* Default: false (bounded AP-TED cross-depth alignment) */
+    bool enable_disjunctive_schemas;   /* Default: false (FiVaTech-style OR/variant induction) */
+    bool enable_unordered_sibling_alignment; /* Default: false (Hungarian sibling matching) */
+    uint32_t apted_max_nodes;          /* Default: 512 (node cap per tree for AP-TED) */
+    bool enable_robust_locators;       /* Default: false (Robula+ / Montoto robust locators) */
+    bool enable_bipartite_slot_matching; /* Default: false (Hungarian bipartite slot matching on drift) */
+    bool enable_sais_suffix_array;     /* Default: false (O(N) SA-IS suffix array) */
+    bool enable_hdbscan_clustering;    /* Default: false (HDBSCAN SimHash clustering) */
+    bool enable_multipage_exalg_trinity; /* Default: false (EXALG / Trinity multi-page induction) */
+    bool enable_cetd_boilerplate_removal; /* Default: false (CETD visual-block boilerplate removal) */
 } eidos_config_t;
 
 eidos_config_t eidos_default_config(void);
@@ -147,6 +157,7 @@ typedef struct {
     const eidos_diag_config_t *diag_cfg;  /* Optional diag config (for *_with_diag_options) */
     bool normalize_values;                /* Default: false (emit typed JSON numbers/currency/dates/URLs) */
     const char *base_url;                 /* Default: NULL (used to resolve relative URLs when normalize_values=true) */
+    bool enable_bipartite_slot_matching;  /* Default: false (Hungarian bipartite slot matching on drift) */
 } eidos_extract_options_t;
 
 eidos_extract_options_t eidos_default_extract_options(void);
@@ -218,6 +229,7 @@ typedef struct {
     size_t css_buffers_count;          /* Number of external CSS buffers */
     const eidos_css_store_t *css_store;/* Optional reference CSS store */
     const eidos_css_config_t *css_config; /* Optional CSS config (NULL => defaults) */
+    bool enable_cetd_boilerplate_removal; /* Default: false (CETD visual-block boilerplate removal) */
 } eidos_distill_config_t;
 
 eidos_distill_config_t eidos_default_distill_config(void);

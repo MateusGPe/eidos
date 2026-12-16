@@ -18,6 +18,7 @@ eidos::DistillConfig to_cpp_distill_cfg(const eidos_distill_config_t *cfg) noexc
     out.max_text_chars = eff.max_text_chars;
     out.max_output_bytes = eff.max_output_bytes;
     out.ignore_hashed_classes = eff.ignore_hashed_classes;
+    out.enable_cetd_boilerplate_removal = eff.enable_cetd_boilerplate_removal;
     if (eff.format == EIDOS_DISTILL_JSON) {
         out.format = eidos::DistillFormat::JSON;
     } else if (eff.format == EIDOS_DISTILL_OVERLAY_HTML) {
@@ -47,6 +48,7 @@ eidos_distill_config_t eidos_default_distill_config(void) {
     cfg.css_buffers_count = 0;
     cfg.css_store = nullptr;
     cfg.css_config = nullptr;
+    cfg.enable_cetd_boilerplate_removal = false;
     return cfg;
 }
 

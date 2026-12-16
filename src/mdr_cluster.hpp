@@ -25,6 +25,9 @@ struct MdrConfig {
     std::vector<std::string> wanted_seeds;
     bool enable_dbscan_clustering = true;
     bool enable_minhash_lsh = true;
+    bool enable_sais_suffix_array = false;
+    bool enable_hdbscan_clustering = false;
+    bool enable_cetd_boilerplate_removal = false;
     FitMode fit_mode = FitMode::AUTO;
     bool allow_nav_chrome_containers = false;
 };
@@ -49,8 +52,16 @@ struct ContainerCandidate {
     uint8_t eps,
     size_t min_pts);
 
+/// Clusters items by 64-bit SimHash Hamming distance using HDBSCAN (returns cluster ID per item, -1 = noise).
+[[nodiscard]] std::vector<int32_t> hdbscan_simhash_clusters(
+    std::span<const uint64_t> simhashes,
+    size_t min_cluster_size);
+
 /// Builds a Suffix Array over a uint32_t symbol stream in O(M log M).
 [[nodiscard]] std::vector<uint32_t> build_suffix_array(std::span<const uint32_t> seq);
+
+/// Builds a Suffix Array over a uint32_t symbol stream in O(M) using SA-IS.
+[[nodiscard]] std::vector<uint32_t> build_suffix_array_sais(std::span<const uint32_t> seq);
 
 /// Builds Kasai's LCP array in O(M) given the sequence and its Suffix Array.
 [[nodiscard]] std::vector<uint32_t> build_lcp_array(std::span<const uint32_t> seq,

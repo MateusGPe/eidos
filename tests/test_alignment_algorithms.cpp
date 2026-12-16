@@ -1,0 +1,216 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "eidos.h"
+#include "aligner_stm.hpp"
+#include "model.hpp"
+
+#include <jsoncons/json.hpp>
+
+#include <string>
+#include <vector>
+
+namespace {
+
+std::string extract_json_with_model(eidos_model_t *model, const std::string &html) {
+    char *json_str = eidos_extract_html_json(model, html.c_str(), html.size());
+    REQUIRE(json_str != nullptr);
+    std::string out(json_str);
+    eidos_free_string(json_str);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("AP-TED: cross-depth alignment aligns price across extra classed wrapper", "[apted]") {
+    const std::string html = R"HTML(
+        <div class="catalog">
+            <div class="item">
+                <h2 class="title">Item Alpha</h2>
+                <span class="price">$19.99</span>
+            </div>
+            <div class="item">
+                <h2 class="title">Item Beta</h2>
+                <div class="promo-wrap" data-promo="1"><span class="price">$29.99</span></div>
+            </div>
+            <div class="item">
+                <h2 class="title">Item Gamma</h2>
+                <span class="price">$39.99</span>
+            </div>
+            <div class="item">
+                <h2 class="title">Item Delta</h2>
+                <div class="promo-wrap" data-promo="2"><span class="price">$49.99</span></div>
+            </div>
+        </div>
+    )HTML";
+
+    eidos_config_t cfg = eidos_default_config();
+    cfg.enable_apted_alignment = true;
+    cfg.apted_max_nodes = 512;
+
+    const char *htmls[] = {html.c_str()};
+    const size_t lens[] = {html.size()};
+    eidos_model_t *model = eidos_fit_html(htmls, lens, 1, &cfg);
+    REQUIRE(model != nullptr);
+
+    const std::string out = extract_json_with_model(model, html);
+    const auto parsed = jsoncons::json::parse(out);
+    REQUIRE(parsed.contains("records"));
+    REQUIRE(parsed["records"].size() == 4);
+
+    // Every record must have both title and price extracted into unified slots
+    for (const auto &rec : parsed["records"].array_range()) {
+        bool has_title = false;
+        bool has_price = false;
+        for (const auto &kv : rec.object_range()) {
+            const std::string val = kv.value().as<std::string>();
+            if (val.find("Item ") != std::string::npos) has_title = true;
+            if (val.find('$') != std::string::npos) has_price = true;
+        }
+        CHECK(has_title);
+        CHECK(has_price);
+    }
+
+    eidos_free_model(model);
+}
+
+TEST_CASE("AP-TED: respects apted_max_nodes cap and falls back cleanly", "[apted]") {
+    const std::string html = R"HTML(
+        <ul class="list">
+            <li><span class="name">One</span><span class="val">1</span></li>
+            <li><span class="name">Two</span><span class="val">2</span></li>
+            <li><span class="name">Three</span><span class="val">3</span></li>
+        </ul>
+    )HTML";
+
+    eidos_config_t cfg = eidos_default_config();
+    cfg.enable_apted_alignment = true;
+    cfg.apted_max_nodes = 2; // Force fallback to weighted STM
+
+    const char *htmls[] = {html.c_str()};
+    const size_t lens[] = {html.size()};
+    eidos_model_t *model = eidos_fit_html(htmls, lens, 1, &cfg);
+    REQUIRE(model != nullptr);
+
+    const std::string out = extract_json_with_model(model, html);
+    const auto parsed = jsoncons::json::parse(out);
+    REQUIRE(parsed["records"].size() == 3);
+    eidos_free_model(model);
+}
+
+TEST_CASE("Hungarian: unordered sibling alignment aligns swapped badge and price", "[hungarian]") {
+    const std::string html = R"HTML(
+        <div class="cards">
+            <div class="card">
+                <h3 class="title">Alpha</h3>
+                <span class="badge">NEW</span>
+                <span class="price">$10</span>
+            </div>
+            <div class="card">
+                <h3 class="title">Beta</h3>
+                <span class="price">$20</span>
+                <span class="badge">SALE</span>
+            </div>
+            <div class="card">
+                <h3 class="title">Gamma</h3>
+                <span class="badge">HOT</span>
+                <span class="price">$30</span>
+            </div>
+            <div class="card">
+                <h3 class="title">Delta</h3>
+                <span class="price">$40</span>
+                <span class="badge">TOP</span>
+            </div>
+        </div>
+    )HTML";
+
+    eidos_config_t cfg = eidos_default_config();
+    cfg.enable_unordered_sibling_alignment = true;
+
+    const char *htmls[] = {html.c_str()};
+    const size_t lens[] = {html.size()};
+    eidos_model_t *model = eidos_fit_html(htmls, lens, 1, &cfg);
+    REQUIRE(model != nullptr);
+
+    const auto &schema = model->compiled->record_schema;
+    CHECK(schema.unordered_children == true);
+
+    const std::string out = extract_json_with_model(model, html);
+    const auto parsed = jsoncons::json::parse(out);
+    REQUIRE(parsed["records"].size() == 4);
+
+    // Verify all 4 records have the exact same 3 populated fields (no split duplicate slots)
+    for (const auto &rec : parsed["records"].array_range()) {
+        CHECK(rec.size() == 3);
+    }
+
+    eidos_free_model(model);
+}
+
+TEST_CASE("FiVaTech: disjunctive schema induction handles mixed card variants end-to-end", "[fivatech][disjunctive]") {
+    const std::string html = R"HTML(
+        <div class="feed">
+            <div class="card">
+                <h2 class="product-title">Laptop Pro</h2>
+                <span class="product-price">$1299</span>
+            </div>
+            <div class="card">
+                <div class="ad-banner">Sponsored Offer</div>
+                <a class="cta-link" href="https://example.com/deal">Claim Deal</a>
+            </div>
+            <div class="card">
+                <h2 class="product-title">Tablet Air</h2>
+                <span class="product-price">$599</span>
+            </div>
+            <div class="card">
+                <div class="ad-banner">Holiday Promo</div>
+                <a class="cta-link" href="https://example.com/holiday">Shop Now</a>
+            </div>
+        </div>
+    )HTML";
+
+    eidos_config_t cfg = eidos_default_config();
+    cfg.enable_disjunctive_schemas = true;
+    cfg.similarity_threshold = 0.50f;
+
+    const char *htmls[] = {html.c_str()};
+    const size_t lens[] = {html.size()};
+    eidos_model_t *model = eidos_fit_html(htmls, lens, 1, &cfg);
+    REQUIRE(model != nullptr);
+
+    const auto &schema = model->compiled->record_schema;
+    REQUIRE(schema.is_disjunction == true);
+    REQUIRE(schema.variants.size() == 2);
+
+    // Extract on live HTML
+    const std::string out = extract_json_with_model(model, html);
+    const auto parsed = jsoncons::json::parse(out);
+    REQUIRE(parsed["records"].size() == 4);
+
+    // Round-trip via rules.json
+    char *rules_json = eidos_save_rules_json(model);
+    REQUIRE(rules_json != nullptr);
+    const std::string rules_str(rules_json);
+    eidos_model_t *reloaded = eidos_load_rules_json(rules_str.c_str(), rules_str.size());
+    eidos_free_string(rules_json);
+    REQUIRE(reloaded != nullptr);
+    CHECK(reloaded->compiled->record_schema.is_disjunction == true);
+    CHECK(reloaded->compiled->record_schema.variants.size() == 2);
+
+    const std::string out2 = extract_json_with_model(reloaded, html);
+    CHECK(out == out2);
+
+    // Template emitter should succeed and emit conditional branches
+    char *tmpl = eidos_emit_template(reloaded, EIDOS_TEMPLATE_JINJA2);
+    REQUIRE(tmpl != nullptr);
+    const std::string tmpl_str(tmpl);
+    eidos_free_string(tmpl);
+    CHECK(tmpl_str.find("{% if") != std::string::npos);
+
+    // Schema exporter should succeed
+    char *json_schema = eidos_export_schema(reloaded, EIDOS_SCHEMA_JSON_SCHEMA);
+    REQUIRE(json_schema != nullptr);
+    eidos_free_string(json_schema);
+
+    eidos_free_model(reloaded);
+    eidos_free_model(model);
+}

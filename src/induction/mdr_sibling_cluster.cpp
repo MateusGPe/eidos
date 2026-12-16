@@ -298,7 +298,9 @@ std::optional<ParentMatch> analyze_parent_node(
     }
 
     // 2. Suffix Array + LCP repeating motif search (stride 1..4)
-    const std::vector<uint32_t> sa = build_suffix_array(cluster_ids);
+    const std::vector<uint32_t> sa = cfg.enable_sais_suffix_array
+        ? build_suffix_array_sais(cluster_ids)
+        : build_suffix_array(cluster_ids);
     const std::vector<uint32_t> lcp = build_lcp_array(cluster_ids, sa);
 
     const uint32_t max_stride = static_cast<uint32_t>(std::min<size_t>(4, m / 2));
@@ -306,13 +308,15 @@ std::optional<ParentMatch> analyze_parent_node(
     uint32_t best_stride = 1;
     std::vector<RecordInstance> best_instances;
 
-    // Stride-1 via DBSCAN on SimHash Hamming distance (discards mid-list ads/outliers)
-    if (cfg.enable_dbscan_clustering) {
+    // Stride-1 via DBSCAN or HDBSCAN on SimHash Hamming distance (discards mid-list ads/outliers)
+    if (cfg.enable_dbscan_clustering || cfg.enable_hdbscan_clustering) {
         std::vector<uint64_t> child_hashes(m);
         for (size_t i = 0; i < m; ++i) {
             child_hashes[i] = dom.nodes[children[i]].simhash;
         }
-        std::vector<int32_t> labels = dbscan_simhash_clusters(child_hashes, cfg.simhash_max_hamming, 2);
+        std::vector<int32_t> labels = cfg.enable_hdbscan_clustering
+            ? hdbscan_simhash_clusters(child_hashes, 2)
+            : dbscan_simhash_clusters(child_hashes, cfg.simhash_max_hamming, 2);
 
         bool has_noise_candidate = false;
         if (cfg.enable_minhash_lsh) {

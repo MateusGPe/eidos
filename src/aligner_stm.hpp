@@ -57,6 +57,8 @@ struct SchemaNode {
     bool is_optional = false;
     bool is_repeating = false;
     bool is_virtual_record = false;
+    bool is_disjunction = false;
+    bool unordered_children = false;
     int32_t text_slot_id = -1;
     int32_t class_slot_id = -1;
     std::string static_text;
@@ -65,6 +67,7 @@ struct SchemaNode {
     std::vector<std::pair<std::string, std::string>> static_attrs;
     std::vector<std::pair<std::string, int32_t>> dynamic_attrs;
     std::vector<SchemaNode> children;
+    std::vector<SchemaNode> variants;
     std::string region_ref;
     NodeObservations obs;
 };
@@ -122,6 +125,11 @@ struct AlignerConfig {
     bool enable_wrapper_contraction = true;
     bool enable_partial_tree_alignment = true;
     bool enable_weighted_stm = true;
+    bool enable_apted_alignment = false;
+    bool enable_disjunctive_schemas = false;
+    bool enable_unordered_sibling_alignment = false;
+    uint32_t apted_max_nodes = 512;
+    float similarity_threshold = 0.65f;
 };
 
 /// Selects the centroid / seed records and aligns all matched records into an expanded SchemaNode AST.

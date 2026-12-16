@@ -169,6 +169,15 @@ inline int try_parse_fit_flag(int &i, int argc, char **argv, FitParseState &st) 
         if (arg == "--no-landmark-anchoring") { st.cfg.enable_landmark_anchoring = false; return 1; }
         if (arg == "--no-context-propagation") { st.cfg.enable_context_propagation = false; return 1; }
         if (arg == "--no-dedup-mirror-attrs") { st.cfg.deduplicate_text_mirror_attrs = false; return 1; }
+        if (arg == "--apted") { st.cfg.enable_apted_alignment = true; return 1; }
+        if (arg == "--disjunctive") { st.cfg.enable_disjunctive_schemas = true; return 1; }
+        if (arg == "--unordered-siblings") { st.cfg.enable_unordered_sibling_alignment = true; return 1; }
+        if (arg == "--robust-locators") { st.cfg.enable_robust_locators = true; return 1; }
+        if (arg == "--bipartite-slot-matching") { st.cfg.enable_bipartite_slot_matching = true; return 1; }
+        if (arg == "--sais") { st.cfg.enable_sais_suffix_array = true; return 1; }
+        if (arg == "--hdbscan") { st.cfg.enable_hdbscan_clustering = true; return 1; }
+        if (arg == "--exalg-trinity") { st.cfg.enable_multipage_exalg_trinity = true; return 1; }
+        if (arg == "--cetd") { st.cfg.enable_cetd_boilerplate_removal = true; return 1; }
     }
     if (int ctx_rc = try_parse_context_flag(i, argc, argv, st.ctx_opt); ctx_rc != 0) return ctx_rc;
     if (int css_rc = try_parse_css_flag(i, argc, argv, st.css_opt); css_rc != 0) return css_rc;

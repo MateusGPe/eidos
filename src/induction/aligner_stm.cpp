@@ -3,6 +3,9 @@
 #include "common/html_tags.hpp"
 #include "common/portability.hpp"
 #include "fingerprint.hpp"
+#include "induction/apted_aligner.hpp"
+#include "induction/disjunctive_aligner.hpp"
+#include "induction/hungarian_matcher.hpp"
 #include "induction/schema_ops.hpp"
 
 #include <algorithm>
@@ -219,6 +222,7 @@ void align_subtree_and_record(
     bool ignore_hashed,
     bool enable_unwrap,
     bool enable_weighted_stm,
+    bool enable_unordered_siblings,
     bool is_virtual_list,
     const std::vector<uint32_t> *virtual_roots,
     StmWorkspace &ws);
@@ -231,6 +235,7 @@ void align_child_sequences(
     bool ignore_hashed,
     bool enable_unwrap,
     bool enable_weighted_stm,
+    bool enable_unordered_siblings,
     StmWorkspace &ws) {
     const size_t m = parent_schema.children.size();
     const size_t n = t_children.size();
@@ -275,6 +280,33 @@ void align_child_sequences(
     }
     std::reverse(matched_pairs.begin(), matched_pairs.end());
 
+    if (enable_unordered_siblings && m > 0) {
+        std::vector<int64_t> cost_matrix(m * n, 0);
+        for (size_t si = 0; si < m; ++si) {
+            for (size_t tj = 0; tj < n; ++tj) {
+                const int32_t sc = sub_scores[si * n + tj];
+                cost_matrix[si * n + tj] = (sc > 0) ? -static_cast<int64_t>(sc) : 0;
+            }
+        }
+        const auto assignment = solve_hungarian_assignment(
+            cost_matrix, static_cast<uint32_t>(m), static_cast<uint32_t>(n), 0);
+        int64_t hungarian_score = 0;
+        std::vector<std::pair<size_t, size_t>> h_pairs;
+        h_pairs.reserve(m);
+        for (size_t si = 0; si < m; ++si) {
+            if (assignment[si] >= 0) {
+                const size_t tj = static_cast<size_t>(assignment[si]);
+                hungarian_score += sub_scores[si * n + tj];
+                h_pairs.emplace_back(si, tj);
+            }
+        }
+        const int64_t ordered_score = dp[m * cols + n];
+        if (hungarian_score > ordered_score && has_permutation_crossing(assignment)) {
+            parent_schema.unordered_children = true;
+            matched_pairs = std::move(h_pairs);
+        }
+    }
+
     // Track which schema child owns each t_child (SIZE_MAX if unaligned)
     std::vector<size_t> t_owner(n, std::numeric_limits<size_t>::max());
     for (const auto &[si, tj] : matched_pairs) {
@@ -311,7 +343,8 @@ void align_child_sequences(
         if (si != std::numeric_limits<size_t>::max()) {
             align_subtree_and_record(
                 parent_schema.children[si], dom, t_children[tj],
-                interner, ignore_hashed, enable_unwrap, enable_weighted_stm, false, nullptr, ws);
+                interner, ignore_hashed, enable_unwrap, enable_weighted_stm,
+                enable_unordered_siblings, false, nullptr, ws);
         }
     }
 
@@ -353,12 +386,14 @@ void align_child_sequences(
                 if (nodes_can_align(new_nodes.back(), dom, t_idx, interner, ignore_hashed, overlap)) {
                     new_nodes.back().is_repeating = true;
                     align_subtree_and_record(
-                        new_nodes.back(), dom, t_idx, interner, ignore_hashed, enable_unwrap, enable_weighted_stm, false, nullptr, ws);
+                        new_nodes.back(), dom, t_idx, interner, ignore_hashed, enable_unwrap,
+                        enable_weighted_stm, enable_unordered_siblings, false, nullptr, ws);
                     continue;
                 }
             }
             SchemaNode added = build_prototype_recursive(dom, t_idx, interner, true, enable_unwrap);
-            align_subtree_and_record(added, dom, t_idx, interner, ignore_hashed, enable_unwrap, enable_weighted_stm, false, nullptr, ws);
+            align_subtree_and_record(added, dom, t_idx, interner, ignore_hashed, enable_unwrap,
+                                     enable_weighted_stm, enable_unordered_siblings, false, nullptr, ws);
             new_nodes.push_back(std::move(added));
         }
         parent_schema.children.insert(
@@ -377,12 +412,14 @@ void align_subtree_and_record(
     bool ignore_hashed,
     bool enable_unwrap,
     bool enable_weighted_stm,
+    bool enable_unordered_siblings,
     bool is_virtual_list,
     const std::vector<uint32_t> *virtual_roots,
     StmWorkspace &ws) {
     if (is_virtual_list && virtual_roots != nullptr) {
         schema.obs.instance_hits += 1;
-        align_child_sequences(schema, dom, *virtual_roots, interner, ignore_hashed, enable_unwrap, enable_weighted_stm, ws);
+        align_child_sequences(schema, dom, *virtual_roots, interner, ignore_hashed,
+                              enable_unwrap, enable_weighted_stm, enable_unordered_siblings, ws);
         return;
     }
 
@@ -397,7 +434,8 @@ void align_subtree_and_record(
             t_children.push_back(maybe_unwrap(dom, c, interner, enable_unwrap));
         }
     }
-    align_child_sequences(schema, dom, t_children, interner, ignore_hashed, enable_unwrap, enable_weighted_stm, ws);
+    align_child_sequences(schema, dom, t_children, interner, ignore_hashed,
+                          enable_unwrap, enable_weighted_stm, enable_unordered_siblings, ws);
 }
 
 void collapse_initial_prototype_repeats(
@@ -559,29 +597,68 @@ SchemaNode align_records(
     const bool ignore_hashed_classes = cfg.ignore_hashed_classes;
     const bool enable_unwrap = cfg.enable_wrapper_contraction;
     const bool enable_weighted = cfg.enable_weighted_stm;
+    const bool enable_unordered = cfg.enable_unordered_sibling_alignment;
     SchemaNode root;
     if (candidate.instances.empty()) {
         return root;
     }
 
+    ContainerCandidate eff_candidate = candidate;
+    if ((cfg.enable_disjunctive_schemas || cfg.enable_apted_alignment) &&
+        eff_candidate.stride > 1) {
+        uint32_t common_tag = 0;
+        bool same_tag = true;
+        for (const auto &inst : eff_candidate.instances) {
+            const FlatDom &d = doms[inst.doc_idx];
+            for (uint32_t r_idx : inst.root_node_indices) {
+                const uint32_t tid = d.nodes[r_idx].tag_id;
+                if (common_tag == 0) common_tag = tid;
+                else if (common_tag != tid) {
+                    same_tag = false;
+                    break;
+                }
+            }
+            if (!same_tag) break;
+        }
+        if (same_tag && common_tag != 0) {
+            std::vector<RecordInstance> flat;
+            for (const auto &inst : eff_candidate.instances) {
+                for (uint32_t r_idx : inst.root_node_indices) {
+                    RecordInstance ri;
+                    ri.doc_idx = inst.doc_idx;
+                    ri.container_idx = inst.container_idx;
+                    ri.root_node_indices = {r_idx};
+                    flat.push_back(std::move(ri));
+                }
+            }
+            eff_candidate.stride = 1;
+            eff_candidate.instances = std::move(flat);
+        }
+    }
+
+    if (cfg.enable_disjunctive_schemas &&
+        try_align_disjunctive_records(doms, interner, eff_candidate, cfg, root)) {
+        return root;
+    }
+
     std::vector<size_t> order;
     if (cfg.enable_partial_tree_alignment) {
-        order = order_instances_by_completeness(doms, candidate);
+        order = order_instances_by_completeness(doms, eff_candidate);
     } else {
-        const size_t centroid_idx = select_centroid_index(doms, candidate);
-        order.reserve(candidate.instances.size());
+        const size_t centroid_idx = select_centroid_index(doms, eff_candidate);
+        order.reserve(eff_candidate.instances.size());
         order.push_back(centroid_idx);
-        for (size_t idx = 0; idx < candidate.instances.size(); ++idx) {
+        for (size_t idx = 0; idx < eff_candidate.instances.size(); ++idx) {
             if (idx != centroid_idx) {
                 order.push_back(idx);
             }
         }
     }
     const size_t seed_idx = order.front();
-    const RecordInstance &centroid = candidate.instances[seed_idx];
+    const RecordInstance &centroid = eff_candidate.instances[seed_idx];
     const FlatDom &centroid_dom = doms[centroid.doc_idx];
 
-    if (candidate.stride == 1 && centroid.root_node_indices.size() == 1) {
+    if (eff_candidate.stride == 1 && centroid.root_node_indices.size() == 1) {
         const uint32_t r_idx = centroid.root_node_indices[0];
         root = build_prototype_recursive(centroid_dom, r_idx, interner, false, enable_unwrap);
         collapse_initial_prototype_repeats(root, centroid_dom, r_idx, interner, ignore_hashed_classes, enable_unwrap);
@@ -598,22 +675,36 @@ SchemaNode align_records(
     }
 
     StmWorkspace ws;
+    bool first_seed = true;
     auto align_one = [&](const RecordInstance &inst) {
         const FlatDom &dom = doms[inst.doc_idx];
         if (root.is_virtual_record) {
             align_subtree_and_record(
                 root, dom, EIDOS_NO_NODE, interner, ignore_hashed_classes,
-                enable_unwrap, enable_weighted, true, &inst.root_node_indices, ws);
+                enable_unwrap, enable_weighted, enable_unordered, true, &inst.root_node_indices, ws);
         } else {
+            if (cfg.enable_apted_alignment && !first_seed) {
+                AptedMappingResult apted_res;
+                if (compute_apted_mapping(
+                        root, dom, inst.root_node_indices[0], interner,
+                        ignore_hashed_classes, enable_unwrap, cfg.apted_max_nodes, apted_res) &&
+                    apted_res.executed) {
+                    apply_apted_mapping_to_schema(
+                        root, dom, inst.root_node_indices[0], interner,
+                        ignore_hashed_classes, enable_unwrap, apted_res);
+                    return;
+                }
+            }
+            first_seed = false;
             align_subtree_and_record(
                 root, dom, inst.root_node_indices[0], interner, ignore_hashed_classes,
-                enable_unwrap, enable_weighted, false, nullptr, ws);
+                enable_unwrap, enable_weighted, enable_unordered, false, nullptr, ws);
         }
     };
 
     // Align the seed instance first, then remaining instances in order
     for (size_t idx : order) {
-        align_one(candidate.instances[idx]);
+        align_one(eff_candidate.instances[idx]);
     }
 
     finalize_optional_flags(root, root.obs.instance_hits);

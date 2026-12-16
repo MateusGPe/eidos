@@ -42,6 +42,7 @@ set(EIDOS_CORE_SOURCES
   src/api/eidos_model_api.cpp
   src/api/fit_full_page.cpp
   src/api/fit_orchestrator.cpp
+  src/common/cetd_scorer.cpp
   src/common/dom_text.cpp
   src/common/filter_matcher.cpp
   src/common/utf8_text.cpp
@@ -52,15 +53,22 @@ set(EIDOS_CORE_SOURCES
   src/flat_dom.cpp
   src/fingerprint.cpp
   src/induction/aligner_stm.cpp
+  src/induction/apted_aligner.cpp
   src/induction/classifier.cpp
+  src/induction/disjunctive_aligner.cpp
+  src/induction/exalg_trinity.cpp
+  src/induction/hungarian_matcher.cpp
+  src/induction/hdbscan_cluster.cpp
   src/induction/mdr_cluster.cpp
   src/induction/mdr_sibling_cluster.cpp
   src/induction/pattern_detectors.cpp
+  src/induction/sais.cpp
   src/induction/schema_ops.cpp
   src/induction/slot_naming.cpp
   src/induction/slot_type_inference.cpp
   src/induction/suffix_array.cpp
   src/eval/anchor_locator.cpp
+  src/eval/robust_locator.cpp
   src/eval/diagnostics.cpp
   src/eval/inspector.cpp
   src/eval/record_extractor.cpp

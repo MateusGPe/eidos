@@ -32,6 +32,7 @@ struct ResolvedSchemaNode {
     uint32_t attr_id_offset = 0;
     uint16_t attr_id_len = 0;
     uint32_t child_resolved_base = 0;
+    uint32_t variant_resolved_base = 0;
 };
 
 struct EvalWorkspace {
@@ -44,6 +45,7 @@ struct EvalWorkspace {
     EvalObserver *diag = nullptr;
     bool normalize_values = false;
     std::string_view base_url;
+    bool enable_bipartite_slot_matching = false;
 };
 
 struct PrimaryLocateResult {

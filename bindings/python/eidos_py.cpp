@@ -331,7 +331,17 @@ NB_MODULE(_eidos_py, m) {
         .def_rw("keep_all_attrs", &PyFitConfig::keep_all_attrs)
         .def_rw("enable_css_canonicalization", &PyFitConfig::enable_css_canonicalization)
         .def_rw("enable_iterative_full_page", &PyFitConfig::enable_iterative_full_page)
-        .def_rw("deduplicate_text_mirror_attrs", &PyFitConfig::deduplicate_text_mirror_attrs);
+        .def_rw("deduplicate_text_mirror_attrs", &PyFitConfig::deduplicate_text_mirror_attrs)
+        .def_rw("enable_apted_alignment", &PyFitConfig::enable_apted_alignment)
+        .def_rw("enable_disjunctive_schemas", &PyFitConfig::enable_disjunctive_schemas)
+        .def_rw("enable_unordered_sibling_alignment", &PyFitConfig::enable_unordered_sibling_alignment)
+        .def_rw("apted_max_nodes", &PyFitConfig::apted_max_nodes)
+        .def_rw("enable_robust_locators", &PyFitConfig::enable_robust_locators)
+        .def_rw("enable_bipartite_slot_matching", &PyFitConfig::enable_bipartite_slot_matching)
+        .def_rw("enable_sais_suffix_array", &PyFitConfig::enable_sais_suffix_array)
+        .def_rw("enable_hdbscan_clustering", &PyFitConfig::enable_hdbscan_clustering)
+        .def_rw("enable_multipage_exalg_trinity", &PyFitConfig::enable_multipage_exalg_trinity)
+        .def_rw("enable_cetd_boilerplate_removal", &PyFitConfig::enable_cetd_boilerplate_removal);
 
     nb::class_<PyDiagConfig>(m, "DiagConfig")
         .def(nb::init<>())
@@ -351,7 +361,8 @@ NB_MODULE(_eidos_py, m) {
         .def_rw("max_output_bytes", &PyDistillConfig::max_output_bytes)
         .def_rw("ignore_hashed_classes", &PyDistillConfig::ignore_hashed_classes)
         .def_rw("format", &PyDistillConfig::format)
-        .def_rw("enable_css_canonicalization", &PyDistillConfig::enable_css_canonicalization);
+        .def_rw("enable_css_canonicalization", &PyDistillConfig::enable_css_canonicalization)
+        .def_rw("enable_cetd_boilerplate_removal", &PyDistillConfig::enable_cetd_boilerplate_removal);
 
 #ifdef EIDOS_HAS_CSS_SIGNATURES
     nb::class_<PyCssConfig>(m, "CssConfig")

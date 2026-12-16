@@ -42,6 +42,15 @@ void classify_node_recursive(
     std::vector<std::vector<std::string>> &slot_values,
     std::unordered_set<std::string> &used_names,
     const CompiledContext &ctx) {
+    if (node.is_disjunction) {
+        for (auto &v : node.variants) {
+            const uint32_t v_records = v.obs.instance_hits > 0 ? v.obs.instance_hits : total_records;
+            classify_node_recursive(
+                v, &node, interner, cfg, all_seeds, v_records, slots, slot_values, used_names, ctx);
+        }
+        return;
+    }
+
     if (node.is_virtual_record) {
         for (auto &ch : node.children) {
             classify_node_recursive(
@@ -287,6 +296,9 @@ void propagate_semantic_context(
     }
     for (const auto &ch : node.children) {
         propagate_semantic_context(ch, slots, ctx);
+    }
+    for (const auto &v : node.variants) {
+        propagate_semantic_context(v, slots, ctx);
     }
 }
 

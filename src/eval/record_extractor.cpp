@@ -1,5 +1,6 @@
 #include "eval/record_extractor.hpp"
 #include "eval/value_normalizer.hpp"
+#include "induction/hungarian_matcher.hpp"
 
 #include "classifier.hpp"
 #include "common/dom_text.hpp"
@@ -114,13 +115,19 @@ void resolve_schema_node_at(
     }
     const uint32_t child_base = static_cast<uint32_t>(ws.resolved_nodes.size());
     r.child_resolved_base = child_base;
+    const uint32_t var_base = child_base + static_cast<uint32_t>(schema.children.size());
+    r.variant_resolved_base = var_base;
     ws.resolved_nodes[self_idx] = r;
 
-    if (!schema.children.empty()) {
-        ws.resolved_nodes.resize(child_base + schema.children.size());
+    if (!schema.children.empty() || !schema.variants.empty()) {
+        ws.resolved_nodes.resize(var_base + schema.variants.size());
         for (size_t i = 0; i < schema.children.size(); ++i) {
             resolve_schema_node_at(
                 schema.children[i], interner, ws, child_base + static_cast<uint32_t>(i));
+        }
+        for (size_t vi = 0; vi < schema.variants.size(); ++vi) {
+            resolve_schema_node_at(
+                schema.variants[vi], interner, ws, var_base + static_cast<uint32_t>(vi));
         }
     }
 }
@@ -215,6 +222,34 @@ void extract_children(
         return;
     }
     const uint32_t child_res_base = ws.resolved_nodes[parent_resolved_idx].child_resolved_base;
+
+    if (parent_schema.unordered_children) {
+        std::vector<uint8_t> dom_used(n, 0);
+        for (size_t si = 0; si < m; ++si) {
+            const SchemaNode &sc = parent_schema.children[si];
+            const uint32_t sc_res_idx = child_res_base + static_cast<uint32_t>(si);
+            for (size_t tk = 0; tk < n; ++tk) {
+                if (dom_used[tk]) continue;
+                const uint32_t t_node = ws.child_buf[child_base + tk];
+                if (node_matches_resolved_anchor(ws, sc_res_idx, dom, t_node)) {
+                    dom_used[tk] = 1;
+                    extract_node_slots(model, sc, sc_res_idx, dom, t_node, interner, ws, has_field);
+                    if (!sc.is_repeating) {
+                        break;
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    const bool use_bipartite = model.enable_bipartite_slot_matching || ws.enable_bipartite_slot_matching;
+    std::vector<uint8_t> matched_schema;
+    std::vector<uint8_t> matched_dom;
+    if (use_bipartite) {
+        matched_schema.assign(m, 0);
+        matched_dom.assign(n, 0);
+    }
 
     size_t t_cursor = 0;
     for (size_t si = 0; si < m && t_cursor < n; ++si) {
@@ -347,12 +382,111 @@ void extract_children(
             }
         }
 
+        bool matched_direct = false;
         for (size_t tk = t_cursor; tk < limit; ++tk) {
             const uint32_t t_node = ws.child_buf[child_base + tk];
             if (node_matches_resolved_anchor(ws, sc_res_idx, dom, t_node)) {
                 extract_node_slots(model, sc, sc_res_idx, dom, t_node, interner, ws, has_field);
                 t_cursor = tk + 1;
+                matched_direct = true;
+                if (use_bipartite) {
+                    matched_schema[si] = 1;
+                    matched_dom[tk] = 1;
+                }
                 break;
+            }
+        }
+        if (!matched_direct && model.enable_apted_alignment) {
+            auto find_wrapped = [&](auto &self, uint32_t cur, int depth) -> uint32_t {
+                if (depth <= 0) return EIDOS_NO_NODE;
+                for (uint32_t c = dom.nodes[cur].first_child_idx;
+                     c != EIDOS_NO_NODE;
+                     c = dom.nodes[c].next_sibling_idx) {
+                    if (dom.nodes[c].kind != FlatNodeKind::ELEMENT) continue;
+                    if (node_matches_resolved_anchor(ws, sc_res_idx, dom, c)) return c;
+                    const uint32_t found = self(self, c, depth - 1);
+                    if (found != EIDOS_NO_NODE) return found;
+                }
+                return EIDOS_NO_NODE;
+            };
+            for (size_t tk = t_cursor; tk < limit; ++tk) {
+                const uint32_t found = find_wrapped(find_wrapped, ws.child_buf[child_base + tk], 3);
+                if (found != EIDOS_NO_NODE) {
+                    extract_node_slots(model, sc, sc_res_idx, dom, found, interner, ws, has_field);
+                    t_cursor = tk + 1;
+                    if (use_bipartite) {
+                        matched_schema[si] = 1;
+                        matched_dom[tk] = 1;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    if (use_bipartite) {
+        std::vector<size_t> u_schemas;
+        std::vector<size_t> u_doms;
+        for (size_t si = 0; si < m; ++si) {
+            if (!matched_schema[si] && !parent_schema.children[si].is_repeating) {
+                u_schemas.push_back(si);
+            }
+        }
+        for (size_t tk = 0; tk < n; ++tk) {
+            if (!matched_dom[tk]) {
+                u_doms.push_back(tk);
+            }
+        }
+        if (!u_schemas.empty() && !u_doms.empty()) {
+            const uint32_t R = static_cast<uint32_t>(u_schemas.size());
+            const uint32_t C = static_cast<uint32_t>(u_doms.size());
+            std::vector<int64_t> cost(static_cast<size_t>(R) * C, 1000);
+            for (uint32_t r = 0; r < R; ++r) {
+                const size_t si = u_schemas[r];
+                const SchemaNode &sc = parent_schema.children[si];
+                const uint32_t sc_res_idx = child_res_base + static_cast<uint32_t>(si);
+                for (uint32_t c = 0; c < C; ++c) {
+                    const uint32_t t_node = ws.child_buf[child_base + u_doms[c]];
+                    if (node_matches_resolved_anchor(ws, sc_res_idx, dom, t_node)) {
+                        cost[static_cast<size_t>(r) * C + c] = 0;
+                        continue;
+                    }
+                    int64_t score = 600;
+                    if (interner.resolve(dom.nodes[t_node].tag_id) == sc.tag_name) {
+                        score -= 250;
+                    } else {
+                        score += 200;
+                    }
+                    if (!sc.static_classes.empty()) {
+                        size_t cls_hits = 0;
+                        const FlatNode &fn = dom.nodes[t_node];
+                        for (const auto &rc : sc.static_classes) {
+                            for (uint16_t i = 0; i < fn.class_span_len; ++i) {
+                                if (interner.resolve(dom.class_token_ids[fn.class_span_offset + i]) == rc) {
+                                    ++cls_hits;
+                                    break;
+                                }
+                            }
+                        }
+                        if (cls_hits > 0) {
+                            score -= static_cast<int64_t>(250 * cls_hits / sc.static_classes.size());
+                        } else {
+                            score += 150;
+                        }
+                    }
+                    cost[static_cast<size_t>(r) * C + c] = score;
+                }
+            }
+            const auto assignment = solve_hungarian_assignment(cost, R, C, 401);
+            for (uint32_t r = 0; r < R; ++r) {
+                const int32_t c = assignment[r];
+                if (c >= 0 && static_cast<uint32_t>(c) < C) {
+                    const size_t si = u_schemas[r];
+                    const uint32_t t_node = ws.child_buf[child_base + u_doms[static_cast<size_t>(c)]];
+                    const SchemaNode &sc = parent_schema.children[si];
+                    const uint32_t sc_res_idx = child_res_base + static_cast<uint32_t>(si);
+                    extract_node_slots(model, sc, sc_res_idx, dom, t_node, interner, ws, has_field);
+                }
             }
         }
     }
@@ -367,6 +501,38 @@ void extract_node_slots(
     const StringInterner &interner,
     EvalWorkspace &ws,
     bool &has_field) {
+    if (schema.is_disjunction && !schema.variants.empty()) {
+        const uint32_t var_base = ws.resolved_nodes[resolved_idx].variant_resolved_base;
+        size_t best_vi = 0;
+        int32_t best_score = -1;
+        for (size_t vi = 0; vi < schema.variants.size(); ++vi) {
+            const SchemaNode &v = schema.variants[vi];
+            const uint32_t v_res = var_base + static_cast<uint32_t>(vi);
+            int32_t score = node_matches_resolved_anchor(ws, v_res, dom, node_idx) ? 10 : 0;
+            const uint32_t v_child_base = ws.resolved_nodes[v_res].child_resolved_base;
+            for (size_t ci = 0; ci < v.children.size(); ++ci) {
+                const uint32_t c_res = v_child_base + static_cast<uint32_t>(ci);
+                for (uint32_t c = dom.nodes[node_idx].first_child_idx;
+                     c != EIDOS_NO_NODE;
+                     c = dom.nodes[c].next_sibling_idx) {
+                    if (dom.nodes[c].kind == FlatNodeKind::ELEMENT &&
+                        node_matches_resolved_anchor(ws, c_res, dom, c)) {
+                        score += 5;
+                        break;
+                    }
+                }
+            }
+            if (score > best_score) {
+                best_score = score;
+                best_vi = vi;
+            }
+        }
+        extract_node_slots(
+            model, schema.variants[best_vi], var_base + static_cast<uint32_t>(best_vi),
+            dom, node_idx, interner, ws, has_field);
+        return;
+    }
+
     if (schema.text_slot_id >= 0) {
         if (schema.children.empty()) {
             append_subtree_text(dom, node_idx, ws.text_scratch);

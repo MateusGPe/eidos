@@ -308,6 +308,33 @@ void emit_schema_node(
         }
     }
 
+    if (node.is_disjunction && !node.variants.empty()) {
+        for (size_t vi = 0; vi < node.variants.size(); ++vi) {
+            const auto &v = node.variants[vi];
+            std::string cond = find_first_slot_name(model, v);
+            if (cond.empty()) {
+                cond = "variant_" + std::to_string(vi);
+            }
+            const std::string expr = var_expr(var_prefix, cond, is_jinja2);
+            write_indent(out, indent);
+            if (is_jinja2) {
+                out << (vi == 0 ? "{% if " : "{% elif ") << expr << " is defined %}\n";
+            } else {
+                out << "{{#" << cond << "}}\n";
+            }
+            emit_schema_node(out, root_model, model, v, parent, var_prefix, is_jinja2, indent + 1);
+            if (!is_jinja2) {
+                write_indent(out, indent);
+                out << "{{/" << cond << "}}\n";
+            }
+        }
+        if (is_jinja2) {
+            write_indent(out, indent);
+            out << "{% endif %}\n";
+        }
+        return;
+    }
+
     if (node.is_virtual_record) {
         for (const auto &ch : node.children) {
             emit_schema_node(out, root_model, model, ch, &node, var_prefix, is_jinja2, indent);

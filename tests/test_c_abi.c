@@ -209,5 +209,21 @@ int main(void) {
     }
 #endif
 
+    {
+        eidos_config_t def_cfg = eidos_default_config();
+        EIDOS_CHECK(def_cfg.enable_robust_locators == false);
+        EIDOS_CHECK(def_cfg.enable_bipartite_slot_matching == false);
+        EIDOS_CHECK(def_cfg.enable_sais_suffix_array == false);
+        EIDOS_CHECK(def_cfg.enable_hdbscan_clustering == false);
+        EIDOS_CHECK(def_cfg.enable_multipage_exalg_trinity == false);
+        EIDOS_CHECK(def_cfg.enable_cetd_boilerplate_removal == false);
+
+        eidos_extract_options_t def_ext = eidos_default_extract_options();
+        EIDOS_CHECK(def_ext.enable_bipartite_slot_matching == false);
+
+        eidos_distill_config_t def_dist = eidos_default_distill_config();
+        EIDOS_CHECK(def_dist.enable_cetd_boilerplate_removal == false);
+    }
+
     return 0;
 }

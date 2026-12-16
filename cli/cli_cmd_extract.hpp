@@ -89,6 +89,7 @@ inline int cmd_extract(int argc, char **argv) {
     bool diagnostics = false;
     bool strict = false;
     bool normalize_values = false;
+    bool bipartite_slot_matching = false;
     std::string base_url;
     OutputFormat fmt = OutputFormat::Json;
     JsonPrettyMode pretty_mode = JsonPrettyMode::Auto;
@@ -154,6 +155,8 @@ inline int cmd_extract(int argc, char **argv) {
             quiet = true;
         } else if ((arg == "-v" || arg == "--verbose") && !pf.has_inline_val) {
             verbose = true;
+        } else if (arg == "--bipartite-slot-matching" && !pf.has_inline_val) {
+            bipartite_slot_matching = true;
         } else if (int diag_rc = try_parse_diag_flag(i, argc, argv, diag_cfg); diag_rc != 0) {
             if (diag_rc < 0) return 1;
         } else if (int css_rc = try_parse_css_flag(i, argc, argv, css_opt); css_rc != 0) {
@@ -181,6 +184,7 @@ inline int cmd_extract(int argc, char **argv) {
 
     eidos_extract_options_t ext_opts = eidos_default_extract_options();
     ext_opts.normalize_values = normalize_values;
+    ext_opts.enable_bipartite_slot_matching = bipartite_slot_matching;
     ext_opts.base_url = base_url.empty() ? nullptr : base_url.c_str();
     if (diagnostics || strict) ext_opts.diag_cfg = &diag_cfg;
     if (!apply_css_to_extract_opts(css_opt, ext_opts)) return 1;
@@ -200,6 +204,7 @@ inline int cmd_run(int argc, char **argv) {
     OutputFormat fmt = OutputFormat::Json;
     JsonPrettyMode pretty_mode = JsonPrettyMode::Auto;
     bool normalize_values = false;
+    bool bipartite_slot_matching = false;
     std::string base_url;
     bool quiet = false;
     bool verbose = false;
@@ -256,6 +261,8 @@ inline int cmd_run(int argc, char **argv) {
             quiet = true;
         } else if ((arg == "-v" || arg == "--verbose") && !pf.has_inline_val) {
             verbose = true;
+        } else if (arg == "--bipartite-slot-matching" && !pf.has_inline_val) {
+            bipartite_slot_matching = true;
         } else if (arg == "-h" || arg == "--help") {
             print_help_run(false);
             return 0;
@@ -308,6 +315,7 @@ inline int cmd_run(int argc, char **argv) {
 
     eidos_extract_options_t ext_opts = eidos_default_extract_options();
     ext_opts.normalize_values = normalize_values;
+    ext_opts.enable_bipartite_slot_matching = bipartite_slot_matching;
     ext_opts.base_url = base_url.empty() ? nullptr : base_url.c_str();
     if (!apply_css_to_extract_opts(st.css_opt, ext_opts)) return 1;
 

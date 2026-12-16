@@ -43,6 +43,16 @@ struct WasmFitConfig {
     bool enableCssCanonicalization = false;
     bool enableIterativeFullPage = false;
     bool deduplicateTextMirrorAttrs = true;
+    bool enableAptedAlignment = false;
+    bool enableDisjunctiveSchemas = false;
+    bool enableUnorderedSiblingAlignment = false;
+    uint32_t aptedMaxNodes = 512;
+    bool enableRobustLocators = false;
+    bool enableBipartiteSlotMatching = false;
+    bool enableSaisSuffixArray = false;
+    bool enableHdbscanClustering = false;
+    bool enableMultipageExalgTrinity = false;
+    bool enableCetdBoilerplateRemoval = false;
 };
 
 struct WasmDiagConfig {
@@ -74,6 +84,16 @@ WasmFitConfig defaultFitConfig() {
     out.enableCssCanonicalization = d.enable_css_canonicalization;
     out.enableIterativeFullPage = d.enable_iterative_full_page;
     out.deduplicateTextMirrorAttrs = d.deduplicate_text_mirror_attrs;
+    out.enableAptedAlignment = d.enable_apted_alignment;
+    out.enableDisjunctiveSchemas = d.enable_disjunctive_schemas;
+    out.enableUnorderedSiblingAlignment = d.enable_unordered_sibling_alignment;
+    out.aptedMaxNodes = d.apted_max_nodes;
+    out.enableRobustLocators = d.enable_robust_locators;
+    out.enableBipartiteSlotMatching = d.enable_bipartite_slot_matching;
+    out.enableSaisSuffixArray = d.enable_sais_suffix_array;
+    out.enableHdbscanClustering = d.enable_hdbscan_clustering;
+    out.enableMultipageExalgTrinity = d.enable_multipage_exalg_trinity;
+    out.enableCetdBoilerplateRemoval = d.enable_cetd_boilerplate_removal;
     return out;
 }
 
@@ -411,6 +431,16 @@ WasmModel fitHtmlBatchConfigured(
     cfg.enable_css_canonicalization = fit_cfg.enableCssCanonicalization;
     cfg.enable_iterative_full_page = fit_cfg.enableIterativeFullPage;
     cfg.deduplicate_text_mirror_attrs = fit_cfg.deduplicateTextMirrorAttrs;
+    cfg.enable_apted_alignment = fit_cfg.enableAptedAlignment;
+    cfg.enable_disjunctive_schemas = fit_cfg.enableDisjunctiveSchemas;
+    cfg.enable_unordered_sibling_alignment = fit_cfg.enableUnorderedSiblingAlignment;
+    cfg.apted_max_nodes = fit_cfg.aptedMaxNodes;
+    cfg.enable_robust_locators = fit_cfg.enableRobustLocators;
+    cfg.enable_bipartite_slot_matching = fit_cfg.enableBipartiteSlotMatching;
+    cfg.enable_sais_suffix_array = fit_cfg.enableSaisSuffixArray;
+    cfg.enable_hdbscan_clustering = fit_cfg.enableHdbscanClustering;
+    cfg.enable_multipage_exalg_trinity = fit_cfg.enableMultipageExalgTrinity;
+    cfg.enable_cetd_boilerplate_removal = fit_cfg.enableCetdBoilerplateRemoval;
     cfg.css_buffers = css_ptrs.empty() ? nullptr : css_ptrs.data();
     cfg.css_lens = css_lens.empty() ? nullptr : css_lens.data();
     cfg.css_buffers_count = css_ptrs.size();
@@ -511,7 +541,17 @@ EMSCRIPTEN_BINDINGS(eidos_wasm) {
         .field("keepAllAttrs", &WasmFitConfig::keepAllAttrs)
         .field("enableCssCanonicalization", &WasmFitConfig::enableCssCanonicalization)
         .field("enableIterativeFullPage", &WasmFitConfig::enableIterativeFullPage)
-        .field("deduplicateTextMirrorAttrs", &WasmFitConfig::deduplicateTextMirrorAttrs);
+        .field("deduplicateTextMirrorAttrs", &WasmFitConfig::deduplicateTextMirrorAttrs)
+        .field("enableAptedAlignment", &WasmFitConfig::enableAptedAlignment)
+        .field("enableDisjunctiveSchemas", &WasmFitConfig::enableDisjunctiveSchemas)
+        .field("enableUnorderedSiblingAlignment", &WasmFitConfig::enableUnorderedSiblingAlignment)
+        .field("aptedMaxNodes", &WasmFitConfig::aptedMaxNodes)
+        .field("enableRobustLocators", &WasmFitConfig::enableRobustLocators)
+        .field("enableBipartiteSlotMatching", &WasmFitConfig::enableBipartiteSlotMatching)
+        .field("enableSaisSuffixArray", &WasmFitConfig::enableSaisSuffixArray)
+        .field("enableHdbscanClustering", &WasmFitConfig::enableHdbscanClustering)
+        .field("enableMultipageExalgTrinity", &WasmFitConfig::enableMultipageExalgTrinity)
+        .field("enableCetdBoilerplateRemoval", &WasmFitConfig::enableCetdBoilerplateRemoval);
     emscripten::value_object<WasmDiagConfig>("DiagConfig")
         .field("minRequiredFillRate", &WasmDiagConfig::minRequiredFillRate)
         .field("minTypeConformance", &WasmDiagConfig::minTypeConformance)

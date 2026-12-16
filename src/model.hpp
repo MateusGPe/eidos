@@ -31,12 +31,23 @@ struct LandmarkAnchor {
     std::vector<std::string> down_tags;
 };
 
+struct RobustLocatorCandidate {
+    std::string tag_name;
+    std::string required_id;
+    std::vector<std::string> required_classes;
+    std::vector<std::pair<std::string, std::string>> stable_attrs;
+    std::string landmark_text;
+    int32_t nth_of_type = -1;
+    uint32_t specificity_score = 0;
+};
+
 struct ContainerSpec {
     std::string tag_name;
     std::vector<std::string> static_classes;
     std::vector<std::pair<std::string, std::string>> static_attrs;
     std::vector<AnchorStep> anchor_path;
     LandmarkAnchor landmark;
+    std::vector<RobustLocatorCandidate> robust_locators;
 };
 
 struct ModelBaseline {
@@ -74,6 +85,16 @@ struct CompiledModel {
     std::vector<CompiledModel> regions;
     bool enable_css_canonicalization = false;
     bool enable_iterative_full_page = false;
+    bool enable_apted_alignment = false;
+    bool enable_disjunctive_schemas = false;
+    bool enable_unordered_sibling_alignment = false;
+    uint32_t apted_max_nodes = 512;
+    bool enable_robust_locators = false;
+    bool enable_bipartite_slot_matching = false;
+    bool enable_sais_suffix_array = false;
+    bool enable_hdbscan_clustering = false;
+    bool enable_multipage_exalg_trinity = false;
+    bool enable_cetd_boilerplate_removal = false;
 #ifdef EIDOS_HAS_CSS_SIGNATURES
     css::CssAnalyzeConfig css_config;
     css::CssSignatureStore css_store;

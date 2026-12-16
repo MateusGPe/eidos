@@ -2,9 +2,12 @@
 #include "api/fit_full_page.hpp"
 #include "aligner_stm.hpp"
 #include "classifier.hpp"
+#include "common/cetd_scorer.hpp"
 #include "context/runtime_context.hpp"
 #include "evaluator.hpp"
+#include "eval/robust_locator.hpp"
 #include "fingerprint.hpp"
+#include "induction/exalg_trinity.hpp"
 #include "rule_compiler.hpp"
 
 #include <algorithm>
@@ -84,6 +87,11 @@ std::unique_ptr<eidos::CompiledModel> compile_candidate_model(
     align_cfg.enable_wrapper_contraction = cfg.enable_wrapper_contraction;
     align_cfg.enable_partial_tree_alignment = cfg.enable_partial_tree_alignment;
     align_cfg.enable_weighted_stm = cfg.enable_weighted_stm;
+    align_cfg.enable_apted_alignment = cfg.enable_apted_alignment;
+    align_cfg.enable_disjunctive_schemas = cfg.enable_disjunctive_schemas;
+    align_cfg.enable_unordered_sibling_alignment = cfg.enable_unordered_sibling_alignment;
+    align_cfg.apted_max_nodes = cfg.apted_max_nodes > 0 ? cfg.apted_max_nodes : 512;
+    align_cfg.similarity_threshold = cfg.similarity_threshold;
     eidos::SchemaNode schema = eidos::align_records(doms, interner, cand, align_cfg);
 
     eidos::ClassifierConfig cls_cfg;
@@ -109,10 +117,24 @@ std::unique_ptr<eidos::CompiledModel> compile_candidate_model(
     compiled->enable_wrapper_contraction = cfg.enable_wrapper_contraction;
     compiled->enable_weighted_stm = cfg.enable_weighted_stm;
     compiled->enable_landmark_anchoring = cfg.enable_landmark_anchoring;
-    compiled->stride = cand.stride;
+    compiled->enable_apted_alignment = cfg.enable_apted_alignment;
+    compiled->enable_disjunctive_schemas = cfg.enable_disjunctive_schemas;
+    compiled->enable_unordered_sibling_alignment = cfg.enable_unordered_sibling_alignment;
+    compiled->apted_max_nodes = cfg.apted_max_nodes > 0 ? cfg.apted_max_nodes : 512;
+    compiled->enable_robust_locators = cfg.enable_robust_locators;
+    compiled->enable_bipartite_slot_matching = cfg.enable_bipartite_slot_matching;
+    compiled->enable_sais_suffix_array = cfg.enable_sais_suffix_array;
+    compiled->enable_hdbscan_clustering = cfg.enable_hdbscan_clustering;
+    compiled->enable_multipage_exalg_trinity = cfg.enable_multipage_exalg_trinity;
+    compiled->enable_cetd_boilerplate_removal = cfg.enable_cetd_boilerplate_removal;
+    compiled->stride = schema.is_virtual_record ? cand.stride : 1;
     compiled->is_doc_root_fallback = cand.is_doc_root_fallback;
     compiled->region_name = std::move(region_name);
     compiled->container = eidos::build_container_spec(doms, interner, cand, cfg.ignore_hashed_classes, *ctx_snap);
+    if (cfg.enable_robust_locators) {
+        compiled->container.robust_locators = eidos::eval::synthesize_robust_locators(
+            doms, interner, cand, cfg.ignore_hashed_classes);
+    }
     compiled->record_schema = std::move(schema);
     compiled->slots = std::move(slots);
     compiled->baseline = compute_baseline(doms, cand);
@@ -130,8 +152,19 @@ eidos_model_t *fit_from_flat_doms(
     }
 
     for (auto &dom : doms) {
+        if (cfg.enable_cetd_boilerplate_removal) {
+            eidos::common::prune_cetd_boilerplate(dom, interner);
+        }
         eidos::compute_merkle_hashes(dom);
         eidos::compute_simhashes(dom, interner, cfg.ignore_hashed_classes);
+    }
+
+    if (cfg.enable_multipage_exalg_trinity && doms.size() >= 2) {
+        doms = eidos::induction::exalg_trinity_prune_chrome(doms, interner);
+        for (auto &dom : doms) {
+            eidos::compute_merkle_hashes(dom);
+            eidos::compute_simhashes(dom, interner, cfg.ignore_hashed_classes);
+        }
     }
 
     std::vector<std::string> seeds;
@@ -174,10 +207,24 @@ eidos_model_t *fit_from_flat_doms(
     mdr_cfg.wanted_seeds = seeds;
     mdr_cfg.enable_dbscan_clustering = cfg.enable_dbscan_clustering;
     mdr_cfg.enable_minhash_lsh = cfg.enable_minhash_lsh;
+    mdr_cfg.enable_sais_suffix_array = cfg.enable_sais_suffix_array;
+    mdr_cfg.enable_hdbscan_clustering = cfg.enable_hdbscan_clustering;
+    mdr_cfg.enable_cetd_boilerplate_removal = cfg.enable_cetd_boilerplate_removal;
     mdr_cfg.fit_mode = static_cast<eidos::FitMode>(cfg.fit_mode);
 
     if (cfg.enable_iterative_full_page) {
         return run_iterative_full_page_fit(doms, interner, cfg, mdr_cfg, seeds, labeled);
+    }
+
+    if (cfg.fit_mode == EIDOS_FIT_MODE_PAGE && cfg.enable_multipage_exalg_trinity && doms.size() >= 2) {
+        eidos::MdrConfig page_cfg = mdr_cfg;
+        page_cfg.fit_mode = eidos::FitMode::PAGE;
+        const auto page_cand = eidos::discover_records(doms, interner, page_cfg);
+        if (page_cand.has_value() && !page_cand->instances.empty()) {
+            auto compiled = compile_candidate_model(
+                doms, interner, cfg, *page_cand, seeds, labeled, "page");
+            return new eidos_model{std::move(compiled)};
+        }
     }
 
     if (cfg.fit_mode == EIDOS_FIT_MODE_HYBRID || cfg.fit_mode == EIDOS_FIT_MODE_PAGE) {

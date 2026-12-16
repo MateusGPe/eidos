@@ -21,6 +21,7 @@ struct DistillConfig {
     uint32_t max_text_chars = 120;
     size_t max_output_bytes = 16384;
     bool ignore_hashed_classes = true;
+    bool enable_cetd_boilerplate_removal = false;
     DistillFormat format = DistillFormat::HTML;
 };
 

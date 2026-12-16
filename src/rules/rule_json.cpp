@@ -21,6 +21,12 @@ jsoncons::json serialize_schema_node(const SchemaNode &n) {
     obj["is_optional"] = n.is_optional;
     obj["is_repeating"] = n.is_repeating;
     obj["is_virtual_record"] = n.is_virtual_record;
+    if (n.is_disjunction) {
+        obj["is_disjunction"] = true;
+    }
+    if (n.unordered_children) {
+        obj["unordered_children"] = true;
+    }
     obj["text_slot_id"] = n.text_slot_id;
     obj["class_slot_id"] = n.class_slot_id;
     obj["static_text"] = n.static_text;
@@ -57,6 +63,13 @@ jsoncons::json serialize_schema_node(const SchemaNode &n) {
         ch.push_back(serialize_schema_node(c));
     }
     obj["children"] = std::move(ch);
+    if (!n.variants.empty()) {
+        jsoncons::json vars(jsoncons::json_array_arg);
+        for (const auto &v : n.variants) {
+            vars.push_back(serialize_schema_node(v));
+        }
+        obj["variants"] = std::move(vars);
+    }
     return obj;
 }
 
@@ -88,6 +101,8 @@ bool deserialize_schema_node(
     out.is_optional = obj.get_value_or<bool>("is_optional", false);
     out.is_repeating = obj.get_value_or<bool>("is_repeating", false);
     out.is_virtual_record = obj.get_value_or<bool>("is_virtual_record", false);
+    out.is_disjunction = obj.get_value_or<bool>("is_disjunction", false);
+    out.unordered_children = obj.get_value_or<bool>("unordered_children", false);
     out.text_slot_id = obj.get_value_or<int32_t>("text_slot_id", -1);
     out.class_slot_id = obj.get_value_or<int32_t>("class_slot_id", -1);
     out.static_text = obj.get_value_or<std::string>("static_text", "");
@@ -129,6 +144,16 @@ bool deserialize_schema_node(
             out.children.push_back(std::move(child));
         }
     }
+    if (obj.contains("variants")) {
+        if (!obj["variants"].is_array()) return false;
+        for (const auto &el : obj["variants"].array_range()) {
+            SchemaNode v;
+            if (!deserialize_schema_node(el, slot_count, v)) {
+                return false;
+            }
+            out.variants.push_back(std::move(v));
+        }
+    }
     return true;
 }
 
@@ -164,6 +189,36 @@ jsoncons::json build_canonical_rules_json(const CompiledModel &model) {
     root["enable_wrapper_contraction"] = model.enable_wrapper_contraction;
     root["enable_weighted_stm"] = model.enable_weighted_stm;
     root["enable_landmark_anchoring"] = model.enable_landmark_anchoring;
+    if (model.enable_apted_alignment) {
+        root["enable_apted_alignment"] = true;
+    }
+    if (model.enable_disjunctive_schemas) {
+        root["enable_disjunctive_schemas"] = true;
+    }
+    if (model.enable_unordered_sibling_alignment) {
+        root["enable_unordered_sibling_alignment"] = true;
+    }
+    if (model.apted_max_nodes != 512) {
+        root["apted_max_nodes"] = model.apted_max_nodes;
+    }
+    if (model.enable_robust_locators) {
+        root["enable_robust_locators"] = true;
+    }
+    if (model.enable_bipartite_slot_matching) {
+        root["enable_bipartite_slot_matching"] = true;
+    }
+    if (model.enable_sais_suffix_array) {
+        root["enable_sais_suffix_array"] = true;
+    }
+    if (model.enable_hdbscan_clustering) {
+        root["enable_hdbscan_clustering"] = true;
+    }
+    if (model.enable_multipage_exalg_trinity) {
+        root["enable_multipage_exalg_trinity"] = true;
+    }
+    if (model.enable_cetd_boilerplate_removal) {
+        root["enable_cetd_boilerplate_removal"] = true;
+    }
     root["stride"] = model.stride;
     root["is_doc_root_fallback"] = model.is_doc_root_fallback;
     if (!model.region_name.empty()) {
@@ -204,6 +259,30 @@ jsoncons::json build_canonical_rules_json(const CompiledModel &model) {
         lm_j["lca_up_steps"] = lm.lca_up_steps;
         lm_j["down_tags"] = lm.down_tags;
         cont["landmark"] = std::move(lm_j);
+    }
+    if (!model.container.robust_locators.empty()) {
+        jsoncons::json rlocs(jsoncons::json_array_arg);
+        for (const auto &rl : model.container.robust_locators) {
+            jsoncons::json rj(jsoncons::json_object_arg);
+            if (!rl.tag_name.empty()) rj["tag_name"] = rl.tag_name;
+            if (!rl.required_id.empty()) rj["required_id"] = rl.required_id;
+            if (!rl.required_classes.empty()) rj["required_classes"] = rl.required_classes;
+            if (!rl.stable_attrs.empty()) {
+                jsoncons::json sa(jsoncons::json_array_arg);
+                for (const auto &[ak, av] : rl.stable_attrs) {
+                    jsoncons::json p(jsoncons::json_object_arg);
+                    p["name"] = ak;
+                    p["value"] = av;
+                    sa.push_back(std::move(p));
+                }
+                rj["stable_attrs"] = std::move(sa);
+            }
+            if (!rl.landmark_text.empty()) rj["landmark_text"] = rl.landmark_text;
+            if (rl.nth_of_type > 0) rj["nth_of_type"] = rl.nth_of_type;
+            rj["specificity_score"] = rl.specificity_score;
+            rlocs.push_back(std::move(rj));
+        }
+        cont["robust_locators"] = std::move(rlocs);
     }
     root["container"] = std::move(cont);
 
@@ -348,6 +427,16 @@ std::unique_ptr<CompiledModel> parse_rules_json_object(const jsoncons::json &roo
         model->enable_wrapper_contraction = root.get_value_or<bool>("enable_wrapper_contraction", true);
         model->enable_weighted_stm = root.get_value_or<bool>("enable_weighted_stm", true);
         model->enable_landmark_anchoring = root.get_value_or<bool>("enable_landmark_anchoring", true);
+        model->enable_apted_alignment = root.get_value_or<bool>("enable_apted_alignment", false);
+        model->enable_disjunctive_schemas = root.get_value_or<bool>("enable_disjunctive_schemas", false);
+        model->enable_unordered_sibling_alignment = root.get_value_or<bool>("enable_unordered_sibling_alignment", false);
+        model->apted_max_nodes = root.get_value_or<uint32_t>("apted_max_nodes", 512);
+        model->enable_robust_locators = root.get_value_or<bool>("enable_robust_locators", false);
+        model->enable_bipartite_slot_matching = root.get_value_or<bool>("enable_bipartite_slot_matching", false);
+        model->enable_sais_suffix_array = root.get_value_or<bool>("enable_sais_suffix_array", false);
+        model->enable_hdbscan_clustering = root.get_value_or<bool>("enable_hdbscan_clustering", false);
+        model->enable_multipage_exalg_trinity = root.get_value_or<bool>("enable_multipage_exalg_trinity", false);
+        model->enable_cetd_boilerplate_removal = root.get_value_or<bool>("enable_cetd_boilerplate_removal", false);
         model->stride = root.get_value_or<uint32_t>("stride", 1);
         if (model->stride == 0) {
             return nullptr;
@@ -445,6 +534,30 @@ std::unique_ptr<CompiledModel> parse_rules_json_object(const jsoncons::json &roo
             }
             lm.valid = !lm.tag_name.empty() && (!lm.text.empty() || !lm.attr_value.empty());
             model->container.landmark = std::move(lm);
+        }
+        if (cont_j.contains("robust_locators") && cont_j["robust_locators"].is_array()) {
+            for (const auto &rj : cont_j["robust_locators"].array_range()) {
+                if (!rj.is_object()) continue;
+                RobustLocatorCandidate rl;
+                rl.tag_name = rj.get_value_or<std::string>("tag_name", "");
+                rl.required_id = rj.get_value_or<std::string>("required_id", "");
+                if (rj.contains("required_classes") && rj["required_classes"].is_array()) {
+                    for (const auto &rc : rj["required_classes"].array_range()) {
+                        if (rc.is_string()) rl.required_classes.push_back(rc.as<std::string>());
+                    }
+                }
+                if (rj.contains("stable_attrs") && rj["stable_attrs"].is_array()) {
+                    for (const auto &sa : rj["stable_attrs"].array_range()) {
+                        if (sa.is_object() && sa.contains("name") && sa.contains("value")) {
+                            rl.stable_attrs.emplace_back(sa["name"].as<std::string>(), sa["value"].as<std::string>());
+                        }
+                    }
+                }
+                rl.landmark_text = rj.get_value_or<std::string>("landmark_text", "");
+                rl.nth_of_type = rj.get_value_or<int32_t>("nth_of_type", -1);
+                rl.specificity_score = rj.get_value_or<uint32_t>("specificity_score", 0);
+                model->container.robust_locators.push_back(std::move(rl));
+            }
         }
 
         if (!deserialize_schema_node(root["record_schema"], model->slots.size(), model->record_schema)) {

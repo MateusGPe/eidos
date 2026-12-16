@@ -178,6 +178,8 @@ inline int cmd_distill(int argc, char **argv) {
             cfg.max_output_bytes = v;
         } else if (arg == "--keep-hashed-classes" && !pf.has_inline_val) {
             cfg.ignore_hashed_classes = false;
+        } else if (arg == "--cetd" && !pf.has_inline_val) {
+            cfg.enable_cetd_boilerplate_removal = true;
         } else if (int ctx_rc = try_parse_context_flag(i, argc, argv, ctx_opt); ctx_rc != 0) {
             if (ctx_rc < 0) return 1;
         } else if (int css_rc = try_parse_css_flag(i, argc, argv, css_opt); css_rc != 0) {

@@ -33,6 +33,16 @@ struct PyFitConfig {
     bool enable_css_canonicalization;
     bool enable_iterative_full_page;
     bool deduplicate_text_mirror_attrs;
+    bool enable_apted_alignment;
+    bool enable_disjunctive_schemas;
+    bool enable_unordered_sibling_alignment;
+    uint32_t apted_max_nodes;
+    bool enable_robust_locators;
+    bool enable_bipartite_slot_matching;
+    bool enable_sais_suffix_array;
+    bool enable_hdbscan_clustering;
+    bool enable_multipage_exalg_trinity;
+    bool enable_cetd_boilerplate_removal;
 
     PyFitConfig() {
         const eidos_config_t d = eidos_default_config();
@@ -54,6 +64,16 @@ struct PyFitConfig {
         enable_css_canonicalization = d.enable_css_canonicalization;
         enable_iterative_full_page = d.enable_iterative_full_page;
         deduplicate_text_mirror_attrs = d.deduplicate_text_mirror_attrs;
+        enable_apted_alignment = d.enable_apted_alignment;
+        enable_disjunctive_schemas = d.enable_disjunctive_schemas;
+        enable_unordered_sibling_alignment = d.enable_unordered_sibling_alignment;
+        apted_max_nodes = d.apted_max_nodes;
+        enable_robust_locators = d.enable_robust_locators;
+        enable_bipartite_slot_matching = d.enable_bipartite_slot_matching;
+        enable_sais_suffix_array = d.enable_sais_suffix_array;
+        enable_hdbscan_clustering = d.enable_hdbscan_clustering;
+        enable_multipage_exalg_trinity = d.enable_multipage_exalg_trinity;
+        enable_cetd_boilerplate_removal = d.enable_cetd_boilerplate_removal;
     }
 };
 
@@ -82,6 +102,16 @@ struct PreparedFitConfig {
         cfg.enable_css_canonicalization = in.enable_css_canonicalization;
         cfg.enable_iterative_full_page = in.enable_iterative_full_page;
         cfg.deduplicate_text_mirror_attrs = in.deduplicate_text_mirror_attrs;
+        cfg.enable_apted_alignment = in.enable_apted_alignment;
+        cfg.enable_disjunctive_schemas = in.enable_disjunctive_schemas;
+        cfg.enable_unordered_sibling_alignment = in.enable_unordered_sibling_alignment;
+        cfg.apted_max_nodes = in.apted_max_nodes;
+        cfg.enable_robust_locators = in.enable_robust_locators;
+        cfg.enable_bipartite_slot_matching = in.enable_bipartite_slot_matching;
+        cfg.enable_sais_suffix_array = in.enable_sais_suffix_array;
+        cfg.enable_hdbscan_clustering = in.enable_hdbscan_clustering;
+        cfg.enable_multipage_exalg_trinity = in.enable_multipage_exalg_trinity;
+        cfg.enable_cetd_boilerplate_removal = in.enable_cetd_boilerplate_removal;
 
         seed_ptrs.reserve(in.wanted_seeds.size());
         for (const auto &s : in.wanted_seeds) {
@@ -145,6 +175,7 @@ struct PyDistillConfig {
     bool ignore_hashed_classes;
     eidos_distill_format_t format;
     bool enable_css_canonicalization;
+    bool enable_cetd_boilerplate_removal;
 
     PyDistillConfig() {
         const eidos_distill_config_t d = eidos_default_distill_config();
@@ -155,6 +186,7 @@ struct PyDistillConfig {
         ignore_hashed_classes = d.ignore_hashed_classes;
         format = d.format;
         enable_css_canonicalization = d.enable_css_canonicalization;
+        enable_cetd_boilerplate_removal = d.enable_cetd_boilerplate_removal;
     }
 
     [[nodiscard]] eidos_distill_config_t to_c() const noexcept {
@@ -166,6 +198,7 @@ struct PyDistillConfig {
         d.ignore_hashed_classes = ignore_hashed_classes;
         d.format = format;
         d.enable_css_canonicalization = enable_css_canonicalization;
+        d.enable_cetd_boilerplate_removal = enable_cetd_boilerplate_removal;
         return d;
     }
 };

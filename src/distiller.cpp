@@ -1,4 +1,5 @@
 #include "distiller.hpp"
+#include "common/cetd_scorer.hpp"
 #include "common/hex_utils.hpp"
 #include "common/html_attrs.hpp"
 #include "common/html_overlay.hpp"
@@ -204,6 +205,10 @@ std::string distill_dom(
         return (cfg.format == DistillFormat::JSON)
             ? R"({"mode":"empty","raw_node_count":0,"candidates":[]})"
             : std::string{};
+    }
+
+    if (cfg.enable_cetd_boilerplate_removal) {
+        common::prune_cetd_boilerplate(dom, interner);
     }
 
     compute_merkle_hashes(dom);

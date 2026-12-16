@@ -1,4 +1,5 @@
 #include "eval/anchor_locator.hpp"
+#include "eval/robust_locator.hpp"
 
 #include "ahocorasick.hpp"
 #include "common/html_tags.hpp"
@@ -375,6 +376,10 @@ ContainerLocateResult locate_container_detailed(
             best_records = rec_cnt;
             best_container = u;
         }
+    }
+    if (best_container == EIDOS_NO_NODE && model.enable_robust_locators &&
+        !model.container.robust_locators.empty()) {
+        best_container = locate_via_robust_locators(model, dom, interner);
     }
     res.container_idx = best_container;
     return res;

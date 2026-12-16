@@ -67,6 +67,16 @@ eidos_config_t eidos_default_config(void) {
     cfg.css_config = nullptr;
     cfg.enable_iterative_full_page = false;
     cfg.deduplicate_text_mirror_attrs = true;
+    cfg.enable_apted_alignment = false;
+    cfg.enable_disjunctive_schemas = false;
+    cfg.enable_unordered_sibling_alignment = false;
+    cfg.apted_max_nodes = 512;
+    cfg.enable_robust_locators = false;
+    cfg.enable_bipartite_slot_matching = false;
+    cfg.enable_sais_suffix_array = false;
+    cfg.enable_hdbscan_clustering = false;
+    cfg.enable_multipage_exalg_trinity = false;
+    cfg.enable_cetd_boilerplate_removal = false;
     return cfg;
 }
 
@@ -124,6 +134,7 @@ void maybe_canonicalize_extract(
 inline void apply_extract_options(
     eidos::eval::EvalWorkspace &ws,
     const eidos_extract_options_t *opts) noexcept {
+    ws.enable_bipartite_slot_matching = (opts != nullptr) && opts->enable_bipartite_slot_matching;
 #if EIDOS_HAS_VALUE_NORMALIZATION
     ws.normalize_values = (opts != nullptr) && opts->normalize_values;
     ws.base_url = (opts != nullptr && opts->base_url != nullptr)
@@ -300,6 +311,7 @@ eidos_extract_options_t eidos_default_extract_options(void) {
     opts.diag_cfg = nullptr;
     opts.normalize_values = false;
     opts.base_url = nullptr;
+    opts.enable_bipartite_slot_matching = false;
     return opts;
 }
 
