@@ -7,11 +7,23 @@
 #include <jsoncons/json.hpp>
 
 #include <algorithm>
-#include <cstdlib>
+#include <charconv>
 #include <exception>
 
 namespace eidos::css {
 namespace {
+
+uint64_t parse_hex_u64(std::string_view s) noexcept {
+    if (s.starts_with("0x") || s.starts_with("0X")) {
+        s.remove_prefix(2);
+    }
+    uint64_t val = 0;
+    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), val, 16);
+    if (ec != std::errc{} || ptr != s.data() + s.size()) {
+        return 0;
+    }
+    return val;
+}
 
 jsoncons::json serialize_declarations(const std::vector<CssDeclaration> &decls) {
     jsoncons::json arr = jsoncons::json::array();
@@ -90,7 +102,7 @@ HtmlUsageProfile deserialize_usage(const jsoncons::json &obj) {
     u.avg_depth = obj.get_value_or<float>("avg_depth", 0.0f);
     u.occurrence_count = obj.get_value_or<uint32_t>("occurrence_count", 0);
     const std::string sh = obj.get_value_or<std::string>("centroid_simhash", "0");
-    u.centroid_simhash = std::strtoull(sh.c_str(), nullptr, 16);
+    u.centroid_simhash = parse_hex_u64(sh);
     return u;
 }
 
@@ -177,7 +189,7 @@ bool css_store_from_json(
                 const std::string ph = item.get_value_or<std::string>("prop_hash", "");
                 s.prop_hash = ph.empty()
                                   ? compute_property_signature_hash(s.declarations)
-                                  : std::strtoull(ph.c_str(), nullptr, 16);
+                                  : parse_hex_u64(ph);
                 s.is_random_or_minified = item.get_value_or<bool>("is_random_or_minified", false);
                 s.token_kind = item.get_value_or<std::string>("token_kind", "semantic");
                 if (item.contains("html_usage")) {
@@ -199,7 +211,7 @@ bool css_store_from_json(
                 const std::string ph = item.get_value_or<std::string>("prop_hash", "");
                 g.prop_hash = ph.empty()
                                   ? compute_property_signature_hash(g.representative_declarations)
-                                  : std::strtoull(ph.c_str(), nullptr, 16);
+                                  : parse_hex_u64(ph);
                 if (item.contains("members") && item["members"].is_array()) {
                     for (const auto &m : item["members"].array_range()) {
                         if (m.is_string()) {
@@ -224,7 +236,7 @@ bool css_store_from_json(
                 const std::string ph = item.get_value_or<std::string>("prop_hash", "");
                 s.prop_hash = ph.empty()
                                   ? compute_property_signature_hash(s.declarations)
-                                  : std::strtoull(ph.c_str(), nullptr, 16);
+                                  : parse_hex_u64(ph);
                 s.is_random_or_minified = true;
                 s.token_kind = "inline";
                 if (item.contains("html_usage") && !s.class_name.empty()) {

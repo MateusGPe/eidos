@@ -38,6 +38,12 @@ void canonicalize_declarations(std::vector<CssDeclaration> &decls);
     std::string_view style_attr,
     std::vector<CssDeclaration> &out_decls);
 
+/// Parse a batch of inline `style="..."` attributes reusing a single Lexbor parser & memory pool.
+/// Calls `on_parsed(idx, decls)` for each non-empty parsed declaration list.
+void parse_inline_declarations_batch(
+    const std::vector<InlineStyleNode> &nodes,
+    std::vector<std::vector<CssDeclaration>> &out_per_node);
+
 /// Extract embedded `<style>` contents, `<link rel="stylesheet" href="...">` hrefs,
 /// and inline `style="..."` attributes directly from the lxml2-query Document.
 void extract_doc_css_sources(

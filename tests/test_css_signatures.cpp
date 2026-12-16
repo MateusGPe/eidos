@@ -277,4 +277,149 @@ TEST_CASE("classify_class_token exposes scores, reasons, and DOM frequency adjus
     CHECK_FALSE(repeated.is_obfuscated);
 }
 
+TEST_CASE("Subject-only attribution and pseudo-state scoping preserve base declarations", "[css]") {
+    const std::string css = R"css(
+        .sc-parent { display: flex; gap: 12px; }
+        .sc-child { color: #111; font-size: 16px; }
+        .sc-parent .sc-child { font-weight: 700; }
+        .sc-child:hover { color: #f00; }
+        .sc-child::before { content: '*'; color: #0a7; }
+    )css";
+
+    const auto store = analyze_css_and_html({css}, {});
+    std::unordered_map<std::string, const CssClassSignature *> by_name;
+    for (const auto &s : store.signatures) {
+        by_name[s.class_name] = &s;
+    }
+
+    REQUIRE(by_name.count("sc-parent") == 1);
+    REQUIRE(by_name.count("sc-child") == 1);
+
+    // .sc-parent must NOT receive font-weight from ".sc-parent .sc-child"
+    for (const auto &d : by_name["sc-parent"]->declarations) {
+        CHECK(d.property != "font-weight");
+    }
+
+    // .sc-child must keep base color: #111111, gain font-weight, and scope :hover / ::before
+    std::unordered_map<std::string, std::string> child_props;
+    for (const auto &d : by_name["sc-child"]->declarations) {
+        child_props[d.property] = d.value;
+    }
+    CHECK(child_props["color"] == "#111111");
+    CHECK(child_props["font-weight"] == "700");
+    CHECK(child_props[":hover|color"] == "#ff0000");
+    CHECK(child_props["::before|color"] == "#00aa77");
+}
+
+TEST_CASE("Recursive @media/@layer/@supports/@container parsing and @keyframes skipping", "[css]") {
+    const std::string css = R"css(
+        @layer base {
+            .sc-grid11 { display: grid; gap: 8px; }
+        }
+        @supports (display: grid) {
+            .sc-grid11 { grid-template-columns: 1fr 1fr; }
+        }
+        @media (min-width: 768px) {
+            .sc-grid11 { grid-template-columns: 1fr 1fr 1fr; }
+        }
+        @container (min-width: 400px) {
+            .sc-grid11 { padding: 16px; }
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+    )css";
+
+    const auto store = analyze_css_and_html({css}, {});
+    REQUIRE(store.signatures.size() == 1);
+    const auto &sig = store.signatures[0];
+    CHECK(sig.class_name == "sc-grid11");
+
+    std::unordered_map<std::string, std::string> props;
+    for (const auto &d : sig.declarations) {
+        props[d.property] = d.value;
+    }
+    CHECK(props["display"] == "grid");
+    CHECK(props["grid-template-columns"] == "1fr 1fr");
+    CHECK(props["@media|grid-template-columns"] == "1fr 1fr 1fr");
+    CHECK(props["@container|padding"] == "16px");
+}
+
+TEST_CASE("Value normalization and redundant vendor-prefix deduplication", "[css]") {
+    const std::string css1 = R"css(
+        .sc-norm11 {
+            color: #FFF;
+            margin: 0px 0em 0rem 0%;
+            font-family: 'Roboto', sans-serif;
+            -webkit-box-sizing: border-box;
+            box-sizing: border-box;
+        }
+    )css";
+    const std::string css2 = R"css(
+        .sc-norm22 {
+            box-sizing: border-box;
+            font-family: "Roboto", sans-serif;
+            margin: 0 0 0 0;
+            color: #ffffff;
+        }
+    )css";
+
+    const auto s1 = analyze_css_and_html({css1}, {});
+    const auto s2 = analyze_css_and_html({css2}, {});
+    REQUIRE(s1.signatures.size() == 1);
+    REQUIRE(s2.signatures.size() == 1);
+    CHECK(s1.signatures[0].prop_hash == s2.signatures[0].prop_hash);
+}
+
+TEST_CASE("Semantic classes are excluded from match_classes_to_groups", "[css]") {
+    const std::string ref_css = ".sc-a1b2c3 { display: flex; padding: 12px; color: #111; }";
+    const std::string ref_html = "<html><body><div class=\"sc-a1b2c3\">A</div></body></html>";
+    const auto ref = analyze_css_and_html({ref_css}, {ref_html});
+
+    const std::string obs_css = ".product-card { display: flex; padding: 12px; color: #111; }";
+    const std::string obs_html = "<html><body><div class=\"product-card\">B</div></body></html>";
+    const auto obs = analyze_css_and_html({obs_css}, {obs_html});
+
+    const auto matched = match_classes_to_groups(obs, ref);
+    CHECK(matched.count("product-card") == 0);
+}
+
+TEST_CASE("Anchor-bounded clustering prevents transitive chaining", "[css]") {
+    // A shares 3/4 with B (0.75) and B shares 3/4 with C (0.75),
+    // but A and C only share 2/4 (0.50) < 0.75 -> A and C must NOT end up in the same group.
+    const std::string css = R"css(
+        .sc-aaa111 { display: flex; padding: 10px; color: #111; margin: 4px; }
+        .sc-bbb222 { display: flex; padding: 10px; color: #111; gap: 8px; }
+        .sc-ccc333 { display: flex; padding: 10px; border: 1px solid #ccc; gap: 8px; }
+    )css";
+    const auto store = analyze_css_and_html({css}, {});
+    for (const auto &grp : store.groups) {
+        bool has_a = false;
+        bool has_c = false;
+        for (const auto &m : grp.members) {
+            if (m == "sc-aaa111") has_a = true;
+            if (m == "sc-ccc333") has_c = true;
+        }
+        CHECK_FALSE((has_a && has_c));
+    }
+}
+
+TEST_CASE("Colliding (prop_hash, primary_tag) groups in distinct DOM contexts get unique group_ids", "[css]") {
+    const std::string css = R"css(
+        .sc-aside11 { display: flex; padding: 12px; border: 1px solid #ccc; }
+        .sc-main22 { display: flex; padding: 12px; border: 1px solid #ccc; }
+    )css";
+    const std::string html = R"html(
+        <html><body>
+            <aside><nav><div class="sc-aside11"><span>Promo</span></div></nav></aside>
+            <main><article><h2>Title</h2><section><div class="sc-main22"><span>Item</span><p>Desc</p></div></section></article></main>
+        </body></html>
+    )html";
+
+    const auto store = analyze_css_and_html({css}, {html});
+    REQUIRE(store.groups.size() == 2);
+    CHECK(store.groups[0].group_id != store.groups[1].group_id);
+}
+
 #endif // EIDOS_HAS_CSS_SIGNATURES

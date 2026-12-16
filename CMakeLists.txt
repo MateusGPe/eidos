@@ -77,6 +77,7 @@ if(EIDOS_ENABLE_CSS_SIGNATURES)
     src/css/css_json.cpp
     src/css/css_parser.cpp
     src/css/css_usage.cpp
+    src/css/css_value_norm.cpp
   )
 endif()
 

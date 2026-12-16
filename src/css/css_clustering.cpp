@@ -95,6 +95,45 @@ bool is_random_or_minified_class(
 }
 
 namespace detail {
+namespace {
+
+bool compute_looks_minified(
+    const std::unordered_map<std::string, std::vector<CssDeclaration>> &class_decls) {
+    if (class_decls.empty()) {
+        return false;
+    }
+    size_t short_count = 0;
+    for (const auto &[cls, _] : class_decls) {
+        if (cls.size() <= 3 && !css_heuristics::is_common_short_semantic(cls)) {
+            ++short_count;
+        }
+    }
+    return short_count >= 4 || short_count * 10 >= class_decls.size() * 3;
+}
+
+uint64_t compute_group_context_hash(const HtmlUsageProfile &usage) noexcept {
+    std::string key;
+    if (!usage.parent_tag_counts.empty()) {
+        key.append(usage.parent_tag_counts.front().first);
+    }
+    key.push_back('|');
+    const int depth_bucket = static_cast<int>(usage.avg_depth + 0.5f);
+    key.append(std::to_string(depth_bucket));
+    key.push_back('|');
+    key.append(common::u64_to_hex(usage.centroid_simhash));
+    return eidos::fnv1a_64(key);
+}
+
+uint64_t usage_hamming_or_zero(
+    const HtmlUsageProfile *a,
+    const HtmlUsageProfile *b) noexcept {
+    if (a == nullptr || b == nullptr || a->occurrence_count == 0 || b->occurrence_count == 0) {
+        return 0;
+    }
+    return eidos::hamming_distance(a->centroid_simhash, b->centroid_simhash);
+}
+
+} // namespace
 
 CssSignatureStore analyze_css_from_docs(
     const std::vector<std::string_view> &css_buffers,
@@ -132,24 +171,6 @@ CssSignatureStore analyze_css_from_docs(
         detail::extract_doc_css_sources(
             *doc_ptr, cfg.include_inline_styles, style_blocks, hrefs, inline_nodes);
 
-        compute_merkle_hashes(dom);
-        std::vector<uint32_t> dom_counts(interner.size(), 0);
-        for (uint32_t cid : dom.class_token_ids) {
-            if (cid < dom_counts.size()) {
-                ++dom_counts[cid];
-            }
-        }
-        auto saved_class_ids = dom.class_token_ids;
-        const uint32_t masked_id = interner.intern("css-000000");
-        for (uint32_t &cid : dom.class_token_ids) {
-            const uint32_t occ = (cid < dom_counts.size()) ? dom_counts[cid] : 0;
-            if (classify_class_token(interner.resolve(cid), occ, cfg.detect_minified, true).is_obfuscated) {
-                cid = masked_id;
-            }
-        }
-        compute_simhashes(dom, interner, /*ignore_hashed_classes=*/true);
-        dom.class_token_ids = std::move(saved_class_ids);
-
         for (const auto &css_block : style_blocks) {
             (void)detail::parse_stylesheet_classes(css_block, class_decls);
         }
@@ -162,6 +183,26 @@ CssSignatureStore analyze_css_from_docs(
                 }
             }
         }
+
+        const bool doc_looks_minified = compute_looks_minified(class_decls);
+
+        compute_merkle_hashes(dom);
+        std::vector<uint32_t> dom_counts(interner.size(), 0);
+        for (uint32_t cid : dom.class_token_ids) {
+            if (cid < dom_counts.size()) {
+                ++dom_counts[cid];
+            }
+        }
+        auto saved_class_ids = dom.class_token_ids;
+        const uint32_t masked_id = interner.intern("css-000000");
+        for (uint32_t &cid : dom.class_token_ids) {
+            const uint32_t occ = (cid < dom_counts.size()) ? dom_counts[cid] : 0;
+            if (classify_class_token(interner.resolve(cid), occ, cfg.detect_minified, doc_looks_minified).is_obfuscated) {
+                cid = masked_id;
+            }
+        }
+        compute_simhashes(dom, interner, /*ignore_hashed_classes=*/true);
+        dom.class_token_ids = std::move(saved_class_ids);
 
         for (uint32_t i = 0; i < dom.nodes.size(); ++i) {
             const FlatNode &node = dom.nodes[i];
@@ -181,19 +222,21 @@ CssSignatureStore analyze_css_from_docs(
             }
         }
 
-        for (const auto &in : inline_nodes) {
-            std::vector<CssDeclaration> inline_decls;
-            if (detail::parse_inline_declarations(in.style_attr, inline_decls) &&
-                !inline_decls.empty()) {
-                CssClassSignature sig;
-                sig.class_name = "inline@" + in.tag + "#" + std::to_string(store.inline_signatures.size());
-                sig.declarations = std::move(inline_decls);
-                sig.prop_hash = compute_property_signature_hash(sig.declarations);
-                sig.is_random_or_minified = true;
-                sig.token_kind = "inline";
-                usage_acc[sig.class_name].add(in.tag, in.parent_tag, in.depth, 0);
-                store.inline_signatures.push_back(std::move(sig));
+        std::vector<std::vector<CssDeclaration>> parsed_inlines;
+        detail::parse_inline_declarations_batch(inline_nodes, parsed_inlines);
+        for (size_t idx = 0; idx < inline_nodes.size(); ++idx) {
+            if (parsed_inlines[idx].empty()) {
+                continue;
             }
+            const auto &in = inline_nodes[idx];
+            CssClassSignature sig;
+            sig.class_name = "inline@" + in.tag + "#" + std::to_string(store.inline_signatures.size());
+            sig.declarations = std::move(parsed_inlines[idx]);
+            sig.prop_hash = compute_property_signature_hash(sig.declarations);
+            sig.is_random_or_minified = true;
+            sig.token_kind = "inline";
+            usage_acc[sig.class_name].add(in.tag, in.parent_tag, in.depth, 0);
+            store.inline_signatures.push_back(std::move(sig));
         }
     }
 
@@ -201,15 +244,7 @@ CssSignatureStore analyze_css_from_docs(
         store.class_usage.emplace(cls, acc.finalize());
     }
 
-    size_t short_count = 0;
-    for (const auto &[cls, _] : class_decls) {
-        if (cls.size() <= 3 && !css_heuristics::is_common_short_semantic(cls)) {
-            ++short_count;
-        }
-    }
-    const bool looks_minified =
-        !class_decls.empty() &&
-        (short_count >= 4 || short_count * 10 >= class_decls.size() * 3);
+    const bool looks_minified = compute_looks_minified(class_decls);
 
     std::vector<std::string> sorted_classes;
     sorted_classes.reserve(class_decls.size());
@@ -249,6 +284,10 @@ CssSignatureStore analyze_css_from_docs(
             candidates.push_back(&sig);
         }
     }
+    std::sort(candidates.begin(), candidates.end(), [](const CssClassSignature *a, const CssClassSignature *b) {
+        if (a->prop_hash != b->prop_hash) return a->prop_hash < b->prop_hash;
+        return a->class_name < b->class_name;
+    });
 
     const size_t n = candidates.size();
     std::vector<uint8_t> visited(n, 0);
@@ -256,38 +295,77 @@ CssSignatureStore analyze_css_from_docs(
         if (visited[i]) continue;
         visited[i] = 1;
 
+        const CssClassSignature *anchor = candidates[i];
+        const auto it_ua = store.class_usage.find(anchor->class_name);
+        const HtmlUsageProfile *ua = (it_ua != store.class_usage.end()) ? &it_ua->second : nullptr;
+
         std::vector<size_t> cluster{i};
-        std::vector<size_t> queue{i};
-        while (!queue.empty()) {
-            const size_t cur = queue.back();
-            queue.pop_back();
-            const CssClassSignature *sa = candidates[cur];
-            const auto it_ua = store.class_usage.find(sa->class_name);
-            const HtmlUsageProfile *ua = (it_ua != store.class_usage.end()) ? &it_ua->second : nullptr;
+        for (size_t j = i + 1; j < n; ++j) {
+            if (visited[j]) continue;
+            const CssClassSignature *sb = candidates[j];
+            const bool anchor_prop_match =
+                (anchor->prop_hash == sb->prop_hash) ||
+                (compute_property_jaccard(anchor->declarations, sb->declarations) >= cfg.min_prop_jaccard);
+            if (!anchor_prop_match) continue;
 
-            for (size_t j = 0; j < n; ++j) {
-                if (visited[j]) continue;
-                const CssClassSignature *sb = candidates[j];
-                const bool prop_match =
-                    (sa->prop_hash == sb->prop_hash) ||
-                    (compute_property_jaccard(sa->declarations, sb->declarations) >= cfg.min_prop_jaccard);
-                if (!prop_match) continue;
+            const auto it_ub = store.class_usage.find(sb->class_name);
+            const HtmlUsageProfile *ub = (it_ub != store.class_usage.end()) ? &it_ub->second : nullptr;
+            if (!detail::html_usages_compatible(ua, ub, cfg.max_simhash_hamming)) {
+                continue;
+            }
 
-                const auto it_ub = store.class_usage.find(sb->class_name);
-                const HtmlUsageProfile *ub = (it_ub != store.class_usage.end()) ? &it_ub->second : nullptr;
-                if (!detail::html_usages_compatible(ua, ub, cfg.max_simhash_hamming)) {
-                    continue;
+            // Complete-linkage guard: ensure candidate `j` is also compatible with all existing cluster members.
+            bool all_ok = true;
+            for (size_t k_idx = 1; k_idx < cluster.size(); ++k_idx) {
+                const CssClassSignature *sk = candidates[cluster[k_idx]];
+                const bool pair_prop =
+                    (sk->prop_hash == sb->prop_hash) ||
+                    (compute_property_jaccard(sk->declarations, sb->declarations) >= cfg.min_prop_jaccard);
+                if (!pair_prop) {
+                    all_ok = false;
+                    break;
                 }
+                const auto it_uk = store.class_usage.find(sk->class_name);
+                const HtmlUsageProfile *uk = (it_uk != store.class_usage.end()) ? &it_uk->second : nullptr;
+                if (!detail::html_usages_compatible(uk, ub, cfg.max_simhash_hamming)) {
+                    all_ok = false;
+                    break;
+                }
+            }
+            if (!all_ok) continue;
 
-                visited[j] = 1;
-                cluster.push_back(j);
-                queue.push_back(j);
+            visited[j] = 1;
+            cluster.push_back(j);
+        }
+
+        // Choose representative deterministically by (occurrence_count desc, decl_count desc, prop_hash asc, class_name asc)
+        const CssClassSignature *rep = candidates[cluster.front()];
+        uint32_t rep_occ = 0;
+        if (const auto it_r = store.class_usage.find(rep->class_name); it_r != store.class_usage.end()) {
+            rep_occ = it_r->second.occurrence_count;
+        }
+        for (size_t k_idx = 1; k_idx < cluster.size(); ++k_idx) {
+            const CssClassSignature *cand = candidates[cluster[k_idx]];
+            uint32_t cand_occ = 0;
+            if (const auto it_c = store.class_usage.find(cand->class_name); it_c != store.class_usage.end()) {
+                cand_occ = it_c->second.occurrence_count;
+            }
+            const bool better =
+                (cand_occ != rep_occ) ? (cand_occ > rep_occ)
+                : (cand->declarations.size() != rep->declarations.size())
+                    ? (cand->declarations.size() > rep->declarations.size())
+                    : (cand->prop_hash != rep->prop_hash)
+                        ? (cand->prop_hash < rep->prop_hash)
+                        : (cand->class_name < rep->class_name);
+            if (better) {
+                rep = cand;
+                rep_occ = cand_occ;
             }
         }
 
         CssClassGroup grp;
-        grp.prop_hash = candidates[i]->prop_hash;
-        grp.representative_declarations = candidates[i]->declarations;
+        grp.prop_hash = rep->prop_hash;
+        grp.representative_declarations = rep->declarations;
         for (size_t idx : cluster) {
             const auto *s = candidates[idx];
             grp.members.push_back(s->class_name);
@@ -303,6 +381,36 @@ CssSignatureStore analyze_css_from_docs(
                                       : grp.usage.tag_counts.front().first;
         grp.group_id = "grp_" + common::u64_to_hex(grp.prop_hash) + "_" + primary_tag;
         store.groups.push_back(std::move(grp));
+    }
+
+    // Disambiguate colliding group_ids deterministically using DOM context hash.
+    std::unordered_map<std::string, std::vector<size_t>> id_indices;
+    for (size_t gi = 0; gi < store.groups.size(); ++gi) {
+        id_indices[store.groups[gi].group_id].push_back(gi);
+    }
+    for (auto &[gid, idxs] : id_indices) {
+        if (idxs.size() <= 1) continue;
+        std::sort(idxs.begin(), idxs.end(), [&](size_t a, size_t b) {
+            const auto &ua = store.groups[a].usage;
+            const auto &ub = store.groups[b].usage;
+            const std::string_view pa = ua.parent_tag_counts.empty() ? std::string_view{} : std::string_view(ua.parent_tag_counts.front().first);
+            const std::string_view pb = ub.parent_tag_counts.empty() ? std::string_view{} : std::string_view(ub.parent_tag_counts.front().first);
+            if (pa != pb) return pa < pb;
+            const int da = static_cast<int>(ua.avg_depth + 0.5f);
+            const int db = static_cast<int>(ub.avg_depth + 0.5f);
+            if (da != db) return da < db;
+            return ua.centroid_simhash < ub.centroid_simhash;
+        });
+        std::unordered_map<std::string, uint32_t> suffix_counts;
+        for (size_t gi : idxs) {
+            const uint64_t chash = detail::compute_group_context_hash(store.groups[gi].usage);
+            std::string candidate_id = store.groups[gi].group_id + "_" + common::u64_to_hex(chash).substr(0, 8);
+            const uint32_t seq = ++suffix_counts[candidate_id];
+            if (seq > 1) {
+                candidate_id += "_" + std::to_string(seq);
+            }
+            store.groups[gi].group_id = std::move(candidate_id);
+        }
     }
 
     if (reference_store != nullptr && !reference_store->groups.empty()) {
@@ -364,30 +472,97 @@ std::unordered_map<std::string, std::string> match_classes_to_groups(
     uint8_t max_simhash_hamming) {
     std::unordered_map<std::string, std::string> result;
 
+    std::unordered_map<uint64_t, std::vector<size_t>> ref_groups_by_hash;
+    ref_groups_by_hash.reserve(reference.groups.size());
+    for (size_t gi = 0; gi < reference.groups.size(); ++gi) {
+        ref_groups_by_hash[reference.groups[gi].prop_hash].push_back(gi);
+    }
+
+    std::unordered_map<uint64_t, std::vector<size_t>> ref_sigs_by_hash;
+    ref_sigs_by_hash.reserve(reference.signatures.size());
+    for (size_t si = 0; si < reference.signatures.size(); ++si) {
+        if (reference.signatures[si].is_random_or_minified) {
+            ref_sigs_by_hash[reference.signatures[si].prop_hash].push_back(si);
+        }
+    }
+
     for (const auto &sig : observed.signatures) {
+        if (!sig.is_random_or_minified) {
+            continue;
+        }
         const auto it_obs_u = observed.class_usage.find(sig.class_name);
         const HtmlUsageProfile *obs_u =
             (it_obs_u != observed.class_usage.end()) ? &it_obs_u->second : nullptr;
 
         float best_score = -1.0f;
+        uint64_t best_hamming = UINT64_MAX;
         std::string best_group_id;
 
-        for (const auto &ref_grp : reference.groups) {
-            if (!detail::html_usages_compatible(obs_u, &ref_grp.usage, max_simhash_hamming)) {
-                continue;
+        // 1. O(1) exact prop_hash fast path in reference.groups
+        if (const auto it_exact = ref_groups_by_hash.find(sig.prop_hash);
+            it_exact != ref_groups_by_hash.end()) {
+            for (size_t gi : it_exact->second) {
+                const auto &ref_grp = reference.groups[gi];
+                if (!detail::html_usages_compatible(obs_u, &ref_grp.usage, max_simhash_hamming)) {
+                    continue;
+                }
+                const uint64_t hd = detail::usage_hamming_or_zero(obs_u, &ref_grp.usage);
+                if (best_group_id.empty() || hd < best_hamming) {
+                    best_score = 1.0f;
+                    best_hamming = hd;
+                    best_group_id = ref_grp.group_id;
+                }
             }
-            const float score = (sig.prop_hash == ref_grp.prop_hash)
-                                    ? 1.0f
-                                    : compute_property_jaccard(
-                                          sig.declarations, ref_grp.representative_declarations);
-            if (score >= min_prop_jaccard && score > best_score) {
-                best_score = score;
-                best_group_id = ref_grp.group_id;
+        }
+
+        // 2. Jaccard fallback across reference.groups
+        if (best_group_id.empty()) {
+            for (const auto &ref_grp : reference.groups) {
+                if (!detail::html_usages_compatible(obs_u, &ref_grp.usage, max_simhash_hamming)) {
+                    continue;
+                }
+                const float score = (sig.prop_hash == ref_grp.prop_hash)
+                                        ? 1.0f
+                                        : compute_property_jaccard(
+                                              sig.declarations, ref_grp.representative_declarations);
+                if (score >= min_prop_jaccard) {
+                    const uint64_t hd = detail::usage_hamming_or_zero(obs_u, &ref_grp.usage);
+                    if (score > best_score || (score == best_score && hd < best_hamming)) {
+                        best_score = score;
+                        best_hamming = hd;
+                        best_group_id = ref_grp.group_id;
+                    }
+                }
+            }
+        }
+
+        // 3. Singleton fallback in reference.signatures (exact hash then Jaccard)
+        if (best_group_id.empty()) {
+            if (const auto it_exact_s = ref_sigs_by_hash.find(sig.prop_hash);
+                it_exact_s != ref_sigs_by_hash.end()) {
+                for (size_t si : it_exact_s->second) {
+                    const auto &ref_sig = reference.signatures[si];
+                    const auto it_ref_u = reference.class_usage.find(ref_sig.class_name);
+                    const HtmlUsageProfile *ref_u =
+                        (it_ref_u != reference.class_usage.end()) ? &it_ref_u->second : nullptr;
+                    if (!detail::html_usages_compatible(obs_u, ref_u, max_simhash_hamming)) {
+                        continue;
+                    }
+                    const uint64_t hd = detail::usage_hamming_or_zero(obs_u, ref_u);
+                    if (best_group_id.empty() || hd < best_hamming) {
+                        best_score = 1.0f;
+                        best_hamming = hd;
+                        best_group_id = "sig_" + common::u64_to_hex(ref_sig.prop_hash);
+                    }
+                }
             }
         }
 
         if (best_group_id.empty()) {
             for (const auto &ref_sig : reference.signatures) {
+                if (!ref_sig.is_random_or_minified) {
+                    continue;
+                }
                 const auto it_ref_u = reference.class_usage.find(ref_sig.class_name);
                 const HtmlUsageProfile *ref_u =
                     (it_ref_u != reference.class_usage.end()) ? &it_ref_u->second : nullptr;
@@ -398,9 +573,13 @@ std::unordered_map<std::string, std::string> match_classes_to_groups(
                                         ? 1.0f
                                         : compute_property_jaccard(
                                               sig.declarations, ref_sig.declarations);
-                if (score >= min_prop_jaccard && score > best_score) {
-                    best_score = score;
-                    best_group_id = "sig_" + common::u64_to_hex(ref_sig.prop_hash);
+                if (score >= min_prop_jaccard) {
+                    const uint64_t hd = detail::usage_hamming_or_zero(obs_u, ref_u);
+                    if (score > best_score || (score == best_score && hd < best_hamming)) {
+                        best_score = score;
+                        best_hamming = hd;
+                        best_group_id = "sig_" + common::u64_to_hex(ref_sig.prop_hash);
+                    }
                 }
             }
         }

@@ -1,0 +1,56 @@
+/* Styled-Components / Emotion v2 build: rotated hashes + minification drift */
+.sc-grid-z9y8x7 {
+    padding: 0;
+    gap: 16px;
+    grid-template-columns: repeat(2, 1fr);
+    display: grid;
+}
+
+@media (min-width: 768px) {
+    .sc-grid-z9y8x7 {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+
+.sc-card-w6v5u4 {
+    background-color: #ffffff;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 16px;
+    border-radius: 8px;
+    border: 1px solid #dddddd;
+    flex-direction: column;
+    display: flex;
+}
+
+.sc-card-w6v5u4:hover {
+    border-color: #999999;
+    background-color: #f9f9f9;
+}
+
+.sc-card-w6v5u4 .sc-title-t3s2r1 {
+    margin: 0 0 8px 0;
+    color: #111111;
+    font-weight: 700;
+    font-size: 18px;
+    font-family: "Inter", sans-serif;
+}
+
+.sc-card-w6v5u4 .sc-price-q0p9o8 {
+    color: #00aa77;
+    font-weight: 600;
+    font-size: 16px;
+}
+
+.sc-badge-n7m6l5 {
+    color: #222255;
+    background-color: #eeeeff;
+    padding: 2px 6px;
+    font-size: 12px;
+    display: inline-block;
+}
+
+.sc-badge-n7m6l5::before {
+    color: #00aa77;
+    content: "*";
+}

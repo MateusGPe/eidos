@@ -1,0 +1,55 @@
+/* Next.js CSS Modules v2: rotated hashes + minor property drift (Jaccard >= 0.75) */
+.site-header { display: flex; justify-content: space-between; padding: 16px; border-bottom: 1px solid #eeeeee; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 9999px; font-size: 12px; }
+.job-meta { display: flex; gap: 12px; color: #555555; font-size: 14px; }
+
+@layer components {
+    .JobCard_root__z9w8v {
+        background-color: #ffffff;
+        border-radius: 6px;
+        border: 1px solid #e2e8f0;
+        padding: 16px;
+        flex-direction: column;
+        display: flex;
+        margin: 0;
+    }
+
+    @supports (display: grid) {
+        .JobCard_list__k1l2m {
+            gap: 16px;
+            display: grid;
+        }
+    }
+
+    .JobCard_title__n3o4p {
+        color: #0f172a;
+        font-weight: 700;
+        font-size: 18px;
+    }
+
+    .JobCard_company__q5r6s {
+        color: #334155;
+        font-weight: 600;
+        font-size: 14px;
+    }
+
+    .JobCard_salary__t7u8v {
+        color: #059669;
+        font-weight: 600;
+        font-size: 14px;
+    }
+}
+
+.Promo_box__c1d2e {
+    background-color: #f8fafc;
+    border: 1px solid #cbd5e1;
+    padding: 12px;
+    display: flex;
+}
+
+.JobCard_box__f3g4h {
+    background-color: #f8fafc;
+    border: 1px solid #cbd5e1;
+    padding: 12px;
+    display: flex;
+}

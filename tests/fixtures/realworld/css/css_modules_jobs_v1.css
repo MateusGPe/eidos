@@ -1,0 +1,55 @@
+/* Next.js CSS Modules v1 with @layer, @supports, semantic classes, and shared-CSS collision */
+.site-header { display: flex; justify-content: space-between; padding: 16px; border-bottom: 1px solid #eeeeee; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 9999px; font-size: 12px; }
+.job-meta { display: flex; gap: 12px; color: #555555; font-size: 14px; }
+
+@layer components {
+    .JobCard_root__a1b2c {
+        display: flex;
+        flex-direction: column;
+        padding: 16px;
+        border: 1px solid #e2e8f0;
+        border-radius: 6px;
+        background-color: #ffffff;
+    }
+
+    @supports (display: grid) {
+        .JobCard_list__x9y8z {
+            display: grid;
+            gap: 16px;
+        }
+    }
+
+    .JobCard_title__d3e4f {
+        font-size: 18px;
+        font-weight: 700;
+        color: #0f172a;
+    }
+
+    .JobCard_company__g5h6i {
+        font-size: 14px;
+        font-weight: 600;
+        color: #334155;
+    }
+
+    .JobCard_salary__j7k8l {
+        font-size: 14px;
+        font-weight: 600;
+        color: #059669;
+    }
+}
+
+/* Identical CSS declarations in two different DOM contexts (<aside> vs <main>) */
+.Promo_box__p1q2r {
+    display: flex;
+    padding: 12px;
+    border: 1px solid #cbd5e1;
+    background-color: #f8fafc;
+}
+
+.JobCard_box__m3n4o {
+    display: flex;
+    padding: 12px;
+    border: 1px solid #cbd5e1;
+    background-color: #f8fafc;
+}
