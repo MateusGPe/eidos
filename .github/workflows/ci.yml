@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - "src/**"
+      - "include/**"
+      - "tests/**"
+      - "cli/**"
+      - "cmake/**"
+      - "CMakeLists.txt"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - "src/**"
+      - "include/**"
+      - "tests/**"
+      - "cli/**"
+      - "cmake/**"
+      - "CMakeLists.txt"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build & Test (${{ matrix.target.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - name: ubuntu
+            os: ubuntu-latest
+            build_type: RelWithDebInfo
+          - name: windows
+            os: windows-latest
+            build_type: Release
+    runs-on: ${{ matrix.target.os }}
+
+    env:
+      CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache CPM dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+          restore-keys: |
+            cpm-${{ runner.os }}-
+
+      - name: Configure (${{ matrix.target.name }})
+        run: >-
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=${{ matrix.target.build_type }}
+          -DEIDOS_BUILD_BENCHMARKS=OFF
+
+      - name: Build (${{ matrix.target.name }})
+        run: cmake --build build --config ${{ matrix.target.build_type }} --parallel
+
+      - name: Test (${{ matrix.target.name }})
+        run: ctest --test-dir build -C ${{ matrix.target.build_type }} --output-on-failure --parallel 4
