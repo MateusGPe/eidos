@@ -615,4 +615,25 @@ if(NOT rc EQUAL 0 OR NOT out MATCHES "complete -c eidos")
   message(FATAL_ERROR "eidos completions fish failed (${rc}): ${err}")
 endif()
 
+# Error / edge-case exit codes
+execute_process(COMMAND "${EIDOS_BIN}" extract --format=bogus "${RULES_FILE}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html" RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for extract --format=bogus")
+endif()
+
+execute_process(COMMAND "${EIDOS_BIN}" extract "${WORK_DIR}/nonexistent_rules.json" "${FIXTURES_DIR}/01_ecommerce_cards_test.html" RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for missing rules file")
+endif()
+
+execute_process(COMMAND "${EIDOS_BIN}" bind "${RULES_FILE}" --map "{bad" RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for invalid bind --map JSON")
+endif()
+
+execute_process(COMMAND "${EIDOS_BIN}" help bogus_topic RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for unknown help topic")
+endif()
+
 file(REMOVE "${RULES_FILE}" "${LABELED_RULES}" "${BOUND_RULES}" "${MAP_FILE}" "${DRIFT_HTML}" "${CTX_OVERLAY1}" "${CTX_OVERLAY2}" "${CTX_MERGED}" "${OUT_EXTRACT}" "${RUN_MODEL}")

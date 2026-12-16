@@ -249,3 +249,16 @@ TEST_CASE("RuntimeContext is thread-safe under concurrent readers and writers", 
         th.join();
     }
 }
+
+TEST_CASE("RuntimeContext add_list_item persists across subsequent language/toolkit narrowing", "[context][packs]") {
+    UniqueCtx ctx(eidos_context_create());
+    REQUIRE(ctx.ptr != nullptr);
+    REQUIRE(eidos_context_add_list_item(ctx.ptr, "currency_prefixes", "CHF"));
+    const char *langs[] = {"en"};
+    REQUIRE(eidos_context_set_list(ctx.ptr, "languages", langs, 1));
+    char *saved_c = eidos_context_save_json(ctx.ptr);
+    REQUIRE(saved_c != nullptr);
+    const std::string saved(saved_c);
+    eidos_free_string(saved_c);
+    REQUIRE(saved.find("\"CHF\"") != std::string::npos);
+}

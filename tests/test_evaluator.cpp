@@ -329,3 +329,34 @@ TEST_CASE("Extraction on pages with no matching container or only a single looka
     REQUIRE(j["records"].is_array());
     eidos_free_model(m);
 }
+
+TEST_CASE("Extraction handles repeating attribute arrays and repeating nested object arrays", "[evaluator][repeating]") {
+    const std::string html =
+        "<html><body><section class=\"items\">"
+        "<div class=\"item\">"
+        "  <h2>Alpha</h2>"
+        "  <a class=\"lnk\" href=\"/a1\">L1</a><a class=\"lnk\" href=\"/a2\">L2</a>"
+        "  <ul class=\"specs\"><li><span>Weight</span><b>1kg</b></li><li><span>Color</span><b>Red</b></li></ul>"
+        "</div>"
+        "<div class=\"item\">"
+        "  <h2>Beta</h2>"
+        "  <a class=\"lnk\" href=\"/b1\">L1</a>"
+        "  <ul class=\"specs\"><li><span>Weight</span><b>2kg</b></li></ul>"
+        "</div>"
+        "<div class=\"item\">"
+        "  <h2>Gamma</h2>"
+        "  <ul class=\"specs\"><li><span>Weight</span><b>3kg</b></li><li><span>Size</span><b>M</b></li></ul>"
+        "</div>"
+        "</section></body></html>";
+
+    const char *docs[] = {html.data()};
+    const size_t lens[] = {html.size()};
+    eidos_model_t *m = eidos_fit_html(docs, lens, 1, nullptr);
+    REQUIRE(m != nullptr);
+
+    const auto out = hv_extract(m, html);
+    REQUIRE(out["records"].size() == 3);
+    REQUIRE(out["records"][0].is_object());
+    REQUIRE(out["records"][2].is_object());
+    eidos_free_model(m);
+}

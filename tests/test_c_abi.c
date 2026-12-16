@@ -1,4 +1,7 @@
 #include "eidos.h"
+#if defined(EIDOS_HAS_CSS_SIGNATURES) && EIDOS_HAS_CSS_SIGNATURES
+#include "eidos_css.h"
+#endif
 
 #include <math.h>
 #include <stddef.h>
@@ -135,6 +138,76 @@ int main(void) {
     EIDOS_CHECK(eidos_extract_tree_with_options(NULL, NULL, &ext_opts) == NULL);
     EIDOS_CHECK(eidos_extract_html_with_diag_options(NULL, html, strlen(html), &ext_opts) == NULL);
     EIDOS_CHECK(eidos_extract_tree_with_diag_options(NULL, NULL, &ext_opts) == NULL);
+
+#if defined(EIDOS_HAS_CSS_SIGNATURES) && EIDOS_HAS_CSS_SIGNATURES
+    {
+        eidos_css_config_t ccfg = eidos_css_default_config();
+        EIDOS_CHECK(fabsf(ccfg.min_prop_jaccard - 0.75f) < 1e-6f);
+        EIDOS_CHECK(ccfg.max_simhash_hamming == 14);
+        EIDOS_CHECK(ccfg.include_inline_styles == true);
+        EIDOS_CHECK(ccfg.resolve_local_links == false);
+        EIDOS_CHECK(ccfg.base_dir == NULL);
+        EIDOS_CHECK(ccfg.detect_minified == true);
+
+        /* Null / invalid pointer guards */
+        EIDOS_CHECK(eidos_css_analyze(NULL, NULL, 1, NULL, NULL, 0, NULL, NULL) == NULL);
+        EIDOS_CHECK(eidos_css_analyze(NULL, NULL, 0, NULL, NULL, 1, NULL, NULL) == NULL);
+        EIDOS_CHECK(eidos_css_export_json(NULL) == NULL);
+        EIDOS_CHECK(eidos_css_import_json(NULL, 0) == NULL);
+        EIDOS_CHECK(eidos_css_import_json("", 0) == NULL);
+        EIDOS_CHECK(eidos_css_import_json("{bad", 4) == NULL);
+        EIDOS_CHECK(eidos_css_match_json(NULL, NULL, 0.75f, 14) == NULL);
+        eidos_css_free_string(NULL);
+        eidos_css_store_free(NULL);
+
+        /* Deterministic sorted JSON key order in eidos_css_match_json */
+        const char *ref_css[] = {
+            ".css-z9x1k2 { color: #111111; font-weight: bold; } "
+            ".css-a9x1k2 { display: flex; gap: 8px; } "
+            ".css-m9x1k2 { margin: 4px; padding: 6px; }"
+        };
+        const char *ref_html[] = {
+            "<div class=\"css-z9x1k2\">Z</div><div class=\"css-a9x1k2\">A</div><div class=\"css-m9x1k2\">M</div>"
+        };
+        const size_t ref_css_len[] = { strlen(ref_css[0]) };
+        const size_t ref_html_len[] = { strlen(ref_html[0]) };
+        eidos_css_store_t *ref = eidos_css_analyze(
+            ref_css, ref_css_len, 1, ref_html, ref_html_len, 1, NULL, &ccfg);
+        EIDOS_CHECK(ref != NULL);
+
+        const char *obs_css[] = {
+            ".css-z8y2j3 { color: #111111; font-weight: bold; } "
+            ".css-a8y2j3 { display: flex; gap: 8px; } "
+            ".css-m8y2j3 { margin: 4px; padding: 6px; }"
+        };
+        const char *obs_html[] = {
+            "<div class=\"css-z8y2j3\">Z</div><div class=\"css-a8y2j3\">A</div><div class=\"css-m8y2j3\">M</div>"
+        };
+        const size_t obs_css_len[] = { strlen(obs_css[0]) };
+        const size_t obs_html_len[] = { strlen(obs_html[0]) };
+        eidos_css_store_t *obs = eidos_css_analyze(
+            obs_css, obs_css_len, 1, obs_html, obs_html_len, 1, NULL, &ccfg);
+        EIDOS_CHECK(obs != NULL);
+
+        char *match_json = eidos_css_match_json(obs, ref, 0.75f, 14);
+        EIDOS_CHECK(match_json != NULL);
+        const char *pos_a = strstr(match_json, "\"css-a8y2j3\"");
+        const char *pos_m = strstr(match_json, "\"css-m8y2j3\"");
+        const char *pos_z = strstr(match_json, "\"css-z8y2j3\"");
+        EIDOS_CHECK(pos_a != NULL && pos_m != NULL && pos_z != NULL);
+        EIDOS_CHECK(pos_a < pos_m && pos_m < pos_z);
+        eidos_css_free_string(match_json);
+
+        char *exported = eidos_css_export_json(ref);
+        EIDOS_CHECK(exported != NULL);
+        eidos_css_store_t *imported = eidos_css_import_json(exported, strlen(exported));
+        EIDOS_CHECK(imported != NULL);
+        eidos_css_store_free(imported);
+        eidos_css_free_string(exported);
+        eidos_css_store_free(obs);
+        eidos_css_store_free(ref);
+    }
+#endif
 
     return 0;
 }

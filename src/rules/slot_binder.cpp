@@ -2,9 +2,9 @@
 
 #include <jsoncons/json.hpp>
 
+#include <map>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -51,7 +51,7 @@ std::unique_ptr<CompiledModel> bind_slots(
             return cloned->slots.size();
         };
 
-        std::unordered_map<size_t, std::string> pending_renames;
+        std::map<size_t, std::string> pending_renames;
         if (doc.contains("rename")) {
             const auto &ren = doc["rename"];
             if (!ren.is_object()) {

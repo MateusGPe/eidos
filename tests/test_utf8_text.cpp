@@ -69,3 +69,35 @@ TEST_CASE("StringInterner: intern_lower_utf8 folds ASCII and UTF-8 deterministic
     REQUIRE(in.resolve(u1) == "\xC3\xA9" "a");
 #endif
 }
+
+TEST_CASE("utf8_text: edge cases for empty, invalid UTF-8, and boundary matching", "[utf8_text]") {
+    REQUIRE(normalize_nfc("") == "");
+    REQUIRE(fold_case_utf8("") == "");
+    REQUIRE_FALSE(contains_icase_utf8("abc", ""));
+    REQUIRE_FALSE(contains_icase_utf8("", "abc"));
+    REQUIRE_FALSE(contains_word_icase_utf8("abc", ""));
+    REQUIRE_FALSE(contains_word_icase_utf8("", "abc"));
+    REQUIRE(contains_word_icase_utf8("cart", "cart"));
+    REQUIRE(contains_word_icase_utf8("a-cart-b", "cart"));
+    REQUIRE(contains_word_icase_utf8("my_cart", "cart"));
+    REQUIRE_FALSE(contains_word_icase_utf8("mycart", "cart"));
+    REQUIRE_FALSE(contains_word_icase_utf8("cartitem", "cart"));
+
+    REQUIRE_FALSE(contains_icase_utf8("hello", "world"));
+    REQUIRE_FALSE(contains_word_icase_utf8("hello", "world"));
+#if EIDOS_HAS_UTF8PROC
+    // Alternating Unicode + ASCII whitespace and line/paragraph separators (U+2028)
+    REQUIRE(trim_ws("\xC2\xA0 \xE2\x80\xA8" "ok" " \xC2\xA0") == "ok");
+    // Unicode word boundary checks with non-ASCII prefix/suffix characters
+    REQUIRE_FALSE(contains_word_icase_utf8("\xC3\xA9" "cart", "cart"));
+    REQUIRE_FALSE(contains_word_icase_utf8("cart\xC3\xA9", "cart"));
+    REQUIRE(contains_word_icase_utf8("\xC3\xA9 cart \xE2\x80\x94", "cart"));
+#endif
+    // Invalid UTF-8 sequences must not crash or hang
+    const std::string bad_utf8 = "\xFF\xFE\x80\xC3\x28";
+    REQUIRE_FALSE(is_ascii_only(bad_utf8));
+    (void)trim_ws(bad_utf8);
+    (void)normalize_nfc(bad_utf8);
+    (void)fold_case_utf8(bad_utf8);
+    REQUIRE_FALSE(contains_icase_utf8(bad_utf8, "abc"));
+}

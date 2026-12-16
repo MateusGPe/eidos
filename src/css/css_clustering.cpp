@@ -384,7 +384,7 @@ CssSignatureStore analyze_css_from_docs(
     }
 
     // Disambiguate colliding group_ids deterministically using DOM context hash.
-    std::unordered_map<std::string, std::vector<size_t>> id_indices;
+    std::map<std::string, std::vector<size_t>> id_indices;
     for (size_t gi = 0; gi < store.groups.size(); ++gi) {
         id_indices[store.groups[gi].group_id].push_back(gi);
     }
@@ -399,9 +399,12 @@ CssSignatureStore analyze_css_from_docs(
             const int da = static_cast<int>(ua.avg_depth + 0.5f);
             const int db = static_cast<int>(ub.avg_depth + 0.5f);
             if (da != db) return da < db;
-            return ua.centroid_simhash < ub.centroid_simhash;
+            if (ua.centroid_simhash != ub.centroid_simhash) {
+                return ua.centroid_simhash < ub.centroid_simhash;
+            }
+            return store.groups[a].members < store.groups[b].members;
         });
-        std::unordered_map<std::string, uint32_t> suffix_counts;
+        std::map<std::string, uint32_t> suffix_counts;
         for (size_t gi : idxs) {
             const uint64_t chash = detail::compute_group_context_hash(store.groups[gi].usage);
             std::string candidate_id = store.groups[gi].group_id + "_" + common::u64_to_hex(chash).substr(0, 8);

@@ -422,4 +422,27 @@ TEST_CASE("Colliding (prop_hash, primary_tag) groups in distinct DOM contexts ge
     CHECK(store.groups[0].group_id != store.groups[1].group_id);
 }
 
+TEST_CASE("Colliding groups with identical DOM context disambiguate deterministically", "[css][determinism]") {
+    const std::string css = R"css(
+        .sc-dup111 { display: flex; padding: 12px; border: 1px solid #ccc; }
+        .sc-dup222 { display: flex; padding: 12px; border: 1px solid #ccc; }
+    )css";
+    const std::string html = R"html(
+        <html><body>
+            <main><div class="sc-dup111"><span>Alpha Beta Gamma Delta</span><a href="/1">Link One</a></div></main>
+            <main><div class="sc-dup222"><b>100</b><em>200</em><p>Paragraph text here</p></div></main>
+        </body></html>
+    )html";
+
+    CssAnalyzeConfig cfg;
+    cfg.max_simhash_hamming = 0;
+    const auto s1 = analyze_css_and_html({css}, {html}, nullptr, cfg);
+    const auto s2 = analyze_css_and_html({css}, {html}, nullptr, cfg);
+    REQUIRE(s1.groups.size() == 2);
+    REQUIRE(s2.groups.size() == 2);
+    CHECK(s1.groups[0].group_id != s1.groups[1].group_id);
+    CHECK(s1.groups[0].group_id == s2.groups[0].group_id);
+    CHECK(s1.groups[1].group_id == s2.groups[1].group_id);
+}
+
 #endif // EIDOS_HAS_CSS_SIGNATURES

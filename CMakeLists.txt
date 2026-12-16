@@ -40,6 +40,8 @@ set(EIDOS_CORE_SOURCES
   src/api/eidos_distill_api.cpp
   src/api/eidos_doc_api.cpp
   src/api/eidos_model_api.cpp
+  src/api/fit_full_page.cpp
+  src/api/fit_orchestrator.cpp
   src/common/dom_text.cpp
   src/common/filter_matcher.cpp
   src/common/utf8_text.cpp
@@ -52,6 +54,7 @@ set(EIDOS_CORE_SOURCES
   src/induction/aligner_stm.cpp
   src/induction/classifier.cpp
   src/induction/mdr_cluster.cpp
+  src/induction/mdr_sibling_cluster.cpp
   src/induction/pattern_detectors.cpp
   src/induction/schema_ops.cpp
   src/induction/slot_naming.cpp
@@ -76,6 +79,7 @@ if(EIDOS_ENABLE_CSS_SIGNATURES)
     src/css/css_clustering.cpp
     src/css/css_json.cpp
     src/css/css_parser.cpp
+    src/css/css_rule_walker.cpp
     src/css/css_usage.cpp
     src/css/css_value_norm.cpp
   )

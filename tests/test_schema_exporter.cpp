@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "eidos.h"
+#include "model.hpp"
+#include "rules/schema_exporter.hpp"
 #include <jsoncons/json.hpp>
 
 #include <string>
@@ -76,3 +78,60 @@ TEST_CASE("Schema exporter emits JSON Schema, Pydantic v2, and TypeScript interf
 
     eidos_free_model(model);
 }
+
+#if EIDOS_HAS_SCHEMA_EXPORT
+TEST_CASE("Schema exporter covers all SlotTypes, optionality, non-identifier names, empty slots, and regions", "[rules][schema_export]") {
+    using eidos::CompiledModel;
+    using eidos::SlotMetrics;
+    using eidos::SlotType;
+    using eidos::rules::SchemaExportFormat;
+    using eidos::rules::export_model_schema;
+
+    CompiledModel model;
+    const SlotType all_types[] = {
+        SlotType::NUMBER, SlotType::PERCENTAGE, SlotType::DURATION, SlotType::BOOLEAN,
+        SlotType::CURRENCY, SlotType::QUANTITY, SlotType::GEO_COORDS, SlotType::CLASS_LIST,
+        SlotType::URL, SlotType::ISO_DATE, SlotType::PHONE, SlotType::EMAIL,
+        SlotType::IP_ADDRESS, SlotType::UUID, SlotType::TEXT,
+    };
+    for (size_t i = 0; i < sizeof(all_types) / sizeof(all_types[0]); ++i) {
+        SlotMetrics sm;
+        sm.name = (i == 0) ? "0-bad name!" : ("slot_" + std::to_string(i));
+        sm.inferred_type = all_types[i];
+        sm.required = (i % 2 == 0);
+        model.slots.push_back(std::move(sm));
+    }
+
+    CompiledModel reg_named;
+    reg_named.region_name = "div.side_bar";
+    SlotMetrics rsm;
+    rsm.name = "item";
+    rsm.inferred_type = SlotType::TEXT;
+    rsm.required = true;
+    reg_named.slots.push_back(rsm);
+
+    CompiledModel reg_unnamed;
+    reg_unnamed.region_name = "";
+    model.regions.push_back(std::move(reg_named));
+    model.regions.push_back(std::move(reg_unnamed));
+
+    const std::string js = export_model_schema(model, SchemaExportFormat::JSON_SCHEMA);
+    const auto parsed = jsoncons::json::parse(js);
+    REQUIRE(parsed["properties"].contains("regions"));
+    REQUIRE(parsed["properties"]["records"]["items"]["properties"].contains("0-bad name!"));
+
+    const std::string py = export_model_schema(model, SchemaExportFormat::PYDANTIC);
+    REQUIRE(py.find("_0_bad_name_: float | int | str  # source slot: 0-bad name!") != std::string::npos);
+    REQUIRE(py.find("Optional[bool | str] = None") != std::string::npos);
+    REQUIRE(py.find("class EidosDivSideBarRecord(BaseModel):") != std::string::npos);
+    REQUIRE(py.find("class EidosRegion1Record(BaseModel):") != std::string::npos);
+    REQUIRE(py.find("    pass") != std::string::npos);
+    REQUIRE(py.find("regions: Optional[list[dict[str, Any]]] = None") != std::string::npos);
+
+    const std::string ts = export_model_schema(model, SchemaExportFormat::TYPESCRIPT);
+    REQUIRE(ts.find("\"0-bad name!\": number | string;") != std::string::npos);
+    REQUIRE(ts.find("slot_1?: number | string;") != std::string::npos);
+    REQUIRE(ts.find("export interface EidosDivSideBarRecord {") != std::string::npos);
+    REQUIRE(ts.find("regions?: Array<") != std::string::npos);
+}
+#endif

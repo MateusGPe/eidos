@@ -263,3 +263,22 @@ TEST_CASE("New language packs are discoverable, mergeable, and preserve user add
         REQUIRE(snap->purchase_cue_matcher.matches("\xE3\x82\xAB\xE3\x83\xBC\xE3\x83\x88"));
     }
 }
+
+TEST_CASE("Pack registry lookup, defaults, and bitmask helpers handle known and unknown IDs", "[packs]") {
+    REQUIRE(eidos::packs::find_toolkit_pack("does-not-exist") == nullptr);
+    REQUIRE(eidos::packs::find_language_pack("zz") == nullptr);
+    REQUIRE(eidos::packs::find_toolkit_pack("core_web") != nullptr);
+    REQUIRE(eidos::packs::find_language_pack("en") != nullptr);
+
+    const auto def_tk = eidos::packs::default_toolkit_ids();
+    const auto def_lg = eidos::packs::default_language_ids();
+    REQUIRE_FALSE(def_tk.empty());
+    REQUIRE_FALSE(def_lg.empty());
+
+    const std::array<std::string_view, 2> tk_ids = {"core_web", "unknown_tk"};
+    const std::array<std::string_view, 2> lg_ids = {"en", "unknown_lg"};
+    REQUIRE(eidos::packs::compute_toolkit_mask(tk_ids) ==
+            eidos::packs::find_toolkit_pack("core_web")->bit);
+    REQUIRE(eidos::packs::compute_language_mask(lg_ids) ==
+            eidos::packs::find_language_pack("en")->bit);
+}

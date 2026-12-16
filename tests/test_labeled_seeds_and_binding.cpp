@@ -1,4 +1,4 @@
-﻿#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include "eidos.h"
 #include "rule_compiler.hpp"
@@ -296,5 +296,45 @@ TEST_CASE("Labeled seeds tolerate null entries, empty values and unmatched label
     REQUIRE(names.count("second") == 0);
     // Extraction under the bound name still works end-to-end.
     REQUIRE(lb_extract_first(m, "first") == "T1");
+    eidos_free_model(m);
+}
+
+TEST_CASE("bind_slots emits deterministic slot_aliases order and version_hash for multi-slot renames", "[bind_slots][determinism]") {
+    const char *html =
+        "<html><body><div class=\"list\">"
+        "<div class=\"item\"><span>N1</span><b>$10</b><em>InStock</em><i>SKU1</i><u>Red</u></div>"
+        "<div class=\"item\"><span>N2</span><b>$20</b><em>Out</em><i>SKU2</i><u>Blue</u></div>"
+        "<div class=\"item\"><span>N3</span><b>$30</b><em>Low</em><i>SKU3</i><u>Green</u></div>"
+        "</div></body></html>";
+    const char *docs[] = {html};
+    const size_t lens[] = {std::strlen(html)};
+    eidos_config_t cfg = eidos_default_config();
+    eidos_model_t *m = eidos_fit_html(docs, lens, 1, &cfg);
+    REQUIRE(m != nullptr);
+    REQUIRE(m->compiled->slots.size() >= 5);
+
+    jsoncons::json rename_obj = jsoncons::json::object();
+    std::vector<std::pair<std::string, std::string>> expected_aliases;
+    for (size_t i = 0; i < m->compiled->slots.size(); ++i) {
+        const std::string &orig = m->compiled->slots[i].name;
+        std::string target = "field_" + std::to_string(i);
+        rename_obj[orig] = target;
+        expected_aliases.emplace_back(orig, target);
+    }
+    jsoncons::json mapping;
+    mapping["rename"] = std::move(rename_obj);
+    const std::string mapping_str = mapping.to_string();
+
+    eidos_model_t *b1 = lb_bind(m, mapping_str);
+    eidos_model_t *b2 = lb_bind(m, mapping_str);
+    REQUIRE(b1 != nullptr);
+    REQUIRE(b2 != nullptr);
+    REQUIRE(b1->compiled->metadata.slot_aliases == expected_aliases);
+    REQUIRE(b1->compiled->metadata.slot_aliases == b2->compiled->metadata.slot_aliases);
+    REQUIRE(b1->compiled->metadata.version_hash == b2->compiled->metadata.version_hash);
+    REQUIRE(eidos::save_rules_json(*b1->compiled) == eidos::save_rules_json(*b2->compiled));
+
+    eidos_free_model(b2);
+    eidos_free_model(b1);
     eidos_free_model(m);
 }

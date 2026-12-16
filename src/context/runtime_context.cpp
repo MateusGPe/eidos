@@ -34,38 +34,6 @@ void push_unique_sv(std::vector<std::string_view> &dst, std::string_view sv) {
     }
 }
 
-template <typename PackPtr, typename Getter>
-bool pack_contains(std::span<const PackPtr> packs, Getter getter, std::string_view val) noexcept {
-    for (const PackPtr p : packs) {
-        for (std::string_view sv : getter(*p)) {
-            if (sv == val) return true;
-        }
-    }
-    return false;
-}
-
-bool layer_has_in_packs(const detail::ResolvedPacks &rp, std::string_view key, std::string_view val) noexcept {
-    const std::span<const packs::ToolkitPack *const> tks(rp.toolkits);
-    const std::span<const packs::LanguagePack *const> lgs(rp.languages);
-    if (key == "currency_prefixes") return pack_contains(lgs, [](const auto &p) { return p.currency_prefixes; }, val);
-    if (key == "purchase_cues") return pack_contains(lgs, [](const auto &p) { return p.purchase_cues; }, val);
-    if (key == "non_price_number_exclusions") return pack_contains(lgs, [](const auto &p) { return p.non_price_number_exclusions; }, val);
-    if (key == "css_semantic_bigrams") return pack_contains(lgs, [](const auto &p) { return p.css_semantic_bigrams; }, val);
-    if (key == "generic_classes") return pack_contains(tks, [](const auto &p) { return p.generic_classes; }, val);
-    if (key == "utility_class_prefixes") return pack_contains(tks, [](const auto &p) { return p.utility_class_prefixes; }, val);
-    if (key == "non_semantic_class_prefixes") return pack_contains(tks, [](const auto &p) { return p.non_semantic_class_prefixes; }, val);
-    if (key == "non_semantic_exact_classes") return pack_contains(tks, [](const auto &p) { return p.non_semantic_exact_classes; }, val);
-    if (key == "plumbing_exact_attrs") return pack_contains(tks, [](const auto &p) { return p.plumbing_exact_attrs; }, val);
-    if (key == "analytics_attr_prefixes") return pack_contains(tks, [](const auto &p) { return p.analytics_attr_prefixes; }, val);
-    if (key == "transient_state_classes") return pack_contains(tks, [](const auto &p) { return p.transient_state_classes; }, val);
-    if (key == "transient_state_class_prefixes") return pack_contains(tks, [](const auto &p) { return p.transient_state_class_prefixes; }, val);
-    if (key == "transient_state_class_substrings") return pack_contains(tks, [](const auto &p) { return p.transient_state_class_substrings; }, val);
-    if (key == "css_short_semantic_tokens") return pack_contains(tks, [](const auto &p) { return p.css_short_semantic_tokens; }, val);
-    if (key == "css_semantic_prefixes") return pack_contains(tks, [](const auto &p) { return p.css_semantic_prefixes; }, val);
-    if (key == "css_hash_prefixes") return pack_contains(tks, [](const auto &p) { return p.css_hash_prefixes; }, val);
-    return false;
-}
-
 } // namespace
 
 RuntimeContextData RuntimeContextData::defaults() {
@@ -419,15 +387,8 @@ bool RuntimeContext::add_list_item(std::string_view key, std::string item) {
     if (auto *layer = detail::find_list_layer(data_, key)) {
         const bool in_layer = std::find(layer->items.begin(), layer->items.end(), item) != layer->items.end();
         if (!in_layer) {
-            bool in_pack = false;
-            if (!layer->overridden) {
-                const auto rp = detail::ResolvedPacks::from(data_);
-                in_pack = layer_has_in_packs(rp, key, item);
-            }
-            if (!in_pack) {
-                layer->items.push_back(std::move(item));
-                rebuild_locked();
-            }
+            layer->items.push_back(std::move(item));
+            rebuild_locked();
         }
         return true;
     }

@@ -1,4 +1,4 @@
-﻿#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include "eidos.h"
 #include "rule_compiler.hpp"
@@ -389,4 +389,82 @@ TEST_CASE("xsel2 export never emits a name that can break out of its quoted DSL 
         eidos_free_model(bound);
     }
     eidos_free_model(m);
+}
+
+TEST_CASE("xsel2 export handles repeating text/attr/child nodes, virtual roots, eidos-css filtering, and nth-of-type", "[rule_compiler][xsel2]") {
+    using eidos::CompiledModel;
+    using eidos::SchemaNode;
+    using eidos::SlotMetrics;
+
+    CompiledModel model;
+    model.container.tag_name = "div";
+    model.container.static_classes = {"list", "eidos-css:grp_123"};
+
+    auto add_slot = [&](std::string name) -> int32_t {
+        SlotMetrics sm;
+        sm.name = std::move(name);
+        model.slots.push_back(std::move(sm));
+        return static_cast<int32_t>(model.slots.size() - 1);
+    };
+
+    model.record_schema.tag_name = "article";
+    model.record_schema.static_classes = {"card", "eidos-css:grp_456"};
+    model.record_schema.class_slot_id = add_slot("root_cls");
+    model.record_schema.text_slot_id = add_slot("root_txt");
+    model.record_schema.dynamic_attrs.emplace_back("data-id", add_slot("data_id"));
+
+    // Ambiguous bare <span> siblings -> :nth-of-type(1) and :nth-of-type(2)
+    SchemaNode s1;
+    s1.tag_name = "span";
+    s1.text_slot_id = add_slot("s1_txt");
+    SchemaNode s2;
+    s2.tag_name = "span";
+    s2.dynamic_attrs.emplace_back("title", add_slot("s2_title"));
+
+    // Repeating text node
+    SchemaNode rep_txt;
+    rep_txt.tag_name = "li";
+    rep_txt.is_repeating = true;
+    rep_txt.text_slot_id = add_slot("tags");
+
+    // Repeating attr node
+    SchemaNode rep_attr;
+    rep_attr.tag_name = "a";
+    rep_attr.is_repeating = true;
+    rep_attr.dynamic_attrs.emplace_back("href", add_slot("links"));
+
+    // Repeating container with child text slot
+    SchemaNode rep_wrap;
+    rep_wrap.tag_name = "div";
+    rep_wrap.is_repeating = true;
+    SchemaNode rep_child;
+    rep_child.tag_name = "b";
+    rep_child.text_slot_id = add_slot("child_val");
+    rep_wrap.children.push_back(std::move(rep_child));
+
+    model.record_schema.children.push_back(std::move(s1));
+    model.record_schema.children.push_back(std::move(s2));
+    model.record_schema.children.push_back(std::move(rep_txt));
+    model.record_schema.children.push_back(std::move(rep_attr));
+    model.record_schema.children.push_back(std::move(rep_wrap));
+
+    const std::string spec = eidos::export_xsel2_spec(model);
+    REQUIRE(spec.find("eidos-css:") == std::string::npos);
+    REQUIRE(spec.find("$(\"div.list > article.card\", \"records\")") != std::string::npos);
+    REQUIRE(spec.find("classes() -> \"root_cls\"") != std::string::npos);
+    REQUIRE(spec.find("text | squish -> \"root_txt\"") != std::string::npos);
+    REQUIRE(spec.find("@\"data-id\" -> \"data_id\"") != std::string::npos);
+    REQUIRE(spec.find("span:nth-of-type(1)") != std::string::npos);
+    REQUIRE(spec.find("span:nth-of-type(2)") != std::string::npos);
+    REQUIRE(spec.find("find_all(\"li\", Value.Text)") != std::string::npos);
+    REQUIRE(spec.find("find_all(\"a\", Value.Attribute, \"href\")") != std::string::npos);
+    REQUIRE(spec.find("find_all(\"div > b\", Value.Text)") != std::string::npos);
+
+    // Virtual record root with body container
+    CompiledModel vmodel = model;
+    vmodel.container.tag_name = "body";
+    vmodel.container.static_classes.clear();
+    vmodel.record_schema.is_virtual_record = true;
+    const std::string vspec = eidos::export_xsel2_spec(vmodel);
+    REQUIRE(vspec.find("$(\"body\", \"records\")") != std::string::npos);
 }

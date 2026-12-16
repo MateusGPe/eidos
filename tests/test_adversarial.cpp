@@ -711,3 +711,62 @@ TEST_CASE("Scratch reuse: alternating valid, empty, malformed, and large HTML ca
 
     eidos_free_model(model);
 }
+
+TEST_CASE("Full pipeline is byte-for-byte deterministic and survives 500-level deep DOM and invalid UTF-8", "[adversarial][determinism]") {
+    const std::string html =
+        "<html><body><section class=\"grid\">"
+        "<article class=\"card\"><h3>Alpha \xFF\xFE</h3><span class=\"price\">$12.50</span><a href=\"/1\">Buy</a></article>"
+        "<article class=\"card\"><h3>Beta</h3><span class=\"price\">$24.00</span><a href=\"/2\">Buy</a></article>"
+        "<article class=\"card\"><h3>Gamma</h3><span class=\"price\">$36.25</span><a href=\"/3\">Buy</a></article>"
+        "</section></body></html>";
+
+    auto run_once = [&]() {
+        const char *docs[] = {html.data()};
+        const size_t lens[] = {html.size()};
+        eidos_model_t *m = eidos_fit_html(docs, lens, 1, nullptr);
+        REQUIRE(m != nullptr);
+
+        char *rules = eidos_save_rules_json(m);
+        char *ext = eidos_extract_html_json(m, html.data(), html.size());
+        char *tmpl = eidos_emit_template(m, EIDOS_TEMPLATE_JINJA2);
+        char *xsel = eidos_export_xsel2_spec(m);
+        char *dist = eidos_distill_html(html.data(), html.size(), nullptr);
+#if EIDOS_HAS_SCHEMA_EXPORT
+        char *sch = eidos_export_schema(m, EIDOS_SCHEMA_JSON_SCHEMA);
+        std::string sch_s = sch ? sch : "";
+        eidos_free_string(sch);
+#else
+        std::string sch_s;
+#endif
+        std::string combined = std::string(rules) + "|" + ext + "|" + tmpl + "|" + xsel + "|" + dist + "|" + sch_s;
+        eidos_free_string(rules);
+        eidos_free_string(ext);
+        eidos_free_string(tmpl);
+        eidos_free_string(xsel);
+        eidos_free_string(dist);
+        eidos_free_model(m);
+        return combined;
+    };
+
+    REQUIRE(run_once() == run_once());
+
+    // 500-level deep DOM must not stack-overflow in fit, distill, or extract
+    std::string deep = "<html><body>";
+    for (int i = 0; i < 500; ++i) deep += "<div>";
+    deep += "<ul><li><span>One</span><b>$1</b></li><li><span>Two</span><b>$2</b></li></ul>";
+    for (int i = 0; i < 500; ++i) deep += "</div>";
+    deep += "</body></html>";
+
+    const char *ddocs[] = {deep.data()};
+    const size_t dlens[] = {deep.size()};
+    eidos_model_t *dm = eidos_fit_html(ddocs, dlens, 1, nullptr);
+    if (dm != nullptr) {
+        char *dext = eidos_extract_html_json(dm, deep.data(), deep.size());
+        REQUIRE(dext != nullptr);
+        eidos_free_string(dext);
+        eidos_free_model(dm);
+    }
+    char *ddist = eidos_distill_html(deep.data(), deep.size(), nullptr);
+    REQUIRE(ddist != nullptr);
+    eidos_free_string(ddist);
+}

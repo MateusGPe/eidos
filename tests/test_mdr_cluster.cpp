@@ -421,3 +421,33 @@ TEST_CASE("Detail-page fallback requires every document to be usable and points 
     const std::vector<eidos::FlatDom> single{doms[0]};
     REQUIRE_FALSE(eidos::discover_records(single, interner, eidos::MdrConfig{}).has_value());
 }
+
+TEST_CASE("MinHash LSH and sibling grouping are strictly deterministic across runs", "[mdr][determinism]") {
+    std::string html = "<body><section class=\"feed\">";
+    for (int i = 0; i < 6; ++i) {
+        if (i % 2 == 0) {
+            html += "<div class=\"card\"><div class=\"wrap\"><h3>Item " + std::to_string(i) +
+                    "</h3><p>Desc " + std::to_string(i) + "</p><span>$" + std::to_string(10 + i) +
+                    "</span></div></div>";
+        } else {
+            html += "<div class=\"card\"><h3>Item " + std::to_string(i) +
+                    "</h3><p>Desc " + std::to_string(i) + "</p><span>$" + std::to_string(10 + i) +
+                    "</span></div>";
+        }
+    }
+    html += "</section></body>";
+
+    eidos::StringInterner i1, i2;
+    const auto d1 = parse_all({html}, i1);
+    const auto d2 = parse_all({html}, i2);
+    eidos::MdrConfig cfg;
+    cfg.enable_minhash_lsh = true;
+    const auto c1 = eidos::discover_records(d1, i1, cfg);
+    const auto c2 = eidos::discover_records(d2, i2, cfg);
+    REQUIRE(c1.has_value());
+    REQUIRE(c2.has_value());
+    REQUIRE(c1->instances.size() == c2->instances.size());
+    for (size_t k = 0; k < c1->instances.size(); ++k) {
+        REQUIRE(c1->instances[k].root_node_indices == c2->instances[k].root_node_indices);
+    }
+}
