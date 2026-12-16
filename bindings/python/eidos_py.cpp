@@ -197,6 +197,26 @@ PyModel load_rules_json(nb::handle rules_json_obj) {
     return PyModel(UniqueModel(raw));
 }
 
+std::vector<std::string> collect_pack_ids(size_t (*count_fn)(void), const char *(*id_fn)(size_t)) {
+    std::vector<std::string> out;
+    const size_t n = count_fn();
+    out.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+        if (const char *id = id_fn(i)) {
+            out.emplace_back(id);
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> available_toolkits() {
+    return collect_pack_ids(eidos_pack_toolkit_count, eidos_pack_toolkit_id);
+}
+
+std::vector<std::string> available_languages() {
+    return collect_pack_ids(eidos_pack_language_count, eidos_pack_language_id);
+}
+
 #ifdef EIDOS_HAS_CSS_SIGNATURES
 PyCssStore css_analyze(const std::vector<nb::object> &css_buffers,
                        const std::vector<nb::object> &html_docs,
@@ -490,6 +510,10 @@ NB_MODULE(_eidos_py, m) {
           nb::arg("css_store_json") = nb::none());
 
     m.def("load_rules_json", &load_rules_json, nb::arg("rules_json"));
+    m.def("available_toolkits", &available_toolkits,
+          "Return the IDs of built-in CSS toolkit packs compiled into Eidos.");
+    m.def("available_languages", &available_languages,
+          "Return the IDs of built-in language/locale packs compiled into Eidos.");
 
 #ifdef EIDOS_HAS_CSS_SIGNATURES
     m.def("css_analyze", &css_analyze,

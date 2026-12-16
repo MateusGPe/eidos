@@ -39,6 +39,15 @@ All four context flags are also accepted directly by `eidos fit` and `eidos dist
 
 ## Schema Keys Reference
 
+### Pack Selection (`toolkits` & `languages`)
+
+Built-in CSS toolkit heuristics and natural-language cues are modularized into packs (see the [Toolkit & Language Packs](../packs/) manual). Selecting a subset of packs replaces only the base pack layer while preserving any custom additions or overrides applied via `--context-add`, `--context-set`, or `Context` APIs.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `toolkits` | `string[]` | `["tailwind", "css_in_js", "core_web"]` | Active built-in CSS toolkit pack IDs (`eidos_pack_toolkit_id()` / `eidos.available_toolkits()`). |
+| `languages` | `string[]` | `["en", "pt", "currency_global"]` | Active built-in language/locale pack IDs (`eidos_pack_language_id()` / `eidos.available_languages()`). |
+
 ### Currency & Type Inference
 
 | Key | Type | Default | Description |

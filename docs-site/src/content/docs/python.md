@@ -194,6 +194,10 @@ Eidos is a **template induction and structured extraction engine**, not an anti-
   Analyzes CSS stylesheets and optional HTML documents into a `CssStore`.
 - **`has_css_signatures() -> bool`**
   Returns `True` if compiled with the Lexbor CSS signature backend.
+- **`available_toolkits() -> list[str]`**
+  Returns the IDs of built-in CSS toolkit packs compiled into Eidos (e.g. `["tailwind", "css_in_js", "core_web"]`).
+- **`available_languages() -> list[str]`**
+  Returns the IDs of built-in language/locale packs compiled into Eidos (e.g. `["en", "pt", "currency_global"]`).
 
 ### `Model`
 
@@ -234,6 +238,7 @@ Supports context-manager (`with model:`), `.close()`, and `.is_closed`.
   - `set_map_entry(map_key: str, key: str, value: str) -> bool`
   - `set_float(key: str, value: float) -> bool`
   - `set_uint(key: str, value: int) -> bool`
+  - Pack selection: `ctx.set_list("toolkits", ["core_web"])` / `ctx.set_list("languages", ["en"])` (preserves user customizations added via `add_list_item` / `set_map_entry`).
 
 ### Configuration Classes & Enums
 

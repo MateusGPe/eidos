@@ -362,3 +362,22 @@ def test_multithreaded_close_vs_inflight_operations():
             for f in futures:
                 f.result()
 
+
+def test_pack_discovery_and_context_selection():
+    toolkits = eidos.available_toolkits()
+    languages = eidos.available_languages()
+    assert isinstance(toolkits, list)
+    assert isinstance(languages, list)
+    assert {"tailwind", "css_in_js", "core_web"}.issubset(set(toolkits))
+    assert {"en", "pt", "currency_global"}.issubset(set(languages))
+
+    with eidos.Context() as ctx:
+        assert ctx.add_list_item("currency_prefixes", "CHF")
+        assert ctx.set_list("toolkits", ["core_web"])
+        assert ctx.set_list("languages", ["en"])
+        saved = json.loads(ctx.save_json())
+        assert saved["toolkits"] == ["core_web"]
+        assert saved["languages"] == ["en"]
+        assert "CHF" in saved["currency_prefixes"]
+
+

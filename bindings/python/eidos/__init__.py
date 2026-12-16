@@ -23,6 +23,8 @@ from ._eidos_py import (
     Model,
     SchemaFormat,
     TemplateDialect,
+    available_languages,
+    available_toolkits,
     has_css_signatures,
     load_rules_json,
 )
@@ -291,6 +293,8 @@ __all__ = [
     "SchemaFormat",
     "TemplateDialect",
     "__version__",
+    "available_languages",
+    "available_toolkits",
     "css_analyze",
     "distill_html",
     "distill_tree",

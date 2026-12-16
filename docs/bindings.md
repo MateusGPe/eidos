@@ -53,6 +53,7 @@ Package `eidos` provides typed, thread-safe RAII wrappers (`py.typed`) around `_
 - **`distill_html(html: str | bytes, config: DistillConfig | None = None, *, context=None, css_buffers=(), css_store=None, css_config=None, css_store_json=None, **config_kwargs) -> str`** and **`distill_tree(doc: Document, ...)`**: Distills HTML into a compact structural HTML, JSON, or overlay-HTML digest.
 - **`load_rules(rules: dict | str | bytes) -> Model`** / **`load_rules_json(rules_json: str | bytes) -> Model`**: Loads a `rules.json` dict or JSON string into a `Model`.
 - **`css_analyze(css_buffers, html_docs=(), reference_store=None, config: CssConfig | None = None, **config_kwargs) -> CssStore`** *(Lexbor builds only)*: Analyzes CSS and HTML into a `CssStore` (`export_json()`, `export_dict()`, `match_json()`, `match()`).
+- **`available_toolkits() -> list[str]`** / **`available_languages() -> list[str]`**: Returns the IDs of built-in CSS toolkit and language/locale packs compiled into Eidos.
 
 #### `Model` Methods
 
@@ -141,6 +142,9 @@ Embind exports:
   - `loadJson(json: string, merge: boolean) -> boolean`
   - `saveJson() -> string`
   - `reset() -> void`
+  - `setList(key: string, items: StringList) -> boolean`
+  - `addListItem(key: string, item: string) -> boolean`
+- **`availableToolkits() -> StringList`** / **`availableLanguages() -> StringList`**: Returns the IDs of built-in CSS toolkit and language/locale packs compiled into Eidos.
 - **`fitHtmlBatch(html_docs: StringList) -> EidosModel`**
   Fits a model using `eidos_default_config()`.
 - **`fitHtmlBatchWithContext(html_docs: StringList, ctx: EidosContext | null) -> EidosModel`**

@@ -42,6 +42,7 @@ export default defineConfig({
             { label: 'C & C++ API', slug: 'api' },
             { label: 'CSS Signatures', slug: 'css' },
             { label: 'RuntimeContext & Heuristics', slug: 'context' },
+            { label: 'Toolkit & Language Packs', slug: 'packs' },
             { label: 'Python & WASM Bindings', slug: 'bindings' },
           ],
         },

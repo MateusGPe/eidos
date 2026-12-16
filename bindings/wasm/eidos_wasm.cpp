@@ -40,6 +40,19 @@ public:
         if (ctx_) eidos_context_reset(ctx_.get());
     }
 
+    bool setList(const std::string &key, const std::vector<std::string> &items) {
+        if (!ctx_) return false;
+        std::vector<const char *> ptrs;
+        ptrs.reserve(items.size());
+        for (const auto &s : items) ptrs.push_back(s.c_str());
+        return eidos_context_set_list(
+            ctx_.get(), key.c_str(), ptrs.empty() ? nullptr : ptrs.data(), ptrs.size());
+    }
+
+    bool addListItem(const std::string &key, const std::string &item) {
+        return ctx_ && eidos_context_add_list_item(ctx_.get(), key.c_str(), item.c_str());
+    }
+
     eidos_context_t *raw() const noexcept { return ctx_.get(); }
 
 private:
@@ -230,6 +243,26 @@ std::string distillHtmlWithCss(
     return out;
 }
 
+std::vector<std::string> collectPackIds(size_t (*count_fn)(void), const char *(*id_fn)(size_t)) {
+    std::vector<std::string> out;
+    const size_t n = count_fn();
+    out.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+        if (const char *id = id_fn(i)) {
+            out.emplace_back(id);
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> availableToolkits() {
+    return collectPackIds(eidos_pack_toolkit_count, eidos_pack_toolkit_id);
+}
+
+std::vector<std::string> availableLanguages() {
+    return collectPackIds(eidos_pack_language_count, eidos_pack_language_id);
+}
+
 } // namespace
 
 EMSCRIPTEN_BINDINGS(eidos_wasm) {
@@ -238,7 +271,9 @@ EMSCRIPTEN_BINDINGS(eidos_wasm) {
         .constructor<>()
         .function("loadJson", &WasmContext::loadJson)
         .function("saveJson", &WasmContext::saveJson)
-        .function("reset", &WasmContext::reset);
+        .function("reset", &WasmContext::reset)
+        .function("setList", &WasmContext::setList)
+        .function("addListItem", &WasmContext::addListItem);
     emscripten::class_<WasmModel>("EidosModel")
         .function("extractHtmlJson", &WasmModel::extractHtmlJson)
         .function("extractHtmlWithCss", &WasmModel::extractHtmlWithCss)
@@ -254,4 +289,6 @@ EMSCRIPTEN_BINDINGS(eidos_wasm) {
     emscripten::function("distillHtml", &distillHtml);
     emscripten::function("distillHtmlWithContext", &distillHtmlWithContext, emscripten::allow_raw_pointers());
     emscripten::function("distillHtmlWithCss", &distillHtmlWithCss, emscripten::allow_raw_pointers());
+    emscripten::function("availableToolkits", &availableToolkits);
+    emscripten::function("availableLanguages", &availableLanguages);
 }

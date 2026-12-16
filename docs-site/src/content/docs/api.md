@@ -278,6 +278,12 @@ bool eidos_context_set_map_entry(
     eidos_context_t *ctx, const char *map_key, const char *entry_key, const char *entry_val);
 bool eidos_context_set_float(eidos_context_t *ctx, const char *key, float val);
 bool eidos_context_set_uint(eidos_context_t *ctx, const char *key, uint32_t val);
+
+/* Built-in pack discovery (returns static NUL-terminated strings or NULL) */
+size_t eidos_pack_toolkit_count(void);
+const char *eidos_pack_toolkit_id(size_t index);
+size_t eidos_pack_language_count(void);
+const char *eidos_pack_language_id(size_t index);
 ```
 
 - `merge = true` in `eidos_context_load_json` overrides only the keys present in `json`; `merge = false` resets omitted lists/maps while keeping scalar thresholds at safe defaults.
@@ -286,6 +292,7 @@ bool eidos_context_set_uint(eidos_context_t *ctx, const char *key, uint32_t val)
 
 | Category | Keys |
 | --- | --- |
+| **Pack selection** | `toolkits` (list, default `["tailwind", "css_in_js", "core_web"]`), `languages` (list, default `["en", "pt", "currency_global"]`) |
 | **Type inference & currency** | `currency_prefixes` (list), `type_inference_min_ratio` (float, default `0.70`), `type_pattern_regexes` (map of `SlotType` -> regex list) |
 | **Domain semantic cues** | `purchase_cues` (list), `purchase_cue_regexes` (list), `non_price_number_exclusions` (list), `non_price_number_exclusion_regexes` (list) |
 | **Slot naming** | `generic_classes` (list), `utility_class_prefixes` (list), `non_semantic_class_prefixes` (list), `non_semantic_exact_classes` (list), `non_semantic_class_regexes` (list), `tag_slot_names` (map), `type_slot_names` (map), `default_slot_name` (string, default `"slot"`) |
