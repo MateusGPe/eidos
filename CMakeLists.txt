@@ -13,7 +13,7 @@ endif()
 
 project(
   eidos
-  VERSION 0.1.0
+  VERSION 0.1.1
   DESCRIPTION "Deterministic HTML Template Induction & Structured Extraction Engine"
   LANGUAGES C CXX)
 
