@@ -45,6 +45,15 @@
 #  endif
 #endif
 
+// Apple libc++ gates floating-point std::to_chars/std::from_chars behind macOS 13.3+ availability.
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L && \
+    !(EIDOS_OS_MACOS && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && \
+      __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 130300)
+#  define EIDOS_HAS_FLOAT_CHARCONV 1
+#else
+#  define EIDOS_HAS_FLOAT_CHARCONV 0
+#endif
+
 #include <atomic>
 #include <charconv>
 #include <cmath>
@@ -230,7 +239,7 @@ namespace common {
     if (s.empty() || ascii_isspace(static_cast<unsigned char>(s.front()))) {
         return false;
     }
-#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+#if EIDOS_HAS_FLOAT_CHARCONV
     const char *begin = s.data();
     const char *end = begin + s.size();
     double val = 0.0;
@@ -264,7 +273,7 @@ namespace common {
 }
 
 inline void append_fixed_4(std::string &out, double val) {
-#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+#if EIDOS_HAS_FLOAT_CHARCONV
     char buf[64];
     auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), val, std::chars_format::fixed, 4);
     if (ec == std::errc()) {
@@ -275,6 +284,25 @@ inline void append_fixed_4(std::string &out, double val) {
     std::ostringstream oss;
     oss.imbue(std::locale::classic());
     oss << std::fixed << std::setprecision(4) << val;
+    out.append(oss.str());
+}
+
+inline void append_double_c(std::string &out, double val) {
+    if (!std::isfinite(val)) {
+        out.push_back('0');
+        return;
+    }
+#if EIDOS_HAS_FLOAT_CHARCONV
+    char buf[64];
+    auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), val);
+    if (ec == std::errc{}) {
+        out.append(buf, static_cast<size_t>(ptr - buf));
+        return;
+    }
+#endif
+    std::ostringstream oss;
+    oss.imbue(std::locale::classic());
+    oss << std::setprecision(15) << val;
     out.append(oss.str());
 }
 

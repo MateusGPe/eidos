@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -252,13 +251,7 @@ void append_clean_json_number(std::string &out, std::string_view clean_num) {
 }
 
 void append_double_json(std::string &out, double val) {
-    char buf[64];
-    auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), val);
-    if (ec == std::errc{}) {
-        out.append(buf, static_cast<size_t>(ptr - buf));
-    } else {
-        out.append("0");
-    }
+    common::append_double_c(out, val);
 }
 
 bool try_normalize_phone(std::string_view raw, const CompiledContext *ctx, std::string &out) {

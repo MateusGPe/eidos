@@ -5,6 +5,7 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <string>
 
@@ -165,4 +166,30 @@ TEST_CASE("append_fixed_4 handles negative and large values", "[portability][har
     s.clear();
     eidos::common::append_fixed_4(s, 0.5);
     REQUIRE(s == "0.5000");
+}
+
+TEST_CASE("append_double_c formats finite and non-finite doubles portably", "[portability][hardening]") {
+    std::string s;
+    eidos::common::append_double_c(s, 0.0);
+    REQUIRE(s == "0");
+
+    s.clear();
+    eidos::common::append_double_c(s, 5400.0);
+    REQUIRE(s == "5400");
+
+    s.clear();
+    eidos::common::append_double_c(s, -122.4194);
+    REQUIRE(s == "-122.4194");
+
+    s.clear();
+    eidos::common::append_double_c(s, 37.774929);
+    REQUIRE(s == "37.774929");
+
+    s.clear();
+    eidos::common::append_double_c(s, std::numeric_limits<double>::quiet_NaN());
+    REQUIRE(s == "0");
+
+    s.clear();
+    eidos::common::append_double_c(s, std::numeric_limits<double>::infinity());
+    REQUIRE(s == "0");
 }
