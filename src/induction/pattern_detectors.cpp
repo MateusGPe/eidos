@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 
 namespace eidos::induction {
 namespace {
@@ -209,12 +208,11 @@ bool parse_geo_coord_part(
     if (hemi_sign != 0 && (s.front() == '+' || s.front() == '-')) {
         return false; // don't mix sign and N/S/E/W
     }
+    if (s.front() == '+') {
+        s.remove_prefix(1);
+    }
     double val = 0.0;
-    const char *begin = s.data();
-    if (*begin == '+') ++begin;
-    const char *end = s.data() + s.size();
-    auto [ptr, ec] = std::from_chars(begin, end, val);
-    if (ec != std::errc{} || ptr != end) return false;
+    if (!common::parse_double_c(s, val)) return false;
     return val >= -max_abs && val <= max_abs;
 }
 
