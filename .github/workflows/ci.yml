@@ -70,3 +70,113 @@ jobs:
 
       - name: Test (${{ matrix.target.name }})
         run: ctest --test-dir build -C ${{ matrix.target.build_type }} --output-on-failure --parallel 4
+
+  build-cli-release:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+          - os: macos-15
+            platform: macos-arm64
+          - os: macos-15-intel
+            platform: macos-x86_64
+          - os: windows-latest
+            platform: windows-amd64
+
+    runs-on: ${{ matrix.target.os }}
+
+    env:
+      CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache CPM dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+          restore-keys: |
+            cpm-${{ runner.os }}-
+
+      - name: Configure Release CLI (full)
+        run: >
+          cmake -B build-cli
+          -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_TESTING=OFF
+          -DEIDOS_BUILD_CLI=ON
+          -DEIDOS_BUILD_TESTS=OFF
+          -DEIDOS_BUILD_BENCHMARKS=OFF
+          -DLXML2_QUERY_BACKEND=LEXBOR
+          -DEIDOS_ENABLE_CSS_SIGNATURES=ON
+          -DEIDOS_ENABLE_RE2=ON
+          -DEIDOS_ENABLE_UTF8PROC=ON
+          -DEIDOS_ENABLE_VALUE_NORMALIZATION=ON
+          -DEIDOS_ENABLE_SCHEMA_EXPORT=ON
+          -DEIDOS_ENABLE_INSPECT_OVERLAY=ON
+          -DEIDOS_ENABLE_PACK_CSS_FRAMEWORKS=ON
+          -DEIDOS_ENABLE_PACK_CSS_IN_JS=ON
+          -DEIDOS_ENABLE_PACK_CORE_WEB=ON
+          -DEIDOS_ENABLE_PACK_LANG_EN=ON
+          -DEIDOS_ENABLE_PACK_LANG_PT=ON
+          -DEIDOS_ENABLE_PACK_CURRENCY_GLOBAL=ON
+          -DEIDOS_ENABLE_PACK_LANG_ES=ON
+          -DEIDOS_ENABLE_PACK_LANG_FR=ON
+          -DEIDOS_ENABLE_PACK_LANG_DE=ON
+          -DEIDOS_ENABLE_PACK_LANG_JA=ON
+          -DEIDOS_ENABLE_PACK_LANG_ZH=ON
+          -DEIDOS_ENABLE_PACK_LANG_AR=ON
+
+      - name: Build eidos CLI (full)
+        run: cmake --build build-cli --config Release --target eidos_cli --parallel 2
+
+      - name: Smoke test eidos CLI (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          ./build-cli/bin/eidos --help > /dev/null
+          ./build-cli/bin/eidos --version
+          ./build-cli/bin/eidos css --help > /dev/null
+          printf '<ul><li><a href="/a">One</a><span>$10</span></li><li><a href="/b">Two</a><span>$20</span></li></ul>\n' > /tmp/smoke.html
+          out=$(./build-cli/bin/eidos run /tmp/smoke.html)
+          echo "Smoke test output: $out"
+          echo "$out" | grep -q "One"
+          echo "$out" | grep -q "Two"
+
+      - name: Smoke test eidos CLI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./build-cli/bin/Release/eidos.exe --help | Out-Null
+          ./build-cli/bin/Release/eidos.exe --version
+          ./build-cli/bin/Release/eidos.exe css --help | Out-Null
+          $html = Join-Path $env:RUNNER_TEMP "smoke.html"
+          '<ul><li><a href="/a">One</a><span>$10</span></li><li><a href="/b">Two</a><span>$20</span></li></ul>' | Set-Content -Path $html -Encoding utf8
+          $out = (& ./build-cli/bin/Release/eidos.exe run $html | Out-String).Trim()
+          Write-Host "Smoke test output: $out"
+          if ($out -notmatch "One" -or $out -notmatch "Two") { throw "Unexpected smoke test output: $out" }
+
+      - name: Package CLI archive (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          tar -C build-cli/bin -czf "dist/eidos-${{ matrix.target.platform }}-full.tar.gz" eidos
+
+      - name: Package CLI archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path build-cli/bin/Release/eidos.exe -DestinationPath "dist/eidos-${{ matrix.target.platform }}-full.zip"
+
+      - name: Upload CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: eidos-cli-${{ matrix.target.platform }}-full
+          path: dist/*
