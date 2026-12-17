@@ -90,7 +90,8 @@ bool try_align_disjunctive_records(
                 interner,
                 cfg.enable_weighted_stm,
                 ws);
-            const uint32_t hamming = static_cast<uint32_t>(__builtin_popcountll(sh ^ clusters[ci].medoid_simhash));
+            const uint32_t hamming = static_cast<uint32_t>(
+                hamming_distance(sh, clusters[ci].medoid_simhash));
             // Combine STM structural overlap and SimHash proximity
             if (sim >= sim_threshold && hamming <= 20) {
                 if (sim > best_sim) {
