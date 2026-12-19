@@ -116,19 +116,20 @@ void FilterMatcher::compile() {
     for (const auto &s : pending_prefix_) total += s.size();
     arena_.reserve(total);
 
-    auto push_sv = [&](const std::string &s) -> std::string_view {
-        const size_t off = arena_.size();
+    auto push_slice = [&](const std::string &s) -> ArenaSlice {
+        const auto off = static_cast<uint32_t>(arena_.size());
+        const auto len = static_cast<uint32_t>(s.size());
         arena_.append(s);
-        return std::string_view(arena_.data() + off, s.size());
+        return ArenaSlice{off, len};
     };
 
     exact_.reserve(pending_exact_.size());
     for (const auto &s : pending_exact_) {
-        exact_.push_back(push_sv(s));
+        exact_.push_back(push_slice(s));
     }
     prefixes_.reserve(pending_prefix_.size());
     for (const auto &s : pending_prefix_) {
-        prefixes_.push_back(push_sv(s));
+        prefixes_.push_back(push_slice(s));
     }
 
     for (const auto &s : pending_substring_) {
@@ -191,12 +192,23 @@ bool FilterMatcher::matches(std::string_view input) const noexcept {
             folded = heap_buf;
         }
 
-        if (!exact_.empty() &&
-            std::binary_search(exact_.begin(), exact_.end(), folded)) {
-            return true;
+        const auto slice_view = [this](ArenaSlice sl) noexcept -> std::string_view {
+            return std::string_view(arena_.data() + sl.offset, sl.len);
+        };
+        if (!exact_.empty()) {
+            const auto it = std::lower_bound(
+                exact_.begin(),
+                exact_.end(),
+                folded,
+                [&slice_view](ArenaSlice sl, std::string_view key) {
+                    return slice_view(sl) < key;
+                });
+            if (it != exact_.end() && slice_view(*it) == folded) {
+                return true;
+            }
         }
-        for (std::string_view p : prefixes_) {
-            if (folded.starts_with(p)) {
+        for (ArenaSlice p : prefixes_) {
+            if (folded.starts_with(slice_view(p))) {
                 return true;
             }
         }

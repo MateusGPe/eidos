@@ -12,6 +12,7 @@
 #include "rules/schema_exporter.hpp"
 #include "template_emitter.hpp"
 
+#include <cstring>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -432,11 +433,17 @@ char *eidos_emit_template(const eidos_model_t *model, eidos_template_dialect_t d
     if (model == nullptr || model->compiled == nullptr) {
         return nullptr;
     }
-    if (dialect != EIDOS_TEMPLATE_JINJA2 && dialect != EIDOS_TEMPLATE_MUSTACHE) {
+    static_assert(sizeof(eidos_template_dialect_t) == sizeof(int),
+                  "eidos_template_dialect_t must match int width for C ABI");
+    int raw_dialect = -1;
+    std::memcpy(&raw_dialect, &dialect, sizeof(raw_dialect));
+    if (raw_dialect != static_cast<int>(EIDOS_TEMPLATE_JINJA2) &&
+        raw_dialect != static_cast<int>(EIDOS_TEMPLATE_MUSTACHE)) {
         return nullptr;
     }
+    const auto safe_dialect = static_cast<eidos_template_dialect_t>(raw_dialect);
     try {
-        return dup_cstr(eidos::emit_template(*model->compiled, dialect));
+        return dup_cstr(eidos::emit_template(*model->compiled, safe_dialect));
     } catch (...) {
         return nullptr;
     }

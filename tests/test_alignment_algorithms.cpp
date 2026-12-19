@@ -2,6 +2,10 @@
 
 #include "eidos.h"
 #include "aligner_stm.hpp"
+#include "eidos_lxq.hpp"
+#include "flat_dom.hpp"
+#include "induction/apted_aligner.hpp"
+#include "interner.hpp"
 #include "model.hpp"
 
 #include <jsoncons/json.hpp>
@@ -213,4 +217,77 @@ TEST_CASE("FiVaTech: disjunctive schema induction handles mixed card variants en
 
     eidos_free_model(reloaded);
     eidos_free_model(model);
+}
+
+TEST_CASE("AP-TED: direct boundary checks, wrapper skipping, and optional subtree splicing", "[apted]") {
+    eidos::StringInterner interner;
+    eidos::IngestScratch scratch;
+    Document doc;
+    REQUIRE(doc.parseMemory(
+        "<div class=\"card\">"
+        "  <h2>Title</h2>"
+        "  <section class=\"wrap\"><span class=\"price\">$10</span></section>"
+        "  <aside data-note=\"new\"><em>Extra</em></aside>"
+        "</div>"));
+    eidos::FlatDom dom;
+    REQUIRE(eidos::ingest_document(doc, interner, dom, scratch));
+
+    uint32_t card_idx = eidos::EIDOS_NO_NODE;
+    for (uint32_t i = 0; i < dom.nodes.size(); ++i) {
+        if (dom.nodes[i].kind == eidos::FlatNodeKind::ELEMENT &&
+            interner.resolve(dom.nodes[i].tag_id) == "div") {
+            card_idx = i;
+            break;
+        }
+    }
+    REQUIRE(card_idx != eidos::EIDOS_NO_NODE);
+
+    eidos::SchemaNode schema;
+    schema.tag_name = "div";
+    schema.tag_id = interner.find("div");
+    schema.static_classes.push_back("card");
+    eidos::SchemaNode h2_node;
+    h2_node.tag_name = "h2";
+    h2_node.tag_id = interner.find("h2");
+    eidos::SchemaNode price_node;
+    price_node.tag_name = "span";
+    price_node.tag_id = interner.find("span");
+    price_node.static_classes.push_back("price");
+    schema.children.push_back(h2_node);
+    schema.children.push_back(price_node);
+
+    // max_nodes == 0 returns false
+    {
+        eidos::AptedMappingResult res;
+        CHECK_FALSE(eidos::compute_apted_mapping(schema, dom, card_idx, interner, true, true, 0, res));
+        CHECK_FALSE(res.executed);
+        // apply_apted_mapping_to_schema on unexecuted result is a no-op
+        eidos::apply_apted_mapping_to_schema(schema, dom, card_idx, interner, true, true, res);
+        CHECK(schema.obs.instance_hits == 0);
+    }
+
+    // EIDOS_NO_NODE returns false
+    {
+        eidos::AptedMappingResult res;
+        CHECK_FALSE(eidos::compute_apted_mapping(schema, dom, eidos::EIDOS_NO_NODE, interner, true, true, 64, res));
+        CHECK_FALSE(res.executed);
+    }
+
+    // Valid mapping skips intermediate <section class="wrap"> and splices <aside> as optional subtree
+    {
+        eidos::AptedMappingResult res;
+        REQUIRE(eidos::compute_apted_mapping(schema, dom, card_idx, interner, true, false, 64, res));
+        REQUIRE(res.executed);
+        eidos::apply_apted_mapping_to_schema(schema, dom, card_idx, interner, true, false, res);
+
+        CHECK(schema.obs.instance_hits == 1);
+        CHECK(schema.children[0].obs.instance_hits == 1);
+        CHECK(schema.children[1].obs.instance_hits == 1);
+        REQUIRE(schema.children.size() == 3);
+        CHECK(schema.children[2].tag_name == "aside");
+        CHECK(schema.children[2].is_optional == true);
+        CHECK(schema.children[2].obs.attr_presence_counts["data-note"] == 1);
+        REQUIRE(schema.children[2].children.size() == 1);
+        CHECK(schema.children[2].children[0].tag_name == "em");
+    }
 }

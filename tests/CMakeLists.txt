@@ -35,6 +35,10 @@ if(TARGET eidos_cli)
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_cli_tests.cmake)
 endif()
 
+if(EIDOS_BUILD_FUZZERS)
+  add_subdirectory(fuzz)
+endif()
+
 if(TARGET _eidos_py AND DEFINED Python_EXECUTABLE)
   execute_process(
     COMMAND "${Python_EXECUTABLE}" -c "import pytest"

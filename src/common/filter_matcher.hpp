@@ -2,6 +2,7 @@
 
 #include "ahocorasick.hpp"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -56,9 +57,14 @@ private:
     std::vector<std::string> pending_substring_;
     std::vector<std::string> pending_word_;
 
+    struct ArenaSlice {
+        uint32_t offset = 0;
+        uint32_t len = 0;
+    };
+
     std::string arena_;
-    std::vector<std::string_view> exact_;
-    std::vector<std::string_view> prefixes_;
+    std::vector<ArenaSlice> exact_;
+    std::vector<ArenaSlice> prefixes_;
     AhoCorasick substring_ac_;
     AhoCorasick word_ac_;
     std::unique_ptr<RegexStorage, RegexDeleter> regexes_;

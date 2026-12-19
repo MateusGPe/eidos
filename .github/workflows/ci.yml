@@ -64,6 +64,7 @@ jobs:
           cmake -B build
           -DCMAKE_BUILD_TYPE=${{ matrix.target.build_type }}
           -DEIDOS_BUILD_BENCHMARKS=OFF
+          -DEIDOS_BUILD_FUZZERS=ON
 
       - name: Build (${{ matrix.target.name }})
         run: cmake --build build --config ${{ matrix.target.build_type }} --parallel
@@ -180,3 +181,98 @@ jobs:
         with:
           name: eidos-cli-${{ matrix.target.platform }}-full
           path: dist/*
+
+  sanitizers:
+    name: Sanitizers (${{ matrix.sanitizer.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer:
+          - name: asan-ubsan
+            mode: asan
+            fuzzers: "ON"
+          - name: tsan
+            mode: tsan
+            fuzzers: "OFF"
+    runs-on: ubuntu-latest
+
+    env:
+      CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache CPM dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+          restore-keys: |
+            cpm-${{ runner.os }}-
+
+      - name: Configure (${{ matrix.sanitizer.name }})
+        run: >-
+          cmake -B build-san
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DEIDOS_SANITIZER_MODE=${{ matrix.sanitizer.mode }}
+          -DEIDOS_BUILD_BENCHMARKS=OFF
+          -DEIDOS_BUILD_FUZZERS=${{ matrix.sanitizer.fuzzers }}
+
+      - name: Build (${{ matrix.sanitizer.name }})
+        run: cmake --build build-san --parallel
+
+      - name: Test (${{ matrix.sanitizer.name }})
+        run: ctest --test-dir build-san --output-on-failure --parallel 4
+
+  libfuzzer-smoke:
+    name: libFuzzer Smoke (Clang)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+
+    env:
+      CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache CPM dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+          restore-keys: |
+            cpm-${{ runner.os }}-
+
+      - name: Configure libFuzzer
+        env:
+          CC: clang
+          CXX: clang++
+        run: >-
+          cmake -B build-fuzz
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DEIDOS_SANITIZER_MODE=asan
+          -DEIDOS_BUILD_FUZZERS=ON
+          -DEIDOS_FUZZ_WITH_LIBFUZZER=ON
+          -DEIDOS_BUILD_BENCHMARKS=OFF
+          -DEIDOS_BUILD_TESTS=ON
+
+      - name: Build libFuzzer targets
+        run: >-
+          cmake --build build-fuzz --parallel
+          --target eidos_fuzz_html_pipeline eidos_fuzz_rules_json eidos_fuzz_c_abi eidos_fuzz_text_parsers eidos_fuzz_css_signatures
+
+      - name: Run 15s smoke fuzzing per target
+        run: |
+          set -euo pipefail
+          for entry in \
+            "eidos_fuzz_html_pipeline:html_pipeline" \
+            "eidos_fuzz_rules_json:rules_json" \
+            "eidos_fuzz_c_abi:c_abi" \
+            "eidos_fuzz_text_parsers:text_parsers" \
+            "eidos_fuzz_css_signatures:css_signatures"; do
+            bin="${entry%%:*}"
+            corpus="${entry##*:}"
+            echo "=== Fuzzing $bin ==="
+            mkdir -p "build-fuzz/corpus/$corpus"
+            "./build-fuzz/bin/$bin" "build-fuzz/corpus/$corpus" "tests/fuzz/corpus/$corpus" -max_total_time=15 -max_len=65536 -print_final_stats=1
+          done

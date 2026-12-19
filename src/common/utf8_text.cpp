@@ -167,6 +167,10 @@ std::string_view trim_ws(std::string_view s) noexcept {
 }
 
 void normalize_nfc_into(std::string_view s, std::string &out) {
+    if (s.empty()) {
+        out.clear();
+        return;
+    }
 #if EIDOS_HAS_UTF8PROC
     if (!is_ascii_only(s) &&
         map_utf8proc_into(s, static_cast<utf8proc_option_t>(UTF8PROC_STABLE | UTF8PROC_COMPOSE), out)) {

@@ -9,6 +9,79 @@ set(EIDOS_C_WARN_FLAGS
   $<$<C_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
   $<$<C_COMPILER_ID:MSVC>:/W4 /utf-8>)
 
+# MSan requires all linked C/C++ code (including CPM dependencies under _deps/)
+# to be instrumented; CompilerFlags.cmake is included before Dependencies.cmake.
+if(_EIDOS_ACTIVE_SANITIZER STREQUAL "msan" AND NOT EMSCRIPTEN AND NOT MSVC)
+  add_compile_options(
+    -fsanitize=memory
+    -fsanitize-memory-track-origins=2
+    -O1
+    -fno-omit-frame-pointer
+    -fno-optimize-sibling-calls)
+  add_link_options(-fsanitize=memory)
+  if(EIDOS_MSAN_LIBCXX_PREFIX AND EXISTS "${EIDOS_MSAN_LIBCXX_PREFIX}/lib/libc++.a")
+    message(STATUS "MSan: using instrumented libc++ from ${EIDOS_MSAN_LIBCXX_PREFIX}")
+    add_compile_options(
+      "$<$<COMPILE_LANGUAGE:CXX>:-nostdinc++>"
+      "$<$<COMPILE_LANGUAGE:CXX>:-isystem>"
+      "$<$<COMPILE_LANGUAGE:CXX>:${EIDOS_MSAN_LIBCXX_PREFIX}/include/c++/v1>")
+    add_link_options(-nostdlib++)
+    set(CMAKE_CXX_STANDARD_LIBRARIES
+      "${CMAKE_CXX_STANDARD_LIBRARIES} \"${EIDOS_MSAN_LIBCXX_PREFIX}/lib/libc++.a\" \"${EIDOS_MSAN_LIBCXX_PREFIX}/lib/libc++abi.a\"")
+  endif()
+endif()
+
+function(_eidos_apply_sanitizer_flags target)
+  if(_EIDOS_ACTIVE_SANITIZER STREQUAL "off" OR EMSCRIPTEN)
+    return()
+  endif()
+  if(MSVC)
+    if(_EIDOS_ACTIVE_SANITIZER STREQUAL "asan")
+      target_compile_options(${target} PRIVATE /fsanitize=address)
+    endif()
+    return()
+  endif()
+  set(_eidos_san_common_flags -O1 -fno-omit-frame-pointer -fno-optimize-sibling-calls)
+  if(_EIDOS_ACTIVE_SANITIZER STREQUAL "asan")
+    target_compile_options(${target} PRIVATE
+      -fsanitize=address,undefined,pointer-compare,pointer-subtract
+      ${_eidos_san_common_flags})
+    target_link_options(${target} PRIVATE
+      -fsanitize=address,undefined,pointer-compare,pointer-subtract)
+  elseif(_EIDOS_ACTIVE_SANITIZER STREQUAL "ubsan")
+    target_compile_options(${target} PRIVATE
+      -fsanitize=undefined
+      ${_eidos_san_common_flags})
+    target_link_options(${target} PRIVATE -fsanitize=undefined)
+  elseif(_EIDOS_ACTIVE_SANITIZER STREQUAL "ubsan-strict")
+    # Keep extra checks (nullability/implicit-conversion/bounds) recoverable when
+    # UBSAN_OPTIONS=halt_on_error=0 so a single run collects all findings.
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+      target_compile_options(${target} PRIVATE
+        -fsanitize=undefined,nullability,implicit-conversion,bounds
+        -fno-sanitize-recover=undefined
+        ${_eidos_san_common_flags})
+      target_link_options(${target} PRIVATE
+        -fsanitize=undefined,nullability,implicit-conversion,bounds)
+    else()
+      target_compile_options(${target} PRIVATE
+        -fsanitize=undefined,bounds-strict
+        -fno-sanitize-recover=undefined
+        ${_eidos_san_common_flags})
+      target_link_options(${target} PRIVATE
+        -fsanitize=undefined,bounds-strict)
+    endif()
+  elseif(_EIDOS_ACTIVE_SANITIZER STREQUAL "tsan")
+    target_compile_options(${target} PRIVATE
+      -fsanitize=thread
+      ${_eidos_san_common_flags})
+    target_link_options(${target} PRIVATE -fsanitize=thread)
+  elseif(_EIDOS_ACTIVE_SANITIZER STREQUAL "msan")
+    # Applied globally above so CPM dependencies under _deps/ are also instrumented.
+    return()
+  endif()
+endfunction()
+
 function(eidos_configure_target target)
   cmake_parse_arguments(ARG "" "SCOPE" "" ${ARGN})
   if(NOT ARG_SCOPE)
@@ -16,14 +89,9 @@ function(eidos_configure_target target)
   endif()
   target_compile_features(${target} ${ARG_SCOPE} cxx_std_20)
   target_compile_options(${target} PRIVATE ${EIDOS_CXX_WARN_FLAGS})
-
-  if(EIDOS_SANITIZE)
-    if(MSVC)
-      target_compile_options(${target} PRIVATE /fsanitize=address)
-    else()
-      target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-      target_link_options(${target} PRIVATE -fsanitize=address,undefined)
-    endif()
+  _eidos_apply_sanitizer_flags(${target})
+  if(EIDOS_FUZZ_WITH_LIBFUZZER AND NOT EMSCRIPTEN AND NOT MSVC)
+    target_compile_options(${target} PRIVATE -fsanitize=fuzzer-no-link)
   endif()
 
   if(EIDOS_COVERAGE AND NOT MSVC AND NOT EMSCRIPTEN)
@@ -38,10 +106,7 @@ function(eidos_configure_c_target target)
     C_STANDARD_REQUIRED ON
     C_EXTENSIONS OFF)
   target_compile_options(${target} PRIVATE ${EIDOS_C_WARN_FLAGS})
-  if(EIDOS_SANITIZE AND NOT MSVC)
-    target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(${target} PRIVATE -fsanitize=address,undefined)
-  endif()
+  _eidos_apply_sanitizer_flags(${target})
   if(EIDOS_COVERAGE AND NOT MSVC AND NOT EMSCRIPTEN)
     target_compile_options(${target} PRIVATE --coverage -O0 -g)
     target_link_options(${target} PRIVATE --coverage)

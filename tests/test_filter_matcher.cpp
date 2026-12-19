@@ -102,3 +102,117 @@ TEST_CASE("RuntimeContext: JSON round-trip and CompiledContext matchers for *_re
     REQUIRE(snap2->hashed_class_matcher.matches("css-xyz789"));
 #endif
 }
+
+TEST_CASE("FilterMatcher: empty inputs, boundaries, and long ASCII folding", "[filter_matcher]") {
+    FilterMatcher m;
+    CHECK(m.empty());
+    CHECK_FALSE(m.has_regexes());
+    CHECK_FALSE(m.matches(""));
+    CHECK_FALSE(m.matches("anything"));
+
+    // Empty literal patterns are ignored
+    m.add_exact("");
+    m.add_prefix("");
+    m.add_substring("");
+    m.add_word("");
+    m.compile();
+    CHECK(m.empty());
+    CHECK_FALSE(m.matches(""));
+    CHECK_FALSE(m.matches("nonempty"));
+
+    // Empty regex pattern fails with explicit error message
+    std::string err;
+    CHECK_FALSE(m.add_regex("", &err));
+#if EIDOS_HAS_RE2
+    CHECK(err == "empty regex pattern");
+#else
+    CHECK_FALSE(err.empty());
+#endif
+
+    // ASCII input > 256 bytes exercises heap-buffer case-folding path
+    const std::string long_exact = std::string(300, 'A') + "TAIL";
+    const std::string long_prefix = std::string(280, 'B') + "PRE";
+    const std::string long_word = std::string(270, 'X') + " NEEDLE " + std::string(40, 'Y');
+    m.add_exact(long_exact);
+    m.add_prefix(long_prefix);
+    m.add_substring("MIDMARKER");
+    m.add_word("needle");
+    // Duplicate entries are deduplicated cleanly
+    m.add_exact(long_exact);
+    m.add_prefix(long_prefix);
+    m.compile();
+
+    CHECK(m.matches(std::string(300, 'a') + "tail"));
+    CHECK(m.matches(std::string(300, 'A') + "TAIL"));
+    CHECK_FALSE(m.matches(std::string(299, 'a') + "tail"));
+    CHECK(m.matches(std::string(280, 'b') + "pre-suffix"));
+    CHECK(m.matches(std::string(280, 'C') + "midmarker" + std::string(40, 'D')));
+    CHECK(m.matches(long_word));
+}
+
+TEST_CASE("FilterMatcher: clear, recompile, and move semantics preserve state integrity", "[filter_matcher]") {
+    FilterMatcher m;
+    m.add_exact("alpha");
+    m.add_prefix("pre-");
+    m.add_substring("sub");
+    m.add_word("tok");
+#if EIDOS_HAS_RE2
+    std::string err;
+    REQUIRE(m.add_regex("^id-[0-9]+$", &err));
+#endif
+    m.compile();
+
+    REQUIRE_FALSE(m.empty());
+    REQUIRE(m.matches("alpha"));
+    REQUIRE(m.matches("pre-1"));
+    REQUIRE(m.matches("xsuby"));
+    REQUIRE(m.matches("a tok b"));
+#if EIDOS_HAS_RE2
+    REQUIRE(m.has_regexes());
+    REQUIRE(m.matches("id-42"));
+#endif
+
+    // Adding a pattern after compile() takes effect after re-compiling
+    m.add_exact("beta");
+    m.compile();
+    REQUIRE(m.matches("beta"));
+    REQUIRE(m.matches("alpha"));
+
+    // Move constructor transfers all state
+    FilterMatcher moved(std::move(m));
+    REQUIRE(moved.matches("alpha"));
+    REQUIRE(moved.matches("beta"));
+    REQUIRE(moved.matches("pre-2"));
+    REQUIRE(moved.matches("xsuby"));
+    REQUIRE(moved.matches("tok"));
+#if EIDOS_HAS_RE2
+    REQUIRE(moved.has_regexes());
+    REQUIRE(moved.matches("id-99"));
+#endif
+
+    // Move assignment transfers state
+    FilterMatcher assigned;
+    assigned = std::move(moved);
+    REQUIRE(assigned.matches("beta"));
+    REQUIRE(assigned.matches("pre-3"));
+
+    // clear() resets all matchers including regexes
+    assigned.clear();
+    CHECK(assigned.empty());
+    CHECK_FALSE(assigned.has_regexes());
+    CHECK_FALSE(assigned.matches("alpha"));
+    CHECK_FALSE(assigned.matches("beta"));
+    CHECK_FALSE(assigned.matches("pre-3"));
+    CHECK_FALSE(assigned.matches("xsuby"));
+    CHECK_FALSE(assigned.matches("tok"));
+#if EIDOS_HAS_RE2
+    CHECK_FALSE(assigned.matches("id-99"));
+#endif
+
+    // Matcher remains reusable after clear()
+    assigned.add_exact("gamma");
+    assigned.compile();
+    CHECK_FALSE(assigned.empty());
+    CHECK(assigned.matches("GAMMA"));
+    CHECK_FALSE(assigned.matches("alpha"));
+}
