@@ -198,7 +198,8 @@ ClassificationResult classify_class_name(
 
         const CharClass cur_type = classify_char(c);
         if (i > 0 && cur_type != prev_type &&
-            cur_type != CharClass::Separator && prev_type != CharClass::Separator) {
+            cur_type != CharClass::Separator && prev_type != CharClass::Separator &&
+            cur_type != CharClass::Other && prev_type != CharClass::Other) {
             if (cur_type == CharClass::Digit || prev_type == CharClass::Digit) {
                 digit_alpha_transitions++;
             } else {

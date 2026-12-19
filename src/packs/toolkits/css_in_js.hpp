@@ -96,7 +96,8 @@ struct CssInJsPack {
         }
 
         // Leading underscore hash token e.g. _1x9a2bc, _3xK9zQ
-        if (!cls.empty() && cls[0] == '_' && looks_like_hash_suffix(cls.substr(1), 5)) {
+        if (cls.size() >= 6 && cls[0] == '_' && cls[1] != '_' &&
+            looks_like_hash_suffix(cls.substr(1), 5)) {
             return true;
         }
 

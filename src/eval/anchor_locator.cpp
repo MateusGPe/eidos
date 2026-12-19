@@ -202,7 +202,8 @@ ContainerLocateResult locate_container_detailed(
     if (dom.nodes.empty()) {
         return res;
     }
-    if (model.is_doc_root_fallback && model.container.anchor_path.size() <= 1) {
+    const bool has_landmark = model.enable_landmark_anchoring && model.container.landmark.valid;
+    if (model.is_doc_root_fallback && model.container.anchor_path.size() <= 1 && !has_landmark) {
         res.container_idx = (model.enable_iterative_full_page || model.container.tag_name == "html")
             ? find_html_or_root(dom, interner)
             : find_body_or_root(dom, interner);
@@ -380,6 +381,11 @@ ContainerLocateResult locate_container_detailed(
     if (best_container == EIDOS_NO_NODE && model.enable_robust_locators &&
         !model.container.robust_locators.empty()) {
         best_container = locate_via_robust_locators(model, dom, interner);
+    }
+    if (best_container == EIDOS_NO_NODE && model.is_doc_root_fallback) {
+        best_container = (model.enable_iterative_full_page || model.container.tag_name == "html")
+            ? find_html_or_root(dom, interner)
+            : find_body_or_root(dom, interner);
     }
     res.container_idx = best_container;
     return res;

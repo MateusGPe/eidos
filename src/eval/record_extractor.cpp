@@ -608,6 +608,35 @@ size_t extract_records_core(
     const StringInterner &interner,
     const ContainerLocateResult &loc,
     EvalWorkspace &ws) {
+    struct LazyBeginObserver final : EvalObserver {
+        EvalObserver *inner = nullptr;
+        uint32_t rec_idx = 0;
+        bool started = false;
+        void ensure_started() noexcept {
+            if (!started) {
+                started = true;
+                inner->begin_record(rec_idx);
+            }
+        }
+        void begin_record(uint32_t idx) noexcept override {
+            rec_idx = idx;
+            started = false;
+        }
+        void record_value(int32_t slot_id, std::string_view val, std::string_view attr_name) noexcept override {
+            ensure_started();
+            inner->record_value(slot_id, val, attr_name);
+        }
+        void record_simhash(uint64_t sig) noexcept override {
+            ensure_started();
+            inner->record_simhash(sig);
+        }
+    };
+    EvalObserver *const saved_diag = ws.diag;
+    LazyBeginObserver lazy_diag;
+    if (saved_diag != nullptr) {
+        lazy_diag.inner = saved_diag;
+        ws.diag = &lazy_diag;
+    }
     ws.json_out.append("{\"records\":[");
     size_t rec_count = 0;
     const uint32_t container_idx = loc.container_idx;
@@ -711,6 +740,7 @@ size_t extract_records_core(
             ws.child_buf.resize(child_base);
         }
     }
+    ws.diag = saved_diag;
     ws.json_out.push_back(']');
     return rec_count;
 }

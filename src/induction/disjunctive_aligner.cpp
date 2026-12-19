@@ -41,8 +41,10 @@ double normalized_stm_similarity(
     StmWorkspace &ws) {
     if (node_idx == EIDOS_NO_NODE || medoid_nodes == 0) return 0.0;
     const uint32_t cand_nodes = std::max<uint32_t>(1, count_subtree_nodes(dom, node_idx));
+    // Always score unweighted here because we divide by node count (1024 per node).
+    (void)enable_weighted_stm;
     const int32_t raw_score = stm_match_score(
-        medoid_schema, dom, node_idx, ws, &interner, enable_weighted_stm);
+        medoid_schema, dom, node_idx, ws, &interner, /*enable_weighted_stm=*/false);
     const int32_t matched_nodes = raw_score / 1024;
     const uint32_t max_nodes = std::max(medoid_nodes, cand_nodes);
     return static_cast<double>(matched_nodes) / static_cast<double>(max_nodes);

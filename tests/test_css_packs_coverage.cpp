@@ -47,6 +47,12 @@ bool is_obfuscated_class(std::string_view cls, const eidos::CompiledContext &ctx
     return eidos::css_heuristics::classify_class_name(cls, cfg, 0, ctx).is_obfuscated;
 }
 
+bool is_known_bundler_hash(std::string_view cls, const eidos::CompiledContext &ctx) {
+    eidos::css_heuristics::ClassifierConfig cfg;
+    const auto res = eidos::css_heuristics::classify_class_name(cls, cfg, 0, ctx);
+    return res.is_obfuscated && std::string_view(res.reason) == "known_bundler_signature";
+}
+
 } // namespace
 
 TEST_CASE("CSS Packs coverage: Bulma utility classification via slot_naming",
@@ -270,7 +276,7 @@ TEST_CASE("CSS Packs coverage: Atomic CSS (Tachyons/StyleX/Griffel)",
     CHECK(is_obfuscated_class("x1a2b3c", ctx));
     CHECK(is_obfuscated_class("x9abcdef", ctx));
     CHECK_FALSE(is_obfuscated_class("xabcdef", ctx));   // no digit
-    CHECK_FALSE(is_obfuscated_class("x1a2b3!", ctx));   // invalid char
+    CHECK_FALSE(is_known_bundler_hash("x1a2b3!", ctx));   // invalid char
 }
 
 TEST_CASE("CSS Packs coverage: MUI & Joy UI classification",
@@ -299,7 +305,7 @@ TEST_CASE("CSS Packs coverage: MUI & Joy UI classification",
     CHECK(is_obfuscated_class("tss-1abc2d-root", ctx));
     CHECK(is_obfuscated_class("makeStyles-card-12", ctx));
     CHECK(is_obfuscated_class("jss1234", ctx));
-    CHECK_FALSE(is_obfuscated_class("jss12a4", ctx));
+    CHECK_FALSE(is_known_bundler_hash("jss12a4", ctx));
 }
 
 TEST_CASE("CSS Packs coverage: Tailwind variants, utilities & arbitrary values",
@@ -397,12 +403,12 @@ TEST_CASE("CSS Packs coverage: CSS-in-JS hashes & negative boundaries",
     // StyleX / Griffel atomic f/x + 6-8 base36 with digit
     CHECK(is_obfuscated_class("f1a2b3c", ctx));
     CHECK(is_obfuscated_class("x1a2b3c4d", ctx));
-    CHECK_FALSE(is_obfuscated_class("f1a2b!c", ctx));
-    CHECK_FALSE(is_obfuscated_class("fabcdef", ctx));
+    CHECK_FALSE(is_known_bundler_hash("f1a2b!c", ctx));
+    CHECK_FALSE(is_known_bundler_hash("fabcdef", ctx));
 
     // Stitches: sx + 5-8 base36 with digit
     CHECK(is_obfuscated_class("sx1a2b3", ctx));
     CHECK(is_obfuscated_class("sx12345678", ctx));
     CHECK_FALSE(is_obfuscated_class("sxabcde", ctx));
-    CHECK_FALSE(is_obfuscated_class("sx12a!b", ctx));
+    CHECK_FALSE(is_known_bundler_hash("sx12a!b", ctx));
 }

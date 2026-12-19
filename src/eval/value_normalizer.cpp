@@ -47,6 +47,27 @@ bool istarts_with(std::string_view s, std::string_view prefix) noexcept {
     return s.size() >= prefix.size() && iequals(s.substr(0, prefix.size()), prefix);
 }
 
+bool has_valid_thousands_grouping(std::string_view s, char sep) noexcept {
+    size_t group_len = 0;
+    bool first_group = true;
+    bool seen_sep = false;
+    for (char c : s) {
+        if (c == sep) {
+            if (group_len == 0 || (first_group ? (group_len > 3) : (group_len != 3))) {
+                return false;
+            }
+            first_group = false;
+            seen_sep = true;
+            group_len = 0;
+        } else if (is_ascii_digit(c)) {
+            ++group_len;
+        } else {
+            return false;
+        }
+    }
+    return seen_sep && group_len == 3;
+}
+
 bool try_parse_number_clean(
     std::string_view s,
     std::string &clean_num,
@@ -71,37 +92,79 @@ bool try_parse_number_clean(
         if (s[i] == '-') clean_num.push_back('-');
         ++i;
     }
+    const std::string_view mant = s.substr(i);
+    if (mant.empty()) return false;
 
-    const char dec = (ctx != nullptr) ? ctx->decimal_separator : '\0';
-    const char thou = (ctx != nullptr) ? ctx->thousands_separator : '\0';
+    char dec_sep = (ctx != nullptr) ? ctx->decimal_separator : '\0';
+    char thou_sep = (ctx != nullptr) ? ctx->thousands_separator : '\0';
+
+    if (dec_sep != '\0') {
+        // Explicit locale context: if only a single '.' appears with !=3 trailing
+        // digits (e.g. "1.23" under de-DE), treat it as a decimal point.
+        if (thou_sep == '.' && mant.find(dec_sep) == std::string_view::npos) {
+            const size_t dot_pos = mant.find('.');
+            if (dot_pos != std::string_view::npos && mant.find('.', dot_pos + 1) == std::string_view::npos) {
+                const size_t rem = mant.size() - dot_pos - 1;
+                if (rem > 0 && rem != 3) {
+                    dec_sep = '.';
+                    thou_sep = '\0';
+                }
+            }
+        }
+    } else {
+        size_t n_dot = 0;
+        size_t n_comma = 0;
+        size_t last_dot = 0;
+        size_t last_comma = 0;
+        for (size_t k = 0; k < mant.size(); ++k) {
+            const char c = mant[k];
+            if (c == '.') {
+                ++n_dot;
+                last_dot = k;
+            } else if (c == ',') {
+                ++n_comma;
+                last_comma = k;
+            } else if (!is_ascii_digit(c)) {
+                return false;
+            }
+        }
+        if (n_dot > 0 && n_comma > 0) {
+            if (last_comma > last_dot) {
+                dec_sep = ',';
+                thou_sep = '.';
+            } else {
+                dec_sep = '.';
+                thou_sep = ',';
+            }
+        } else if (n_dot > 1) {
+            return false;
+        } else if (n_comma > 1) {
+            if (!has_valid_thousands_grouping(mant, ',')) return false;
+            thou_sep = ',';
+        } else if (n_dot == 1) {
+            dec_sep = '.';
+        } else if (n_comma == 1) {
+            if (last_comma == 0) return false;
+            const size_t rem = mant.size() - last_comma - 1;
+            if (rem > 0 && rem <= 2) {
+                dec_sep = ',';
+            } else {
+                thou_sep = ',';
+            }
+        }
+    }
+
     bool seen_digit = false;
     bool seen_dot = false;
-    for (; i < s.size(); ++i) {
-        const char c = s[i];
+    for (char c : mant) {
         if (is_ascii_digit(c)) {
             seen_digit = true;
             clean_num.push_back(c);
-        } else if (dec != '\0') {
-            if (c == dec) {
-                if (seen_dot) return false;
-                seen_dot = true;
-                clean_num.push_back('.');
-            } else if (c != thou) {
-                return false;
-            }
-        } else if (c == '.') {
+        } else if (c == dec_sep && dec_sep != '\0') {
             if (seen_dot) return false;
             seen_dot = true;
             clean_num.push_back('.');
-        } else if (c == ',') {
-            if (!seen_digit) return false;
-            const size_t rem = s.size() - i - 1;
-            if (!seen_dot && rem > 0 && rem <= 2 &&
-                std::all_of(s.begin() + static_cast<ptrdiff_t>(i + 1), s.end(), is_ascii_digit)) {
-                seen_dot = true;
-                clean_num.push_back('.');
-            }
-        } else {
+        } else if (c != thou_sep || thou_sep == '\0') {
             return false;
         }
     }
