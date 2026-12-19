@@ -480,11 +480,15 @@ char *eidos_export_schema(const eidos_model_t *model, eidos_schema_format_t form
     if (model == nullptr || model->compiled == nullptr) {
         return nullptr;
     }
+    static_assert(sizeof(eidos_schema_format_t) == sizeof(int),
+                  "eidos_schema_format_t must match int width for C ABI");
+    int raw_format = 0;
+    std::memcpy(&raw_format, &format, sizeof(raw_format));
     try {
         auto fmt = eidos::rules::SchemaExportFormat::JSON_SCHEMA;
-        if (format == EIDOS_SCHEMA_PYDANTIC) {
+        if (raw_format == static_cast<int>(EIDOS_SCHEMA_PYDANTIC)) {
             fmt = eidos::rules::SchemaExportFormat::PYDANTIC;
-        } else if (format == EIDOS_SCHEMA_TYPESCRIPT) {
+        } else if (raw_format == static_cast<int>(EIDOS_SCHEMA_TYPESCRIPT)) {
             fmt = eidos::rules::SchemaExportFormat::TYPESCRIPT;
         }
         return dup_cstr(eidos::rules::export_model_schema(*model->compiled, fmt));
