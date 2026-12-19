@@ -67,10 +67,10 @@ jobs:
           -DEIDOS_BUILD_FUZZERS=ON
 
       - name: Build (${{ matrix.target.name }})
-        run: cmake --build build --config ${{ matrix.target.build_type }} --parallel
+        run: cmake --build build --config ${{ matrix.target.build_type }} --parallel 2
 
       - name: Test (${{ matrix.target.name }})
-        run: ctest --test-dir build -C ${{ matrix.target.build_type }} --output-on-failure --parallel 4
+        run: ctest --test-dir build -C ${{ matrix.target.build_type }} --output-on-failure --parallel 2
 
   build-cli-release:
     if: github.event_name == 'workflow_dispatch'
@@ -219,10 +219,10 @@ jobs:
           -DEIDOS_BUILD_FUZZERS=${{ matrix.sanitizer.fuzzers }}
 
       - name: Build (${{ matrix.sanitizer.name }})
-        run: cmake --build build-san --parallel
+        run: cmake --build build-san --parallel 2
 
       - name: Test (${{ matrix.sanitizer.name }})
-        run: ctest --test-dir build-san --output-on-failure --parallel 4
+        run: ctest --test-dir build-san --output-on-failure --parallel 2
 
   libfuzzer-smoke:
     name: libFuzzer Smoke (Clang)
@@ -258,7 +258,7 @@ jobs:
 
       - name: Build libFuzzer targets
         run: >-
-          cmake --build build-fuzz --parallel
+          cmake --build build-fuzz --parallel 2
           --target eidos_fuzz_html_pipeline eidos_fuzz_rules_json eidos_fuzz_c_abi eidos_fuzz_text_parsers eidos_fuzz_css_signatures
 
       - name: Run 15s smoke fuzzing per target
