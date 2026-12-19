@@ -636,4 +636,188 @@ if(rc EQUAL 0)
   message(FATAL_ERROR "Expected non-zero exit for unknown help topic")
 endif()
 
+# Zero args, version flag, and far-unknown subcommand (no suggestion)
+execute_process(COMMAND "${EIDOS_BIN}" RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for zero args")
+endif()
+
+execute_process(COMMAND "${EIDOS_BIN}" --version RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0 OR out STREQUAL "")
+  message(FATAL_ERROR "eidos --version failed (${rc}): ${err}")
+endif()
+
+execute_process(COMMAND "${EIDOS_BIN}" zzzzzzzzzz RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(rc EQUAL 0 OR err MATCHES "Did you mean")
+  message(FATAL_ERROR "Expected no suggestion for 'zzzzzzzzzz', got rc=${rc} err=${err}")
+endif()
+
+# Help topics across all subcommands
+foreach(topic run fit extract bind distill template export-xsel2 export-schema inspect context css completions)
+  execute_process(COMMAND "${EIDOS_BIN}" help "${topic}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+  if(NOT rc EQUAL 0 OR out STREQUAL "")
+    message(FATAL_ERROR "eidos help ${topic} failed (${rc}): ${err}")
+  endif()
+endforeach()
+
+# Completions invalid shell
+execute_process(COMMAND "${EIDOS_BIN}" completions powershell RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for unsupported completions shell")
+endif()
+
+# Extract alternate formats: csv, ndjson
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract "${RULES_FILE}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html" --format csv
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Desktop DAC")
+  message(FATAL_ERROR "eidos extract --format csv failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract "${RULES_FILE}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html" --format jsonl
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Desktop DAC")
+  message(FATAL_ERROR "eidos extract --format jsonl failed (${rc}): ${out} ${err}")
+endif()
+
+# Distill overlay-html format
+execute_process(
+  COMMAND "${EIDOS_BIN}" distill "${FIXTURES_DIR}/01_ecommerce_cards_test.html" --format overlay-html
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Eidos MDR Distill Overlay")
+  message(FATAL_ERROR "eidos distill --format overlay-html failed (${rc}): ${out} ${err}")
+endif()
+
+# Extra CLI branch coverage: css error/format flags
+execute_process(COMMAND "${EIDOS_BIN}" css --help RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0 OR out STREQUAL "")
+  message(FATAL_ERROR "eidos css --help failed (${rc})")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" css RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for bare 'eidos css'")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" css bogus RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for unknown 'eidos css' action")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" css analyze --min-jaccard bad RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for invalid --min-jaccard")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" css analyze --max-hamming 99 RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for invalid --max-hamming")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" css analyze --bogus-flag RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for unknown css flag")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" css analyze --css "${WORK_DIR}/missing.css" RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for missing CSS file")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" css analyze "${WORK_DIR}/missing.html" RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for missing HTML file in css analyze")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" css match RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for css match without --signatures")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" css match --signatures "${WORK_DIR}/missing_sigs.json" RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for missing signatures file")
+endif()
+
+if(HAS_CSS_SIGNATURES)
+  set(CSS_COV_FILE "${WORK_DIR}/cli_cov.css")
+  set(SIGS_BAD_FILE "${WORK_DIR}/cli_bad_sigs.json")
+  file(WRITE "${CSS_COV_FILE}" ".a { color: red; padding: 4px; } .b { color: red; padding: 4px; }\n")
+  file(WRITE "${SIGS_BAD_FILE}" "{not json")
+  execute_process(COMMAND "${EIDOS_BIN}" css match --signatures "${SIGS_BAD_FILE}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html" RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+  if(rc EQUAL 0)
+    message(FATAL_ERROR "Expected non-zero exit for invalid signatures JSON")
+  endif()
+  execute_process(
+    COMMAND "${EIDOS_BIN}" css analyze --base-dir "${WORK_DIR}" --resolve-links --min-jaccard 0.5 --max-hamming 8 --no-inline --no-minified --format text --css "${CSS_COV_FILE}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+    RESULT_VARIABLE rc
+    OUTPUT_VARIABLE out
+    ERROR_VARIABLE err
+  )
+  if(NOT rc EQUAL 0 OR NOT out MATCHES "Signatures:")
+    message(FATAL_ERROR "eidos css analyze --format text failed (${rc}): ${out} ${err}")
+  endif()
+  execute_process(
+    COMMAND "${EIDOS_BIN}" css analyze --format json --css "${CSS_COV_FILE}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+    RESULT_VARIABLE rc
+    OUTPUT_VARIABLE out
+    ERROR_VARIABLE err
+  )
+  if(NOT rc EQUAL 0 OR out STREQUAL "")
+    message(FATAL_ERROR "eidos css analyze --format json stdout failed (${rc}): ${err}")
+  endif()
+  file(REMOVE "${CSS_COV_FILE}" "${SIGS_BAD_FILE}")
+endif()
+
+# Extra CLI branch coverage: extract flags (--compact, --normalize, --base-url, --quiet, --verbose, --)
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract "${RULES_FILE}" --compact --normalize --base-url "https://example.com" --verbose --quiet -- "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Desktop DAC")
+  message(FATAL_ERROR "eidos extract extra flags failed (${rc}): ${out} ${err}")
+endif()
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract "${RULES_FILE}" --verbose "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT err MATCHES "Extracted")
+  message(FATAL_ERROR "eidos extract --verbose failed (${rc}): ${err}")
+endif()
+
+# Extra CLI branch coverage: template/export-schema/export-xsel2/inspect/context/run errors & variants
+execute_process(COMMAND "${EIDOS_BIN}" template "${RULES_FILE}" --dialect bogus RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for invalid template dialect")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" export-schema "${RULES_FILE}" --format pydantic RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "BaseModel")
+  message(FATAL_ERROR "eidos export-schema --format pydantic failed (${rc}): ${out} ${err}")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" export-schema "${RULES_FILE}" --format json-schema RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\\$schema")
+  message(FATAL_ERROR "eidos export-schema --format json-schema failed (${rc}): ${out} ${err}")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" export-schema "${RULES_FILE}" --format bogus RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for invalid export-schema format")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" context bogus RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for unknown context subcommand")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" run "${FIXTURES_DIR}/01_ecommerce_cards_train.html" --on "${FIXTURES_DIR}/01_ecommerce_cards_test.html" --format csv RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Desktop DAC")
+  message(FATAL_ERROR "eidos run --format csv failed (${rc}): ${out} ${err}")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" inspect "${RULES_FILE}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html" --bogus-flag RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for unknown flag in eidos inspect")
+endif()
+
 file(REMOVE "${RULES_FILE}" "${LABELED_RULES}" "${BOUND_RULES}" "${MAP_FILE}" "${DRIFT_HTML}" "${CTX_OVERLAY1}" "${CTX_OVERLAY2}" "${CTX_MERGED}" "${OUT_EXTRACT}" "${RUN_MODEL}")
