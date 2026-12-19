@@ -190,6 +190,9 @@ std::string normalize_css_value(std::string_view raw) {
         if (calc_depth == 0 && c == '0' &&
             (i == 0 || is_token_boundary_before(base[i - 1]))) {
             size_t j = i + 1;
+            while (j < base.size() && base[j] == '0') {
+                ++j;
+            }
             if (j + 1 < base.size() && base[j] == '.' && base[j + 1] == '0') {
                 j += 2;
                 while (j < base.size() && base[j] == '0') {
