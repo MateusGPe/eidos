@@ -433,8 +433,16 @@ void apply_apted_mapping_to_schema(
     // Walk DOM top-down; record hits on mapped nodes. When an unmapped intermediate wrapper
     // contains a mapped descendant, we skip the wrapper in the schema hierarchy and attach
     // the mapped descendant's observations directly, while truly new leaf/subtree nodes
-    // are spliced as optional children under the nearest mapped ancestor.
-    auto walk = [&](auto &self, uint32_t node_idx, SchemaNode *nearest_mapped_parent) -> void {
+    // are deferred and spliced as optional children after the walk so vector reallocation
+    // cannot invalidate raw SchemaNode pointers stored in `dom_to_schema`.
+    struct PendingInsertion {
+        SchemaNode *parent = nullptr;
+        uint32_t parent_depth = 0;
+        SchemaNode subtree;
+    };
+    std::vector<PendingInsertion> pending_insertions;
+
+    auto walk = [&](auto &self, uint32_t node_idx, SchemaNode *nearest_mapped_parent, uint32_t parent_depth) -> void {
         const uint32_t eff = enable_wrapper_contraction
             ? unwrap_transparent(dom, node_idx, interner)
             : node_idx;
@@ -447,7 +455,7 @@ void apply_apted_mapping_to_schema(
             record_dom_node_observations(*s, dom, eff, interner, ignore_hashed_classes);
             for (uint32_t c = fn.first_child_idx; c != EIDOS_NO_NODE; c = dom.nodes[c].next_sibling_idx) {
                 if (dom.nodes[c].kind == FlatNodeKind::ELEMENT) {
-                    self(self, c, s);
+                    self(self, c, s, parent_depth + 1u);
                 }
             }
             return;
@@ -480,16 +488,32 @@ void apply_apted_mapping_to_schema(
             // Skip intermediate wrapper and continue descending with `nearest_mapped_parent`.
             for (uint32_t c = fn.first_child_idx; c != EIDOS_NO_NODE; c = dom.nodes[c].next_sibling_idx) {
                 if (dom.nodes[c].kind == FlatNodeKind::ELEMENT) {
-                    self(self, c, nearest_mapped_parent);
+                    self(self, c, nearest_mapped_parent, parent_depth);
                 }
             }
         } else if (nearest_mapped_parent != nullptr) {
-            nearest_mapped_parent->children.push_back(build_optional_subtree(
-                dom, eff, interner, ignore_hashed_classes, enable_wrapper_contraction));
+            pending_insertions.push_back(PendingInsertion{
+                nearest_mapped_parent,
+                parent_depth,
+                build_optional_subtree(
+                    dom, eff, interner, ignore_hashed_classes, enable_wrapper_contraction),
+            });
         }
     };
 
-    walk(walk, dom_root_idx, &schema_root);
+    walk(walk, dom_root_idx, &schema_root, 0u);
+
+    // Apply deepest parents first so reallocating an ancestor's `children` vector
+    // can never invalidate a still-pending descendant `parent` pointer.
+    std::stable_sort(
+        pending_insertions.begin(),
+        pending_insertions.end(),
+        [](const PendingInsertion &a, const PendingInsertion &b) noexcept {
+            return a.parent_depth > b.parent_depth;
+        });
+    for (auto &ins : pending_insertions) {
+        ins.parent->children.push_back(std::move(ins.subtree));
+    }
 }
 
 } // namespace eidos

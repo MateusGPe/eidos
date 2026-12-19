@@ -25,7 +25,54 @@ FUZZ_TARGETS = (
     ("eidos_fuzz_c_abi", "c_abi"),
     ("eidos_fuzz_text_parsers", "text_parsers"),
     ("eidos_fuzz_css_signatures", "css_signatures"),
+    ("eidos_fuzz_runtime_context", "runtime_context"),
+    ("eidos_fuzz_value_normalizer", "value_normalizer"),
 )
+
+PROFILES: dict[str, dict[str, Any]] = {
+    "quick": {
+        "modes": "asan",
+        "fuzz_time": 0,
+        "fuzz_max_len": 512,
+        "strict_runtime": False,
+        "description": "Fast ASan CTest suite including all 7 fuzz_replay_* corpus tests",
+    },
+    "fuzz-smoke": {
+        "modes": "fuzz",
+        "fuzz_time": 15,
+        "fuzz_max_len": 512,
+        "strict_runtime": False,
+        "description": "High-throughput libFuzzer smoke run (15s/target, 512B, dicts enabled)",
+    },
+    "fuzz-extreme": {
+        "modes": "fuzz",
+        "fuzz_time": 30,
+        "fuzz_max_len": 8192,
+        "strict_runtime": False,
+        "description": "Extreme-size libFuzzer run (30s/target, 8KB for deep DOM/multi-doc/rules)",
+    },
+    "fuzz-deep": {
+        "modes": "fuzz",
+        "fuzz_time": 120,
+        "fuzz_max_len": 65536,
+        "strict_runtime": True,
+        "description": "Deep libFuzzer run (120s/target, 64KB, strict runtime sanitizer checks)",
+    },
+    "ci": {
+        "modes": "asan,ubsan-strict,tsan,fuzz",
+        "fuzz_time": 15,
+        "fuzz_max_len": 512,
+        "strict_runtime": False,
+        "description": "CI-equivalent matrix (asan, ubsan-strict, tsan, 15s fuzz)",
+    },
+    "full": {
+        "modes": "asan,ubsan-strict,tsan,fuzz",
+        "fuzz_time": 60,
+        "fuzz_max_len": 8192,
+        "strict_runtime": True,
+        "description": "Full local audit (all sanitizers + 60s 8KB fuzz + strict runtime)",
+    },
+}
 
 CTEST_RESULT_RE = re.compile(
     r"^\s*\d+/\d+\s+Test\s+#\d+:\s+(\S+)\s+\.+\s*([^*]*\*{0,3}[A-Za-z -]+?)\s+([0-9.]+)\s+sec\s*$"
@@ -45,7 +92,13 @@ ASAN_SUMMARY_LOC_RE = re.compile(r"^SUMMARY:\s+AddressSanitizer:\s+\S+\s+(\S+:\d
 FUZZ_DONE_RE = re.compile(
     r"#(\d+)\s+DONE\s+cov:\s+(\d+)\s+ft:\s+(\d+)\s+corp:\s+(\S+).*?exec/s:\s+(\d+)\s+rss:\s+(\d+)Mb"
 )
+FUZZ_PROGRESS_RE = re.compile(
+    r"#(\d+)\s+(?:NEW|REDUCE|pulse|DONE|INITED|reload)\b.*?cov:\s+(\d+)\s+ft:\s+(\d+)\s+corp:\s+(\S+).*?exec/s:\s+(\d+)\s+rss:\s+(\d+)Mb"
+)
 FUZZ_STAT_RE = re.compile(r"^stat::([a-z_]+):\s+(\d+)\s*$")
+NINJA_PROGRESS_RE = re.compile(r"^\s*\[(\d+)/(\d+)\]\s+")
+MAKE_PROGRESS_RE = re.compile(r"^\s*\[\s*(\d+)%\]\s+")
+FAILURE_TAIL_LINES = 20
 
 THIRD_PARTY_MARKERS = (
     "/_deps/",
@@ -163,6 +216,7 @@ class ModeResult:
     fuzz_targets: list[FuzzTargetResult] = dataclasses.field(default_factory=list)
     log_path: str = ""
     notes: list[str] = dataclasses.field(default_factory=list)
+    failure_tail: str = ""
 
 
 @dataclasses.dataclass
@@ -522,12 +576,145 @@ def parse_libfuzzer_stats(text: str) -> FuzzStats:
     return stats
 
 
+def parse_build_progress(line: str) -> tuple[int, int] | None:
+    m_ninja = NINJA_PROGRESS_RE.match(line)
+    if m_ninja:
+        return int(m_ninja.group(1)), int(m_ninja.group(2))
+    m_make = MAKE_PROGRESS_RE.match(line)
+    if m_make:
+        return int(m_make.group(1)), 100
+    return None
+
+
+def parse_ctest_progress_line(line: str) -> tuple[int, int, str, bool] | None:
+    m = re.match(
+        r"^\s*(\d+)/(\d+)\s+Test\s+#\d+:\s+(\S+)\s+\.+\s*([^*]*\*{0,3}[A-Za-z -]+?)\s+[0-9.]+\s+sec\s*$",
+        line,
+    )
+    if not m:
+        return None
+    cur, total, name, status_str = int(m.group(1)), int(m.group(2)), m.group(3), m.group(4)
+    return cur, total, name, ("Passed" in status_str)
+
+
+def parse_libfuzzer_progress_line(line: str) -> FuzzStats | None:
+    m = FUZZ_PROGRESS_RE.search(line)
+    if not m:
+        return None
+    return FuzzStats(
+        execs=int(m.group(1)),
+        coverage=int(m.group(2)),
+        features=int(m.group(3)),
+        corpus=m.group(4),
+        exec_per_sec=int(m.group(5)),
+        peak_rss_mb=int(m.group(6)),
+    )
+
+
+def _tail_excerpt(text: str, max_lines: int = FAILURE_TAIL_LINES) -> str:
+    non_empty = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+    if not non_empty:
+        return ""
+    return "\n".join(non_empty[-max_lines:])
+
+
+def _format_count(value: int) -> str:
+    if value >= 1_000_000:
+        return f"{value / 1_000_000:.1f}M"
+    if value >= 10_000:
+        return f"{value / 1_000:.1f}k"
+    return f"{value:,}"
+
+
+def _format_bar(elapsed: float, total: int, width: int = 12) -> str:
+    if total <= 0:
+        return ""
+    ratio = max(0.0, min(1.0, elapsed / total))
+    filled = int(round(ratio * width))
+    return "[" + ("#" * filled) + ("-" * (width - filled)) + "]"
+
+
+class PrettyReporter:
+    """Compact ANSI/TTY progress reporter with non-TTY milestone fallback."""
+
+    _SPINNER = ("|", "/", "-", "\\")
+
+    def __init__(
+        self,
+        stream: Any | None = None,
+        use_color: bool | None = None,
+        is_tty: bool | None = None,
+    ) -> None:
+        self.stream = sys.stdout if stream is None else stream
+        if is_tty is None:
+            isatty = getattr(self.stream, "isatty", None)
+            self.is_tty = bool(isatty and isatty())
+        else:
+            self.is_tty = is_tty
+        self.use_color = _supports_color(self.stream) if use_color is None else use_color
+        self._spin_idx = 0
+        self._last_line_len = 0
+        self._last_update_ts = 0.0
+
+    def _term_width(self) -> int:
+        if not self.is_tty:
+            return 160
+        try:
+            return max(40, shutil.get_terminal_size((100, 24)).columns)
+        except OSError:
+            return 100
+
+    def _write_live(self, text: str) -> None:
+        width = self._term_width()
+        clipped = text if len(text) < width else text[: width - 1]
+        pad = " " * max(0, self._last_line_len - len(clipped))
+        self.stream.write(f"\r{clipped}{pad}")
+        self.stream.flush()
+        self._last_line_len = len(clipped)
+
+    def start_mode(self, mode: str, detail: str) -> None:
+        title = _colorize(f"==> {mode}", "1;36", self.use_color)
+        self.stream.write(f"\n{title} {detail}\n")
+        self.stream.flush()
+        self._last_line_len = 0
+
+    def start_phase(self, mode: str, phase: str) -> None:
+        self._spin_idx = 0
+        self._last_update_ts = 0.0
+        if self.is_tty:
+            self._write_live(f"  [{mode}] {phase} ...")
+
+    def update_phase(self, mode: str, phase: str, detail: str, force: bool = False) -> None:
+        if not self.is_tty:
+            return
+        now = time.monotonic()
+        if not force and (now - self._last_update_ts) < 0.08:
+            return
+        self._last_update_ts = now
+        spin = self._SPINNER[self._spin_idx % len(self._SPINNER)]
+        self._spin_idx += 1
+        self._write_live(f"  {spin} [{mode}] {phase}: {detail}")
+
+    def finish_phase(self, mode: str, phase: str, status: str, duration_s: float, detail: str = "") -> None:
+        badge = _format_status(status, self.use_color)
+        suffix = f"  {detail}" if detail else ""
+        line = f"  {badge} [{mode}] {phase:<10} {duration_s:5.1f}s{suffix}"
+        if self.is_tty:
+            pad = " " * max(0, self._last_line_len - len(line))
+            self.stream.write(f"\r{line}{pad}\n")
+            self._last_line_len = 0
+        else:
+            self.stream.write(f"{line}\n")
+        self.stream.flush()
+
+
 def _run_and_tee(
     cmd: list[str],
     cwd: Path,
     env: dict[str, str],
     log_fh: Any,
     quiet: bool = False,
+    on_line: Any | None = None,
 ) -> tuple[int, str]:
     header = f"\n$ {' '.join(cmd)}\n"
     log_fh.write(header)
@@ -548,10 +735,72 @@ def _run_and_tee(
     for line in proc.stdout:
         chunks.append(line)
         log_fh.write(line)
-        if not quiet:
+        if on_line is not None:
+            on_line(line)
+        elif not quiet:
             sys.stdout.write(line)
     proc.wait()
     return proc.returncode, "".join(chunks)
+
+
+def _run_configure_phase(
+    repo_root: Path,
+    mode: str,
+    build_dir: str,
+    cfg_cmd: list[str],
+    env: dict[str, str],
+    log_fh: Any,
+    quiet: bool,
+    reporter: PrettyReporter | None,
+) -> tuple[int, str, float]:
+    pt0 = time.monotonic()
+    if reporter is not None:
+        reporter.start_phase(mode, "configure")
+
+        def on_cfg_line(_line: str) -> None:
+            reporter.update_phase(mode, "configure", f"{time.monotonic() - pt0:.1f}s")
+
+        rc, out = _run_and_tee(cfg_cmd, repo_root, env, log_fh, quiet=True, on_line=on_cfg_line)
+        dur = time.monotonic() - pt0
+        reporter.finish_phase(mode, "configure", "PASS" if rc == 0 else "FAIL", dur, build_dir)
+        return rc, out, dur
+    rc, out = _run_and_tee(cfg_cmd, repo_root, env, log_fh, quiet=quiet)
+    return rc, out, time.monotonic() - pt0
+
+
+def _run_build_phase(
+    repo_root: Path,
+    mode: str,
+    build_dir: str,
+    build_cmd: list[str],
+    env: dict[str, str],
+    log_fh: Any,
+    quiet: bool,
+    reporter: PrettyReporter | None,
+) -> tuple[int, str, float]:
+    pt0 = time.monotonic()
+    if reporter is not None:
+        reporter.start_phase(mode, "build")
+        last_prog: list[int] = [0, 0]
+
+        def on_bld_line(line: str) -> None:
+            prog = parse_build_progress(line)
+            if prog is not None:
+                last_prog[0], last_prog[1] = prog
+            if last_prog[1] > 0:
+                pct = int(round((last_prog[0] / last_prog[1]) * 100))
+                detail = f"{last_prog[0]}/{last_prog[1]} ({pct}%) {time.monotonic() - pt0:.1f}s"
+            else:
+                detail = f"{time.monotonic() - pt0:.1f}s"
+            reporter.update_phase(mode, "build", detail)
+
+        rc, out = _run_and_tee(build_cmd, repo_root, env, log_fh, quiet=True, on_line=on_bld_line)
+        dur = time.monotonic() - pt0
+        summary = f"{last_prog[0]}/{last_prog[1]} built" if last_prog[1] > 0 else build_dir
+        reporter.finish_phase(mode, "build", "PASS" if rc == 0 else "FAIL", dur, summary)
+        return rc, out, dur
+    rc, out = _run_and_tee(build_cmd, repo_root, env, log_fh, quiet=quiet)
+    return rc, out, time.monotonic() - pt0
 
 
 def run_sanitizer_mode(
@@ -563,11 +812,17 @@ def run_sanitizer_mode(
     quiet: bool,
     ignore_third_party: bool = False,
     suppression_files: dict[str, str] | None = None,
+    pretty: bool = False,
+    reporter: PrettyReporter | None = None,
 ) -> ModeResult:
     build_dir = f"build-{mode}"
-    print(f"\n================================================================")
-    print(f"  Sanitizer mode: {mode} ({build_dir})")
-    print(f"================================================================")
+    active_reporter = reporter if (pretty and not quiet) else None
+    if active_reporter is not None:
+        active_reporter.start_mode(mode, f"({build_dir})")
+    elif not quiet:
+        print(f"\n================================================================")
+        print(f"  Sanitizer mode: {mode} ({build_dir})")
+        print(f"================================================================")
 
     env = build_sanitizer_env(
         mode,
@@ -635,7 +890,9 @@ def run_sanitizer_mode(
             "-DEIDOS_BUILD_BENCHMARKS=OFF",
             "-DEIDOS_BUILD_FUZZERS=ON",
         ]
-        rc_cfg, _ = _run_and_tee(cfg_cmd, repo_root, env, log_fh, quiet)
+        rc_cfg, cfg_out, _ = _run_configure_phase(
+            repo_root, mode, build_dir, cfg_cmd, env, log_fh, quiet, active_reporter
+        )
         if rc_cfg != 0:
             return ModeResult(
                 mode=mode,
@@ -647,10 +904,13 @@ def run_sanitizer_mode(
                 sanitizer_env=_selected_sanitizer_env_keys(env),
                 log_path=log_path_str,
                 notes=notes,
+                failure_tail=_tail_excerpt(cfg_out),
             )
 
         build_cmd = ["cmake", "--build", build_dir, "--parallel", str(jobs)]
-        rc_bld, _ = _run_and_tee(build_cmd, repo_root, env, log_fh, quiet)
+        rc_bld, bld_out, _ = _run_build_phase(
+            repo_root, mode, build_dir, build_cmd, env, log_fh, quiet, active_reporter
+        )
         if rc_bld != 0:
             return ModeResult(
                 mode=mode,
@@ -662,6 +922,7 @@ def run_sanitizer_mode(
                 sanitizer_env=_selected_sanitizer_env_keys(env),
                 log_path=log_path_str,
                 notes=notes,
+                failure_tail=_tail_excerpt(bld_out),
             )
 
         ctest_cmd = [
@@ -672,7 +933,32 @@ def run_sanitizer_mode(
             "--parallel",
             str(jobs),
         ]
-        rc_test, test_out = _run_and_tee(ctest_cmd, repo_root, env, log_fh, quiet)
+        if active_reporter is not None:
+            pt0 = time.monotonic()
+            active_reporter.start_phase(mode, "ctest")
+            counts = [0, 0, 0]  # passed, failed, total
+
+            def on_ctest_line(line: str) -> None:
+                ev = parse_ctest_progress_line(line)
+                if ev is not None:
+                    cur, total, _name, passed = ev
+                    counts[2] = max(counts[2], total)
+                    if passed:
+                        counts[0] += 1
+                    else:
+                        counts[1] += 1
+                    detail = f"{cur}/{total} ({counts[0]} pass, {counts[1]} fail) {time.monotonic() - pt0:.1f}s"
+                    active_reporter.update_phase(mode, "ctest", detail)
+
+            rc_test, test_out = _run_and_tee(ctest_cmd, repo_root, env, log_fh, quiet=True, on_line=on_ctest_line)
+            tdur = time.monotonic() - pt0
+            ctest_preview = parse_ctest_output(test_out)
+            tsummary = f"{ctest_preview.passed}/{ctest_preview.total} passed"
+            if ctest_preview.failed:
+                tsummary += f", {ctest_preview.failed} failed"
+            active_reporter.finish_phase(mode, "ctest", "PASS" if rc_test == 0 else "FAIL", tdur, tsummary)
+        else:
+            rc_test, test_out = _run_and_tee(ctest_cmd, repo_root, env, log_fh, quiet)
     finally:
         log_fh.close()
 
@@ -706,6 +992,7 @@ def run_sanitizer_mode(
         ignored_third_party=ignored_tp,
         log_path=log_path_str,
         notes=notes,
+        failure_tail=_tail_excerpt(test_out) if status == "FAIL" else "",
     )
 
 
@@ -718,11 +1005,19 @@ def run_fuzz_mode(
     quiet: bool,
     ignore_third_party: bool = False,
     suppression_files: dict[str, str] | None = None,
+    fuzz_max_len: int = 512,
+    fuzz_targets_filter: set[str] | None = None,
+    pretty: bool = False,
+    reporter: PrettyReporter | None = None,
 ) -> ModeResult:
     build_dir = "build-fuzz"
-    print(f"\n================================================================")
-    print(f"  libFuzzer mode ({build_dir}, {fuzz_time}s/target)")
-    print(f"================================================================")
+    active_reporter = reporter if (pretty and not quiet) else None
+    if active_reporter is not None:
+        active_reporter.start_mode("fuzz", f"({build_dir}, {fuzz_time}s/target, max_len={fuzz_max_len})")
+    elif not quiet:
+        print(f"\n================================================================")
+        print(f"  libFuzzer mode ({build_dir}, {fuzz_time}s/target)")
+        print(f"================================================================")
 
     if not has_clang():
         return ModeResult(
@@ -770,7 +1065,9 @@ def run_fuzz_mode(
             "-DEIDOS_BUILD_CLI=OFF",
             "-DEIDOS_BUILD_TESTS=ON",
         ]
-        rc_cfg, _ = _run_and_tee(cfg_cmd, repo_root, env, log_fh, quiet)
+        rc_cfg, cfg_out, _ = _run_configure_phase(
+            repo_root, "fuzz", build_dir, cfg_cmd, env, log_fh, quiet, active_reporter
+        )
         if rc_cfg != 0:
             return ModeResult(
                 mode="fuzz",
@@ -781,11 +1078,30 @@ def run_fuzz_mode(
                 compiler=compiler_ver,
                 sanitizer_env=_selected_sanitizer_env_keys(env),
                 log_path=log_path_str,
+                failure_tail=_tail_excerpt(cfg_out),
             )
 
-        target_names = [t[0] for t in FUZZ_TARGETS]
+        selected_targets = [
+            (bin_name, corpus)
+            for bin_name, corpus in FUZZ_TARGETS
+            if fuzz_targets_filter is None or bin_name in fuzz_targets_filter or corpus in fuzz_targets_filter
+        ]
+        target_names = [t[0] for t in selected_targets]
+        if not target_names:
+            return ModeResult(
+                mode="fuzz",
+                status="FAIL",
+                build_dir=build_dir,
+                duration_s=time.monotonic() - t0,
+                detail="no matching fuzz targets selected",
+                compiler=compiler_ver,
+                sanitizer_env=_selected_sanitizer_env_keys(env),
+                log_path=log_path_str,
+            )
         build_cmd = ["cmake", "--build", build_dir, "--parallel", str(jobs), "--target", *target_names]
-        rc_bld, _ = _run_and_tee(build_cmd, repo_root, env, log_fh, quiet)
+        rc_bld, bld_out, _ = _run_build_phase(
+            repo_root, "fuzz", build_dir, build_cmd, env, log_fh, quiet, active_reporter
+        )
         if rc_bld != 0:
             return ModeResult(
                 mode="fuzz",
@@ -796,33 +1112,63 @@ def run_fuzz_mode(
                 compiler=compiler_ver,
                 sanitizer_env=_selected_sanitizer_env_keys(env),
                 log_path=log_path_str,
+                failure_tail=_tail_excerpt(bld_out),
             )
 
         artifacts_dir = repo_root / build_dir / "artifacts"
         artifacts_dir.mkdir(parents=True, exist_ok=True)
+        last_failure_tail = ""
 
-        for bin_name, corpus in FUZZ_TARGETS:
+        for idx, (bin_name, corpus) in enumerate(selected_targets, start=1):
             bin_path = repo_root / build_dir / "bin" / bin_name
             if not bin_path.is_file() or not os.access(bin_path, os.X_OK):
                 fuzz_results.append(FuzzTargetResult(name=bin_name, corpus=corpus, status="SKIP", duration_s=0.0))
+                if active_reporter is not None:
+                    active_reporter.finish_phase("fuzz", f"{idx}/{len(selected_targets)}", "SKIP", 0.0, corpus)
                 continue
 
             corpus_out = repo_root / build_dir / "corpus" / corpus
             corpus_out.mkdir(parents=True, exist_ok=True)
             before_artifacts = set(p.name for p in artifacts_dir.iterdir() if p.is_file())
 
-            print(f"\n--- Fuzzing {bin_name} ({fuzz_time}s) ---")
+            if active_reporter is None and not quiet:
+                print(f"\n--- Fuzzing {bin_name} ({fuzz_time}s, max_len={fuzz_max_len}) ---")
             ft0 = time.monotonic()
             fuzz_cmd = [
                 f"{build_dir}/bin/{bin_name}",
                 f"{build_dir}/corpus/{corpus}",
                 f"tests/fuzz/corpus/{corpus}",
+            ]
+            dict_path = repo_root / "tests" / "fuzz" / "dicts" / f"{corpus}.dict"
+            if dict_path.is_file():
+                fuzz_cmd.append(f"-dict=tests/fuzz/dicts/{corpus}.dict")
+            fuzz_cmd.extend([
                 f"-max_total_time={fuzz_time}",
-                "-max_len=65536",
+                f"-max_len={fuzz_max_len}",
                 "-print_final_stats=1",
                 f"-artifact_prefix={build_dir}/artifacts/{corpus}_",
-            ]
-            rc_fuzz, fuzz_out = _run_and_tee(fuzz_cmd, repo_root, env, log_fh, quiet)
+            ])
+            if active_reporter is not None:
+                phase_label = f"{idx}/{len(selected_targets)}"
+                active_reporter.start_phase("fuzz", f"{phase_label} {corpus}")
+
+                def on_fuzz_line(line: str) -> None:
+                    prog = parse_libfuzzer_progress_line(line)
+                    elapsed = time.monotonic() - ft0
+                    bar = _format_bar(elapsed, fuzz_time)
+                    if prog is not None:
+                        detail = (
+                            f"{corpus} {bar} {elapsed:.0f}s/{fuzz_time}s "
+                            f"#{_format_count(prog.execs)} cov:{prog.coverage} ft:{prog.features} "
+                            f"corp:{prog.corpus} exec/s:{_format_count(prog.exec_per_sec)} rss:{prog.peak_rss_mb}MB"
+                        )
+                        active_reporter.update_phase("fuzz", phase_label, detail)
+                    else:
+                        active_reporter.update_phase("fuzz", phase_label, f"{corpus} {bar} {elapsed:.0f}s/{fuzz_time}s")
+
+                rc_fuzz, fuzz_out = _run_and_tee(fuzz_cmd, repo_root, env, log_fh, quiet=True, on_line=on_fuzz_line)
+            else:
+                rc_fuzz, fuzz_out = _run_and_tee(fuzz_cmd, repo_root, env, log_fh, quiet)
             ft_dur = time.monotonic() - ft0
 
             after_artifacts = set(p.name for p in artifacts_dir.iterdir() if p.is_file())
@@ -831,12 +1177,22 @@ def run_fuzz_mode(
             raw_findings = parse_sanitizer_findings(fuzz_out)
             findings, _ = filter_findings(raw_findings, ignore_third_party)
             all_findings.extend(raw_findings)
+            ft_status = "PASS" if rc_fuzz == 0 and not new_artifacts and not findings else "FAIL"
+            if ft_status == "FAIL" and not last_failure_tail:
+                last_failure_tail = _tail_excerpt(fuzz_out)
+
+            if active_reporter is not None:
+                ft_detail = (
+                    f"{corpus:<17} #{_format_count(stats.execs)} cov:{stats.coverage} ft:{stats.features} "
+                    f"exec/s:{_format_count(stats.exec_per_sec)} rss:{stats.peak_rss_mb}MB"
+                )
+                active_reporter.finish_phase("fuzz", f"{idx}/{len(selected_targets)}", ft_status, ft_dur, ft_detail)
 
             fuzz_results.append(
                 FuzzTargetResult(
                     name=bin_name,
                     corpus=corpus,
-                    status="PASS" if rc_fuzz == 0 and not new_artifacts and not findings else "FAIL",
+                    status=ft_status,
                     duration_s=ft_dur,
                     stats=stats,
                     artifacts=new_artifacts,
@@ -864,6 +1220,7 @@ def run_fuzz_mode(
         ignored_third_party=ignored_tp,
         fuzz_targets=fuzz_results,
         log_path=log_path_str,
+        failure_tail=last_failure_tail,
     )
 
 
@@ -977,18 +1334,176 @@ def render_json_report(report: SanitizerReport) -> str:
     return json.dumps(dataclasses.asdict(report), indent=2) + "\n"
 
 
-def print_terminal_summary(report: SanitizerReport, md_path: Path | None, json_path: Path | None) -> None:
-    print("\n================================================================")
-    print(f"  Summary — {report.overall_status}")
-    print("================================================================")
+def _supports_color(stream: Any) -> bool:
+    if os.environ.get("NO_COLOR"):
+        return False
+    isatty = getattr(stream, "isatty", None)
+    return bool(isatty and isatty())
+
+
+def _colorize(text: str, code: str, enabled: bool) -> str:
+    return f"\033[{code}m{text}\033[0m" if enabled else text
+
+
+def _format_status(status: str, color: bool) -> str:
+    if status == "PASS":
+        return _colorize(f"{status:<4}", "1;32", color)
+    if status == "FAIL":
+        return _colorize(f"{status:<4}", "1;31", color)
+    return _colorize(f"{status:<4}", "1;33", color)
+
+
+def _render_table(headers: list[str], rows: list[list[str]], align_right: set[int] | None = None) -> list[str]:
+    right = align_right or set()
+    widths = [len(h) for h in headers]
+    for row in rows:
+        for i, cell in enumerate(row):
+            widths[i] = max(widths[i], len(cell))
+    sep = "+-" + "-+-".join("-" * w for w in widths) + "-+"
+
+    def fmt_row(cells: list[str]) -> str:
+        parts = []
+        for i, cell in enumerate(cells):
+            parts.append(cell.rjust(widths[i]) if i in right else cell.ljust(widths[i]))
+        return "| " + " | ".join(parts) + " |"
+
+    lines = [sep, fmt_row(headers), sep]
+    for row in rows:
+        lines.append(fmt_row(row))
+    lines.append(sep)
+    return lines
+
+
+def _format_consolidated_totals(report: SanitizerReport) -> list[str]:
+    total_wall = sum(r.duration_s for r in report.results)
+    total_passed = sum(r.ctest.passed for r in report.results if r.ctest is not None)
+    total_tests = sum(r.ctest.total for r in report.results if r.ctest is not None)
+    total_failed_tests = sum(r.ctest.failed for r in report.results if r.ctest is not None)
+    total_findings = sum(len(r.findings) for r in report.results)
+    total_ignored = sum(r.ignored_third_party for r in report.results)
+
+    fuzz_targets = [ft for r in report.results for ft in r.fuzz_targets]
+    total_execs = sum(ft.stats.execs for ft in fuzz_targets)
+    total_fuzz_dur = sum(ft.duration_s for ft in fuzz_targets)
+    avg_exec_s = int(round(total_execs / total_fuzz_dur)) if total_fuzz_dur > 0 else 0
+    total_new_units = sum(ft.stats.new_units_added for ft in fuzz_targets)
+    peak_rss = max((ft.stats.peak_rss_mb for ft in fuzz_targets), default=0)
+
+    lines = [
+        "",
+        "  Consolidated Totals:",
+        f"    Total wall time : {total_wall:.1f}s",
+    ]
+    if total_tests > 0:
+        fail_suffix = f", {total_failed_tests} failed" if total_failed_tests else ""
+        lines.append(f"    Tests           : {total_passed}/{total_tests} passed{fail_suffix}")
+    if fuzz_targets:
+        lines.append(
+            f"    Fuzz            : {total_execs:,} execs, {avg_exec_s:,} exec/s avg, "
+            f"{total_new_units} new units, {peak_rss}MB peak RSS"
+        )
+    ignored_suffix = f" ({total_ignored} third-party ignored)" if total_ignored else ""
+    lines.append(f"    Findings        : {total_findings}{ignored_suffix}")
+    return lines
+
+
+def format_terminal_summary(
+    report: SanitizerReport,
+    md_path: Path | None,
+    json_path: Path | None,
+    use_color: bool = False,
+    pretty: bool = False,
+) -> str:
+    verdict = _colorize(
+        report.overall_status,
+        "1;32" if report.overall_status == "PASS" else "1;31",
+        use_color,
+    )
+    lines: list[str] = [
+        "",
+        "=" * 76,
+        f"  Eidos Verification Summary — {verdict}   (commit: {report.git_commit}, {report.timestamp})",
+        "=" * 76,
+    ]
+
+    mode_rows: list[list[str]] = []
     for res in report.results:
-        finding_info = f", {len(res.findings)} finding(s)" if res.findings else ""
-        detail = f" ({res.detail})" if res.detail else ""
-        print(f"  - {res.mode:<12} {res.status:<4} {res.duration_s:>6.1f}s{detail}{finding_info}")
+        mode_rows.append([
+            res.mode,
+            res.status,
+            f"{res.duration_s:.1f}s",
+            str(len(res.findings)),
+            res.detail or "-",
+        ])
+    lines.extend(_render_table(["Mode", "Stat", "Time", "Findings", "Detail"], mode_rows, align_right={2, 3}))
+
+    for res in report.results:
+        if res.fuzz_targets:
+            lines.append("")
+            lines.append(f"  Fuzz Targets ({res.build_dir}):")
+            ft_rows: list[list[str]] = []
+            for ft in res.fuzz_targets:
+                s = ft.stats
+                ft_rows.append([
+                    ft.name.removeprefix("eidos_fuzz_"),
+                    ft.status,
+                    f"{ft.duration_s:.1f}s",
+                    f"{s.exec_per_sec:,}" if s.exec_per_sec else "-",
+                    f"{s.coverage:,}" if s.coverage else "-",
+                    f"{s.features:,}" if s.features else "-",
+                    s.corpus or "-",
+                    f"{s.peak_rss_mb}MB" if s.peak_rss_mb else "-",
+                ])
+            lines.extend(
+                _render_table(
+                    ["Target", "Stat", "Time", "exec/s", "cov", "ft", "corpus", "rss"],
+                    ft_rows,
+                    align_right={2, 3, 4, 5, 7},
+                )
+            )
+
+        if res.findings:
+            lines.append("")
+            lines.append(f"  Findings in {res.mode}:")
+            for idx, f in enumerate(res.findings[:10], start=1):
+                cnt = f" (x{f.count})" if f.count > 1 else ""
+                lines.append(f"    {idx}. [{f.tool}] {f.kind} at {f.location}{cnt}")
+            if len(res.findings) > 10:
+                lines.append(f"    ... and {len(res.findings) - 10} more (see report).")
+
+        if res.fuzz_targets:
+            repros: list[tuple[str, str]] = [
+                (ft.name, art) for ft in res.fuzz_targets for art in ft.artifacts
+            ]
+            if repros:
+                lines.append("")
+                lines.append("  Reproduce Crash Artifacts:")
+                for bin_name, art in repros:
+                    lines.append(f"    ./{res.build_dir}/bin/{bin_name} {art}")
+
+        if pretty and res.status == "FAIL" and res.failure_tail:
+            lines.append("")
+            lines.append(f"  Failure excerpt ({res.mode}):")
+            for tline in res.failure_tail.splitlines():
+                lines.append(f"    {tline}")
+
+    if pretty:
+        lines.extend(_format_consolidated_totals(report))
+
     if md_path is not None:
-        print(f"\n  Markdown report : {md_path}")
+        lines.append(f"\n  Markdown report : {md_path}")
     if json_path is not None:
-        print(f"  JSON report     : {json_path}")
+        lines.append(f"  JSON report     : {json_path}")
+    return "\n".join(lines)
+
+
+def print_terminal_summary(
+    report: SanitizerReport,
+    md_path: Path | None,
+    json_path: Path | None,
+    pretty: bool = False,
+) -> None:
+    print(format_terminal_summary(report, md_path, json_path, use_color=_supports_color(sys.stdout), pretty=pretty))
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -996,15 +1511,37 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Run Eidos sanitizer test suites and libFuzzer smoke tests with human-readable reporting."
     )
     parser.add_argument(
+        "--profile",
+        choices=tuple(PROFILES.keys()),
+        default=None,
+        help="Named preset profile (explicit flags override profile defaults).",
+    )
+    parser.add_argument(
+        "--list-profiles",
+        action="store_true",
+        help="List available --profile presets and exit.",
+    )
+    parser.add_argument(
         "--modes",
-        default=DEFAULT_MODES,
+        default=None,
         help=f"Comma-separated modes: {','.join(VALID_MODES)} (default: {DEFAULT_MODES})",
     )
     parser.add_argument(
         "--fuzz-time",
         type=int,
-        default=15,
+        default=None,
         help="Seconds per libFuzzer target (default: 15)",
+    )
+    parser.add_argument(
+        "--fuzz-max-len",
+        type=int,
+        default=None,
+        help="Maximum input length (-max_len) for libFuzzer targets (default: 512)",
+    )
+    parser.add_argument(
+        "--fuzz-targets",
+        default=None,
+        help="Comma-separated subset of fuzz targets or corpus names to run (default: all)",
     )
     parser.add_argument(
         "--jobs",
@@ -1043,25 +1580,51 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Suppress live build/test stdout (still captured in report logs).",
     )
+    parser.add_argument(
+        "--pretty",
+        action="store_true",
+        help="Show compact live progress and consolidated run totals instead of raw build/test/fuzz output.",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    if args.fuzz_time < 0:
-        print(f"Invalid --fuzz-time value: {args.fuzz_time}", file=sys.stderr)
+    if args.list_profiles:
+        print("Available profiles:")
+        for name, cfg in PROFILES.items():
+            print(f"  {name:<14} {cfg['description']}")
+        return 0
+
+    prof = PROFILES[args.profile] if args.profile else {}
+    effective_modes = args.modes if args.modes is not None else prof.get("modes", DEFAULT_MODES)
+    effective_fuzz_time = args.fuzz_time if args.fuzz_time is not None else int(prof.get("fuzz_time", 15))
+    effective_fuzz_max_len = (
+        args.fuzz_max_len if args.fuzz_max_len is not None else int(prof.get("fuzz_max_len", 512))
+    )
+    effective_strict_runtime = bool(args.strict_runtime or prof.get("strict_runtime", False))
+    fuzz_targets_filter: set[str] | None = None
+    if args.fuzz_targets:
+        fuzz_targets_filter = {t.strip() for t in args.fuzz_targets.split(",") if t.strip()}
+
+    if effective_fuzz_time < 0:
+        print(f"Invalid --fuzz-time value: {effective_fuzz_time}", file=sys.stderr)
+        return 2
+    if effective_fuzz_max_len < 1:
+        print(f"Invalid --fuzz-max-len value: {effective_fuzz_max_len}", file=sys.stderr)
         return 2
     if args.jobs < 1:
         print(f"Invalid --jobs value: {args.jobs}", file=sys.stderr)
         return 2
 
     repo_root = find_repo_root(Path(__file__).parent)
-    modes = [m.strip().lower() for m in args.modes.split(",") if m.strip()]
+    modes = [m.strip().lower() for m in effective_modes.split(",") if m.strip()]
     report_dir: Path | None = None if args.no_report_file else (repo_root / args.report_dir)
     suppression_files: dict[str, str] | None = None
     if args.ignore_third_party and report_dir is not None:
         suppression_files = write_suppression_files(report_dir / "suppressions")
 
+    reporter = PrettyReporter() if (args.pretty and not args.quiet) else None
     results: list[ModeResult] = []
     for mode in modes:
         if mode not in VALID_MODES:
@@ -1079,13 +1642,17 @@ def main(argv: list[str] | None = None) -> int:
             results.append(
                 run_fuzz_mode(
                     repo_root=repo_root,
-                    fuzz_time=args.fuzz_time,
+                    fuzz_time=effective_fuzz_time,
                     jobs=args.jobs,
-                    strict_runtime=args.strict_runtime,
+                    strict_runtime=effective_strict_runtime,
                     report_dir=report_dir,
                     quiet=args.quiet,
                     ignore_third_party=args.ignore_third_party,
                     suppression_files=suppression_files,
+                    fuzz_max_len=effective_fuzz_max_len,
+                    fuzz_targets_filter=fuzz_targets_filter,
+                    pretty=args.pretty,
+                    reporter=reporter,
                 )
             )
         else:
@@ -1094,11 +1661,13 @@ def main(argv: list[str] | None = None) -> int:
                     repo_root=repo_root,
                     mode=mode,
                     jobs=args.jobs,
-                    strict_runtime=args.strict_runtime,
+                    strict_runtime=effective_strict_runtime,
                     report_dir=report_dir,
                     quiet=args.quiet,
                     ignore_third_party=args.ignore_third_party,
                     suppression_files=suppression_files,
+                    pretty=args.pretty,
+                    reporter=reporter,
                 )
             )
 
@@ -1107,7 +1676,7 @@ def main(argv: list[str] | None = None) -> int:
         timestamp=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         git_commit=get_git_commit(repo_root),
         overall_status=overall_status,
-        strict_runtime=args.strict_runtime,
+        strict_runtime=effective_strict_runtime,
         has_llvm_symbolizer=has_llvm_symbolizer(),
         results=results,
         ignore_third_party=args.ignore_third_party,
@@ -1127,7 +1696,7 @@ def main(argv: list[str] | None = None) -> int:
         json_path.parent.mkdir(parents=True, exist_ok=True)
         json_path.write_text(render_json_report(report), encoding="utf-8")
 
-    print_terminal_summary(report, md_path, json_path)
+    print_terminal_summary(report, md_path, json_path, pretty=args.pretty)
     return 0 if overall_status == "PASS" else 1
 
 

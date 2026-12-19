@@ -291,3 +291,52 @@ TEST_CASE("AP-TED: direct boundary checks, wrapper skipping, and optional subtre
         CHECK(schema.children[2].children[0].tag_name == "em");
     }
 }
+
+TEST_CASE("AP-TED: inserting unmapped sibling before mapped sibling does not cause UAF", "[apted][regression]") {
+    eidos::StringInterner interner;
+    eidos::IngestScratch scratch;
+    Document doc;
+    REQUIRE(doc.parseMemory(
+        R"(<div class="card"><aside>ad</aside><aside>promo</aside><h2>Title</h2><p>Body</p></div>)"));
+    eidos::FlatDom dom;
+    REQUIRE(eidos::ingest_document(doc, interner, dom, scratch));
+
+    uint32_t card_idx = eidos::EIDOS_NO_NODE;
+    for (uint32_t i = 0; i < dom.nodes.size(); ++i) {
+        if (dom.nodes[i].kind == eidos::FlatNodeKind::ELEMENT &&
+            interner.resolve(dom.nodes[i].tag_id) == "div") {
+            card_idx = i;
+            break;
+        }
+    }
+    REQUIRE(card_idx != eidos::EIDOS_NO_NODE);
+
+    eidos::SchemaNode schema;
+    schema.tag_name = "div";
+    schema.tag_id = interner.find("div");
+    eidos::SchemaNode h2;
+    h2.tag_name = "h2";
+    h2.tag_id = interner.find("h2");
+    eidos::SchemaNode p;
+    p.tag_name = "p";
+    p.tag_id = interner.find("p");
+    schema.children.push_back(h2);
+    schema.children.push_back(p);
+    schema.children.shrink_to_fit();
+
+    eidos::AptedMappingResult res;
+    REQUIRE(eidos::compute_apted_mapping(schema, dom, card_idx, interner, true, false, 64, res));
+    REQUIRE(res.executed);
+    eidos::apply_apted_mapping_to_schema(schema, dom, card_idx, interner, true, false, res);
+
+    CHECK(schema.obs.instance_hits == 1);
+    REQUIRE(schema.children.size() == 4);
+    CHECK(schema.children[0].tag_name == "h2");
+    CHECK(schema.children[0].obs.instance_hits == 1);
+    CHECK(schema.children[1].tag_name == "p");
+    CHECK(schema.children[1].obs.instance_hits == 1);
+    CHECK(schema.children[2].tag_name == "aside");
+    CHECK(schema.children[2].is_optional == true);
+    CHECK(schema.children[3].tag_name == "aside");
+    CHECK(schema.children[3].is_optional == true);
+}

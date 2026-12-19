@@ -251,6 +251,145 @@ stat::peak_rss_mb:              185
         self.assertEqual(payload["results"][0]["mode"], "asan")
         self.assertEqual(payload["results"][0]["ctest"]["passed"], 2)
 
+    def test_parse_args_pretty_flag(self) -> None:
+        default_args = self.mod.parse_args([])
+        self.assertFalse(default_args.pretty)
+        pretty_args = self.mod.parse_args(["--pretty"])
+        self.assertTrue(pretty_args.pretty)
+        both_args = self.mod.parse_args(["--pretty", "--quiet"])
+        self.assertTrue(both_args.pretty)
+        self.assertTrue(both_args.quiet)
+
+    def test_progress_line_parsers(self) -> None:
+        self.assertEqual(self.mod.parse_build_progress("[42/100] Building CXX object foo.o"), (42, 100))
+        self.assertEqual(self.mod.parse_build_progress("[ 57%] Building CXX object foo.o"), (57, 100))
+        self.assertIsNone(self.mod.parse_build_progress("random compiler warning"))
+
+        ev_pass = self.mod.parse_ctest_progress_line(
+            "3/10 Test #3: test_flat_dom ....................   Passed    0.12 sec"
+        )
+        self.assertEqual(ev_pass, (3, 10, "test_flat_dom", True))
+        ev_fail = self.mod.parse_ctest_progress_line(
+            "4/10 Test #4: test_adversarial .................***Failed    1.25 sec"
+        )
+        self.assertEqual(ev_fail, (4, 10, "test_adversarial", False))
+        self.assertIsNone(self.mod.parse_ctest_progress_line("    Start 1: test_flat_dom"))
+
+        fz = self.mod.parse_libfuzzer_progress_line(
+            "#12345  NEW    cov: 912 ft: 2401 corp: 73/14Kb lim: 512 exec/s: 8230 rss: 185Mb L: 120"
+        )
+        self.assertIsNotNone(fz)
+        self.assertEqual(fz.execs, 12345)
+        self.assertEqual(fz.coverage, 912)
+        self.assertEqual(fz.features, 2401)
+        self.assertEqual(fz.corpus, "73/14Kb")
+        self.assertEqual(fz.exec_per_sec, 8230)
+        self.assertEqual(fz.peak_rss_mb, 185)
+        self.assertIsNone(self.mod.parse_libfuzzer_progress_line("INFO: seed corpus"))
+
+    def test_pretty_reporter_tty_and_non_tty(self) -> None:
+        import io
+
+        tty_buf = io.StringIO()
+        tty_buf.isatty = lambda: True  # type: ignore[attr-defined]
+        rep = self.mod.PrettyReporter(stream=tty_buf, use_color=False, is_tty=True)
+        rep.start_phase("asan", "build")
+        rep.update_phase("asan", "build", "42/100 (42%)")
+        rep.finish_phase("asan", "build", "PASS", 3.2, "100/100 built")
+        out_tty = tty_buf.getvalue()
+        self.assertIn("\r", out_tty)
+        self.assertIn("42/100 (42%)", out_tty)
+        self.assertIn("PASS", out_tty)
+        self.assertIn("100/100 built", out_tty)
+
+        pipe_buf = io.StringIO()
+        rep_pipe = self.mod.PrettyReporter(stream=pipe_buf, use_color=False, is_tty=False)
+        rep_pipe.start_phase("asan", "build")
+        rep_pipe.update_phase("asan", "build", "42/100 (42%)")
+        rep_pipe.finish_phase("asan", "build", "PASS", 3.2, "100/100 built")
+        out_pipe = pipe_buf.getvalue()
+        self.assertNotIn("\r", out_pipe)
+        self.assertNotIn("42/100 (42%)", out_pipe)
+        self.assertIn("PASS", out_pipe)
+        self.assertIn("100/100 built", out_pipe)
+
+    def test_format_terminal_summary_pretty_totals_and_failure_tail(self) -> None:
+        asan_res = self.mod.ModeResult(
+            mode="asan",
+            status="PASS",
+            build_dir="build-asan",
+            duration_s=10.5,
+            detail="10/10 tests passed",
+            ctest=self.mod.CTestSummary(passed=10, failed=0, total=10, total_time_s=4.2),
+            ignored_third_party=2,
+        )
+        fuzz_res = self.mod.ModeResult(
+            mode="fuzz",
+            status="PASS",
+            build_dir="build-fuzz",
+            duration_s=20.0,
+            detail="10s/target",
+            fuzz_targets=[
+                self.mod.FuzzTargetResult(
+                    name="eidos_fuzz_html_pipeline",
+                    corpus="html_pipeline",
+                    status="PASS",
+                    duration_s=10.0,
+                    stats=self.mod.FuzzStats(
+                        execs=50000,
+                        exec_per_sec=5000,
+                        coverage=800,
+                        features=2000,
+                        corpus="50/10Kb",
+                        new_units_added=12,
+                        peak_rss_mb=150,
+                    ),
+                ),
+                self.mod.FuzzTargetResult(
+                    name="eidos_fuzz_rules_json",
+                    corpus="rules_json",
+                    status="PASS",
+                    duration_s=10.0,
+                    stats=self.mod.FuzzStats(
+                        execs=30000,
+                        exec_per_sec=3000,
+                        coverage=400,
+                        features=900,
+                        corpus="30/5Kb",
+                        new_units_added=8,
+                        peak_rss_mb=210,
+                    ),
+                ),
+            ],
+        )
+        fail_res = self.mod.ModeResult(
+            mode="tsan",
+            status="FAIL",
+            build_dir="build-tsan",
+            duration_s=5.0,
+            detail="build failed",
+            failure_tail="error: undeclared identifier 'foo'\n1 error generated.",
+        )
+        report = self.mod.SanitizerReport(
+            timestamp="2026-12-19T09:00:00Z",
+            git_commit="abc1234",
+            overall_status="FAIL",
+            strict_runtime=False,
+            has_llvm_symbolizer=True,
+            results=[asan_res, fuzz_res, fail_res],
+        )
+        text = self.mod.format_terminal_summary(report, None, None, use_color=False, pretty=True)
+        self.assertIn("Total wall time", text)
+        self.assertIn("35.5s", text)
+        self.assertIn("10/10 passed", text)
+        self.assertIn("80,000 execs", text)
+        self.assertIn("4,000 exec/s", text)
+        self.assertIn("20 new units", text)
+        self.assertIn("210MB peak RSS", text)
+        self.assertIn("2 third-party ignored", text)
+        self.assertIn("Failure excerpt (tsan)", text)
+        self.assertIn("undeclared identifier 'foo'", text)
+
 
 if __name__ == "__main__":
     unittest.main()
