@@ -50,6 +50,7 @@ export default defineConfig({
           label: 'Internals',
           items: [
             { label: 'Architecture & Algorithms', slug: 'architecture' },
+            { label: 'Testing, Sanitizers & Fuzzing', slug: 'testing-and-sanitizers' },
           ],
         },
         {

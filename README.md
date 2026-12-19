@@ -229,7 +229,11 @@ eidos extract --help
 | `EIDOS_BUILD_BENCHMARKS` | `ON` | Build `eidos_bench` performance benchmarks |
 | `EIDOS_BUILD_PYTHON` | `OFF` | Build Python `_eidos_py` module via `nanobind` |
 | `EIDOS_BUILD_WASM` | `OFF` | Build WebAssembly module (auto-enabled under Emscripten) |
-| `EIDOS_SANITIZE` | `OFF` | Enable AddressSanitizer and UndefinedBehaviorSanitizer |
+| `EIDOS_SANITIZER_MODE` | `off` | Sanitizer mode: `off`, `asan`, `ubsan`, `ubsan-strict`, `tsan`, `msan` |
+| `EIDOS_SANITIZE` | `OFF` | Legacy alias for `EIDOS_SANITIZER_MODE=asan` |
+| `EIDOS_MSAN_LIBCXX_PREFIX` | `""` | Optional MSan-instrumented `libc++` prefix (auto-detected at `.cache/libcxx-msan`) |
+| `EIDOS_BUILD_FUZZERS` | `OFF` | Build fuzz targets (with standalone seed-corpus replay runner for CTest) |
+| `EIDOS_FUZZ_WITH_LIBFUZZER` | `OFF` | Link fuzz targets against Clang `libFuzzer` instead of replay runner |
 | `EIDOS_SUPPRESS_THIRD_PARTY_WARNINGS` | `ON` | Suppress compiler warnings in third-party dependencies |
 | `EIDOS_ENABLE_RE2` | `ON` | Enable RE2 regex support in filters and pattern detectors |
 | `EIDOS_ENABLE_UTF8PROC` | `ON` | Enable `utf8proc` UTF-8 normalization and case-folding |
@@ -241,18 +245,23 @@ eidos extract --help
 
 > **Note:** `EIDOS_ENABLE_CSS_SIGNATURES` requires `LXML2_QUERY_BACKEND=LEXBOR` (configuring with `LIBXML2` and `EIDOS_ENABLE_CSS_SIGNATURES=ON` is a CMake error).
 
-### Sanitizers & Benchmarks
+### Sanitizers, Fuzzing & Benchmarks
 
 ```bash
 # Sanitizer build (ASan + UBSan)
-cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DEIDOS_SANITIZE=ON
+cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DEIDOS_SANITIZER_MODE=asan -DEIDOS_BUILD_FUZZERS=ON
 cmake --build build-asan --parallel
 ctest --test-dir build-asan --output-on-failure
+
+# Full sanitizer & libFuzzer suite (with Markdown report)
+python3 scripts/run_sanitizers_and_fuzz.py --modes asan,ubsan-strict,tsan,msan,fuzz --fuzz-time 15
 
 # Performance benchmarks
 cmake --build build --target eidos_bench --parallel
 ./build/bin/eidos_bench
 ```
+
+See [Testing, Sanitizers & Fuzzing](docs/testing-and-sanitizers.md) for MSan setup, all fuzz targets, CI jobs, and the latest verified baseline.
 
 ---
 
@@ -265,4 +274,5 @@ cmake --build build --target eidos_bench --parallel
 - **[RuntimeContext & Heuristics](docs/context.md)** — `context.json` schema, locale/separator/phone presets, currency/purchase/transient-class configuration, custom `SlotType` regexes, and domain presets.
 - **[Toolkit & Language Packs](docs/packs.md)** — Modular `ToolkitPack` and `LanguagePack` architecture, CMake compile toggles, and authoring manual.
 - **[Python & WebAssembly Bindings](docs/bindings.md)** — `eidos-html` Python API, URL/Playwright integrations, tiered LLM self-healing pipeline, MCP server (`eidos-mcp`), and `eidos_wasm` Emscripten bindings.
+- **[Testing, Sanitizers & Fuzzing](docs/testing-and-sanitizers.md)** — Sanitizer modes (`asan`, `ubsan-strict`, `tsan`, `msan`), libFuzzer targets, MSan setup, CI jobs, and verified baseline results.
 - **[Architecture & Algorithms](docs/architecture.md)** — Modular `src/` layout, FlatDOM arena, Merkle/SimHash fingerprinting, MDR clustering, STM alignment, slot classification, and tuning guide.
