@@ -13,11 +13,9 @@ endif()
 
 project(
   eidos
-  VERSION 0.1.1
+  VERSION 0.1.2
   DESCRIPTION "Deterministic HTML Template Induction & Structured Extraction Engine"
   LANGUAGES C CXX)
-
-set(EIDOS_FULL_VERSION "${PROJECT_VERSION}-rc.1")
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -167,7 +165,7 @@ if(EIDOS_BUILD_CLI AND NOT EMSCRIPTEN AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cl
   if(TARGET eidos_css)
     target_link_libraries(eidos_cli PRIVATE eidos_css)
   endif()
-  target_compile_definitions(eidos_cli PRIVATE EIDOS_VERSION="${EIDOS_FULL_VERSION}")
+  target_compile_definitions(eidos_cli PRIVATE EIDOS_VERSION="${PROJECT_VERSION}")
 endif()
 
 if(EIDOS_BUILD_BENCHMARKS AND NOT EMSCRIPTEN AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/bench_eidos.cpp")

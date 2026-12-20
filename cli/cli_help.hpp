@@ -6,7 +6,7 @@
 #include <string_view>
 
 #ifndef EIDOS_VERSION
-#define EIDOS_VERSION "0.1.1-rc.1"
+#define EIDOS_VERSION "0.1.2"
 #endif
 
 namespace eidos_cli {

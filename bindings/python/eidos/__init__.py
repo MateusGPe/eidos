@@ -9,7 +9,7 @@ from typing import Any
 try:
     __version__ = _pkg_version("eidos-html")
 except PackageNotFoundError:  # pragma: no cover
-    __version__ = "0.1.1rc1"
+    __version__ = "0.1.2"
 
 from . import _eidos_py
 from ._eidos_py import (
