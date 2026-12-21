@@ -152,6 +152,17 @@ inline int try_parse_fit_flag(int &i, int argc, char **argv, FitParseState &st) 
         st.cfg.top_k_regions = (v == 0) ? 1 : v;
         return 1;
     }
+    if (arg == "--apted-max-nodes") {
+        std::string_view val;
+        if (!take_flag_value(i, argc, argv, pf, val)) return -1;
+        uint32_t v = 0;
+        if (!parse_strict_uint32(std::string(val).c_str(), v)) {
+            std::cerr << "Error: invalid unsigned integer for --apted-max-nodes\n";
+            return -1;
+        }
+        st.cfg.apted_max_nodes = v;
+        return 1;
+    }
     if (!pf.has_inline_val) {
         if (arg == "--keep-hashed-classes") { st.cfg.ignore_hashed_classes = false; return 1; }
         if (arg == "--all-regions") { st.cfg.top_k_regions = 16; return 1; }
