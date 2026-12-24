@@ -432,6 +432,7 @@ eidos export-selectors <html1> [html2 ...] [options]
 | Option | Default | Description |
 | --- | --- | --- |
 | `-m`, `--model <rules.json>` | *(none)* | Path to an induced rules JSON file (a single positional `*.json` file is also treated as `--model`). |
+| `--preset <name>` | *(none)* | Apply a built-in preset when fitting directly from HTML (see `eidos presets`). Explicit flags override preset values regardless of argument order. |
 | `--format <fmt>` | `json` | Output format: `json` or `text`. |
 | `--xpath` | `false` | Include XPath selectors on all targets (default: auto-emit XPath only when pure CSS cannot express the target). |
 | `--pretty` / `--compact` | *(auto on TTY)* | Pretty-print or compact JSON output. |
@@ -524,7 +525,7 @@ eidos context merge \
 
 ### `presets`
 
-List built-in option presets and inspect their exact expanded CLI flags or JSON specification. Presets can be passed via `--preset <name>` to `fit`, `run`, `extract`, `distill`, and `inspect`. A preset is always applied as the base; any explicit CLI flag overrides it regardless of argument order.
+List built-in option presets and inspect their exact expanded CLI flags or JSON specification. Presets can be passed via `--preset <name>` to `fit`, `run`, `extract`, `distill`, `export-selectors`, and `inspect`. A preset is always applied as the base; any explicit CLI flag overrides it regardless of argument order.
 
 ```text
 eidos presets [list]

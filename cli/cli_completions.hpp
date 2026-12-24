@@ -58,7 +58,7 @@ _eidos_completions() {
             COMPREPLY=( $(compgen -W "-m --model --format -o --output --help" -- "${cur}") )
             ;;
         export-selectors)
-            COMPREPLY=( $(compgen -W "-m --model --format --xpath --pretty --compact -o --output --help" -- "${cur}") )
+            COMPREPLY=( $(compgen -W "-m --model --preset --format --xpath --pretty --compact -o --output --help" -- "${cur}") )
             ;;
         inspect)
             COMPREPLY=( $(compgen -W "-m --model -o --output --preset --css-canonicalize --css --css-store --help" -- "${cur}") )

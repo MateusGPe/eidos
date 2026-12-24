@@ -78,12 +78,12 @@ inline std::span<const PresetSpec> all_presets() {
         PresetSpec p_default{};
         p_default.name = "default";
         p_default.description = "Built-in balanced defaults across induction, extraction, and distillation";
-        p_default.summary_commands = "fit, run, extract, distill, inspect";
+        p_default.summary_commands = "fit, run, extract, distill, export-selectors, inspect";
 
         PresetSpec p_catalog{};
         p_catalog.name = "catalog";
         p_catalog.description = "Repeating listing/product cards with multi-region support and normalization";
-        p_catalog.summary_commands = "fit, run, extract, distill";
+        p_catalog.summary_commands = "fit, run, extract, distill, export-selectors";
         p_catalog.fit.fit_mode = EIDOS_FIT_MODE_LIST;
         p_catalog.fit.top_k_regions = 3;
         p_catalog.fit.min_slot_entropy = 0.05f;
@@ -95,7 +95,7 @@ inline std::span<const PresetSpec> all_presets() {
         PresetSpec p_article{};
         p_article.name = "article";
         p_article.description = "Detail/article pages with EXALG/Trinity chrome pruning and CETD boilerplate removal";
-        p_article.summary_commands = "fit, run, distill";
+        p_article.summary_commands = "fit, run, distill, export-selectors";
         p_article.fit.fit_mode = EIDOS_FIT_MODE_PAGE;
         p_article.fit.min_slot_entropy = 0.0f;
         p_article.fit.enable_multipage_exalg_trinity = true;
@@ -106,7 +106,7 @@ inline std::span<const PresetSpec> all_presets() {
         PresetSpec p_full_page{};
         p_full_page.name = "full-page";
         p_full_page.description = "Iterative full-page refinement preserving <head>/<meta> and repeating regions";
-        p_full_page.summary_commands = "fit, run";
+        p_full_page.summary_commands = "fit, run, export-selectors";
         p_full_page.fit.top_k_regions = 8;
         p_full_page.fit.enable_iterative_full_page = true;
         p_full_page.fit.enable_multipage_exalg_trinity = true;
@@ -114,7 +114,7 @@ inline std::span<const PresetSpec> all_presets() {
         PresetSpec p_resilient{};
         p_resilient.name = "resilient";
         p_resilient.description = "Drift-hardened matching with robust locators, bipartite slot matching, and CSS canonicalization";
-        p_resilient.summary_commands = "fit, run, extract, distill, inspect";
+        p_resilient.summary_commands = "fit, run, extract, distill, export-selectors, inspect";
         p_resilient.fit.similarity_threshold = 0.55f;
         p_resilient.fit.simhash_max_hamming = 16;
         p_resilient.fit.enable_unordered_sibling_alignment = true;
@@ -127,7 +127,7 @@ inline std::span<const PresetSpec> all_presets() {
         PresetSpec p_strict{};
         p_strict.name = "strict";
         p_strict.description = "High-precision CI/Exam Gate enforcement with tight fill-rate and drift thresholds";
-        p_strict.summary_commands = "fit, run, extract";
+        p_strict.summary_commands = "fit, run, extract, export-selectors";
         p_strict.fit.similarity_threshold = 0.75f;
         p_strict.fit.simhash_max_hamming = 8;
         p_strict.extract.strict = true;
@@ -140,7 +140,7 @@ inline std::span<const PresetSpec> all_presets() {
         PresetSpec p_minimal{};
         p_minimal.name = "minimal";
         p_minimal.description = "Fast, lightweight baseline with minimal optional passes and compact distill budgets";
-        p_minimal.summary_commands = "fit, run, distill";
+        p_minimal.summary_commands = "fit, run, distill, export-selectors";
         p_minimal.fit.enable_minhash_lsh = false;
         p_minimal.fit.enable_weighted_stm = false;
         p_minimal.fit.enable_context_propagation = false;
@@ -152,7 +152,7 @@ inline std::span<const PresetSpec> all_presets() {
         PresetSpec p_research{};
         p_research.name = "research";
         p_research.description = "Experimental/advanced algorithm suite (SA-IS, HDBSCAN, AP-TED, disjunctive, EXALG, CETD)";
-        p_research.summary_commands = "fit, run, extract, distill";
+        p_research.summary_commands = "fit, run, extract, distill, export-selectors";
         p_research.fit.enable_apted_alignment = true;
         p_research.fit.enable_disjunctive_schemas = true;
         p_research.fit.enable_unordered_sibling_alignment = true;

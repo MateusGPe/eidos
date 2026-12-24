@@ -1030,4 +1030,73 @@ if(NOT rc EQUAL 0 OR out STREQUAL "")
   message(FATAL_ERROR "eidos inspect --preset resilient failed (${rc}): ${err}")
 endif()
 
+# export-selectors with --preset, unknown preset, override precedence, and help text
+execute_process(
+  COMMAND "${EIDOS_BIN}" export-selectors --help
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "--preset")
+  message(FATAL_ERROR "eidos export-selectors --help missing --preset: ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" export-selectors --preset bogus "${FIXTURES_DIR}/01_ecommerce_cards_train.html"
+  RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET
+)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for export-selectors --preset bogus")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" export-selectors --preset catalog "${FIXTURES_DIR}/01_ecommerce_cards_train.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR out STREQUAL "")
+  message(FATAL_ERROR "eidos export-selectors --preset catalog failed (${rc}): ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" export-selectors --mode list --preset article "${FIXTURES_DIR}/01_ecommerce_cards_train.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out_pre
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR out_pre STREQUAL "")
+  message(FATAL_ERROR "eidos export-selectors --mode list --preset article failed (${rc}): ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" export-selectors --preset article --mode list "${FIXTURES_DIR}/01_ecommerce_cards_train.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out_post
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out_post STREQUAL "${out_pre}")
+  message(FATAL_ERROR "eidos export-selectors preset override order mismatch: pre='${out_pre}' post='${out_post}'")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" export-selectors --preset resilient "${FIXTURES_DIR}/01_ecommerce_cards_train.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR out STREQUAL "")
+  message(FATAL_ERROR "eidos export-selectors --preset resilient failed (${rc}): ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" export-selectors --preset catalog --model "${PRESET_RULES}"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR out STREQUAL "")
+  message(FATAL_ERROR "eidos export-selectors --preset catalog --model failed (${rc}): ${err}")
+endif()
+
 file(REMOVE "${RULES_FILE}" "${PRESET_RULES}" "${LABELED_RULES}" "${BOUND_RULES}" "${MAP_FILE}" "${DRIFT_HTML}" "${CTX_OVERLAY1}" "${CTX_OVERLAY2}" "${CTX_MERGED}" "${OUT_EXTRACT}" "${RUN_MODEL}")

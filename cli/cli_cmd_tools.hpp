@@ -505,9 +505,18 @@ inline int cmd_export_selectors(int argc, char **argv) {
     eidos_selector_options_t sel_opts = eidos_default_selector_options();
     JsonPrettyMode pretty_mode = JsonPrettyMode::Auto;
     bool after_dd = false;
-    static constexpr std::array<std::string_view, 8> kSelFlags = {
-        "-m", "--model", "--format", "--xpath", "--pretty", "--compact", "-o", "--output"
+    static constexpr std::array<std::string_view, 9> kSelFlags = {
+        "-m", "--model", "--preset", "--format", "--xpath", "--pretty", "--compact", "-o", "--output"
     };
+
+    const PresetSpec *preset = nullptr;
+    if (int prc = prescan_preset_arg(argc, argv, 2, preset); prc < 0) {
+        return 1;
+    } else if (prc > 0 && preset) {
+        apply_preset_to_fit(*preset, st.cfg);
+        apply_preset_context(*preset, st.ctx_opt);
+        apply_preset_css(*preset, st.css_opt);
+    }
 
     for (int i = 2; i < argc; ++i) {
         const std::string_view raw = argv[i];
@@ -518,7 +527,9 @@ inline int cmd_export_selectors(int argc, char **argv) {
         }
         const ParsedFlag pf = split_flag_eq(raw);
         const std::string_view arg = pf.name;
-        if (arg == "--model" || arg == "-m") {
+        if (int prc = try_skip_preset_flag(i, argc, argv); prc != 0) {
+            if (prc < 0) return 1;
+        } else if (arg == "--model" || arg == "-m") {
             std::string_view val;
             if (!take_flag_value(i, argc, argv, pf, val)) return 1;
             model_path = std::string(val);

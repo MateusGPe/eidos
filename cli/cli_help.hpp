@@ -345,6 +345,7 @@ inline void print_help_export_selectors() {
         << "  selectors for the container, record, and every slot across all model regions.\n\n"
         << s.bold("Options:\n")
         << "  -m, --model <rules.json>   Path to an induced rules JSON file\n"
+        << "  --preset <name>            Apply a built-in preset when fitting from HTML (see 'eidos presets')\n"
         << "  --format <fmt>             Output format: json | text (default: json)\n"
         << "  --xpath                    Include XPath selectors on all targets (default: auto for landmarks)\n"
         << "  --pretty / --compact       Pretty-print or compact JSON output (default: auto on TTY)\n"
@@ -422,7 +423,7 @@ inline void print_help_presets() {
         << "  eidos presets show <name> [--format text|json]\n\n"
         << s.bold("Description:\n")
         << "  Lists built-in option presets and shows their equivalent CLI flags across\n"
-        << "  fit, run, extract, distill, and inspect. Presets are always applied as the\n"
+        << "  fit, run, extract, distill, export-selectors, and inspect. Presets are always applied as the\n"
         << "  base; explicit CLI flags override preset values regardless of argument order.\n\n"
         << s.bold("Options:\n")
         << "  --format <text|json>       Output format for 'show' (default: text)\n"
