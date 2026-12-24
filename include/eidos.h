@@ -202,6 +202,25 @@ typedef enum {
 /* Compile induced schema into JSON Schema (Draft 2020-12), Pydantic v2 BaseModel, or TypeScript interface */
 char *eidos_export_schema(const eidos_model_t *model, eidos_schema_format_t format);
 
+typedef enum {
+    EIDOS_SELECTOR_JSON = 0,
+    EIDOS_SELECTOR_TEXT = 1
+} eidos_selector_format_t;
+
+typedef struct {
+    eidos_selector_format_t format; /* Default: EIDOS_SELECTOR_JSON */
+    bool include_xpath;             /* Default: false (auto-emit XPath only when pure CSS cannot express target) */
+} eidos_selector_options_t;
+
+eidos_selector_options_t eidos_default_selector_options(void);
+
+/* Export stable CSS classes, canonical CSS group IDs, and recommended CSS/XPath selectors
+ * for container, record, and every slot across all regions (caller frees via eidos_free_string) */
+char *eidos_export_selectors(
+    const eidos_model_t *model,
+    const eidos_selector_options_t *opts
+);
+
 /* Return a new immutable model with renamed slots, aliases, and required flags (NULL on error) */
 eidos_model_t *eidos_bind_slots(
     const eidos_model_t *model,

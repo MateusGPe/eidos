@@ -268,7 +268,7 @@ See [Testing, Sanitizers & Fuzzing](docs/testing-and-sanitizers.md) for MSan set
 ## Documentation
 
 - **[Python Package (`eidos-html`)](docs/python.md)** — Full Python API (`FitConfig`, `DiagConfig`, `DistillConfig`, `CssConfig`), tiered LLM self-healing (`SelfHealingPipeline`), `EidosToolbox`, `eidos-mcp`, and competitive positioning.
-- **[CLI Reference](docs/cli.md)** — Subcommands (`run`, `fit`, `extract`, `bind`, `distill`, `template`, `export-xsel2`, `export-schema`, `inspect`, `context`, `css`, `completions`), flags, defaults, JSON payloads, and exit codes.
+- **[CLI Reference](docs/cli.md)** — Subcommands (`run`, `fit`, `extract`, `bind`, `distill`, `template`, `export-xsel2`, `export-schema`, `export-selectors`, `inspect`, `context`, `presets`, `css`, `completions`), flags, defaults, JSON payloads, and exit codes.
 - **[C & C++ API Reference](docs/api.md)** — `eidos.h` C ABI, `RuntimeContext` (`eidos_context_t`), `eidos_lxq.hpp` zero-copy `Document` adapter, memory ownership, and extraction options.
 - **[CSS Signatures & Canonicalization](docs/css.md)** — `eidos_css.h` / `eidos_css.hpp` API, `eidos css` CLI, property-signature grouping, and HTML class canonicalization.
 - **[RuntimeContext & Heuristics](docs/context.md)** — `context.json` schema, locale/separator/phone presets, currency/purchase/transient-class configuration, custom `SlotType` regexes, and domain presets.

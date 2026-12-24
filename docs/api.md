@@ -95,7 +95,7 @@ All heap-allocated objects returned by Eidos must be freed with their matching d
 | `eidos_fit_html`, `eidos_fit_trees`, `eidos_load_rules_json`, `eidos_bind_slots` | `eidos_model_t *` | `eidos_free_model(model)` |
 | `eidos_context_create` *(not `eidos_global_context()`)* | `eidos_context_t *` | `eidos_context_free(ctx)` |
 | `eidos_doc_parse_html` | `lq_document_t *` | `eidos_doc_free(doc)` |
-| `eidos_extract_html_json`, `eidos_extract_tree_json`, `eidos_extract_html_with_diag`, `eidos_extract_tree_with_diag`, `eidos_extract_*_with_options`, `eidos_extract_*_with_diag_options`, `eidos_distill_html`, `eidos_distill_tree`, `eidos_inspect_html`, `eidos_inspect_tree`, `eidos_emit_template`, `eidos_save_rules_json`, `eidos_export_xsel2_spec`, `eidos_export_schema`, `eidos_context_save_json` | `char *` | `eidos_free_string(str)` |
+| `eidos_extract_html_json`, `eidos_extract_tree_json`, `eidos_extract_html_with_diag`, `eidos_extract_tree_with_diag`, `eidos_extract_*_with_options`, `eidos_extract_*_with_diag_options`, `eidos_distill_html`, `eidos_distill_tree`, `eidos_inspect_html`, `eidos_inspect_tree`, `eidos_emit_template`, `eidos_save_rules_json`, `eidos_export_xsel2_spec`, `eidos_export_schema`, `eidos_export_selectors`, `eidos_context_save_json` | `char *` | `eidos_free_string(str)` |
 
 `eidos_free_model(NULL)`, `eidos_context_free(NULL)`, `eidos_context_free(eidos_global_context())`, `eidos_doc_free(NULL)`, and `eidos_free_string(NULL)` are safe no-ops.
 
@@ -231,7 +231,7 @@ char *eidos_emit_template(const eidos_model_t *model, eidos_template_dialect_t d
 
 Returns a newly allocated reduced HTML template in the requested dialect. When `enable_iterative_full_page` was enabled during `fit`, the template preserves `<head>` (`<title>`, `<meta>`) and page chrome with repeating regions spliced in-place as `{% for item in regions.<name> %}` (Jinja2) or `{{#regions.<name>}}` (Mustache) loops. Free with `eidos_free_string()`.
 
-### Persistence, Schema & `xsel2` Export
+### Persistence, Schema, Selectors & `xsel2` Export
 
 ```c
 char *eidos_save_rules_json(const eidos_model_t *model);
@@ -245,12 +245,30 @@ typedef enum {
 } eidos_schema_format_t;
 
 char *eidos_export_schema(const eidos_model_t *model, eidos_schema_format_t format);
+
+typedef enum {
+    EIDOS_SELECTOR_JSON = 0,
+    EIDOS_SELECTOR_TEXT = 1
+} eidos_selector_format_t;
+
+typedef struct {
+    eidos_selector_format_t format; /* Default: EIDOS_SELECTOR_JSON */
+    bool include_xpath;             /* Default: false (auto-emit XPath only when pure CSS cannot express target) */
+} eidos_selector_options_t;
+
+eidos_selector_options_t eidos_default_selector_options(void);
+
+char *eidos_export_selectors(
+    const eidos_model_t *model,
+    const eidos_selector_options_t *opts
+);
 ```
 
 - `eidos_save_rules_json`: Serializes the compiled model to versioned JSON.
 - `eidos_load_rules_json`: Deserializes and validates a `rules.json` buffer; returns `NULL` on invalid JSON.
 - `eidos_export_xsel2_spec`: Exports a runnable `xsel2` DSL pipeline.
 - `eidos_export_schema`: Compiles the induced schema into JSON Schema (Draft 2020-12), a Pydantic v2 `BaseModel`, or a TypeScript interface. Free with `eidos_free_string()`.
+- `eidos_export_selectors`: Exports stable CSS classes, canonical CSS group IDs, and recommended CSS/XPath selectors for the container, record, and every slot across all model regions. Passing `NULL` for `opts` uses `eidos_default_selector_options()`. Free with `eidos_free_string()`.
 
 ### Visual Inspection Overlay
 

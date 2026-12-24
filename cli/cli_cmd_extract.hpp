@@ -5,6 +5,7 @@
 #include "cli_help.hpp"
 #include "cli_io.hpp"
 #include "cli_options.hpp"
+#include "cli_presets.hpp"
 #include "eidos.h"
 
 #include <array>
@@ -99,11 +100,19 @@ inline int cmd_extract(int argc, char **argv) {
     eidos_diag_config_t diag_cfg = eidos_default_diag_config();
     CliCssOptions css_opt;
 
-    static constexpr std::array<std::string_view, 16> kExtractFlags = {
-        "-m", "--model", "-o", "--output", "--format", "--pretty", "--compact",
+    static constexpr std::array<std::string_view, 17> kExtractFlags = {
+        "-m", "--model", "-o", "--output", "--preset", "--format", "--pretty", "--compact",
         "--normalize", "--base-url", "--diagnostics", "--strict", "-q", "--quiet",
         "-v", "--verbose", "--min-records"
     };
+
+    const PresetSpec *preset = nullptr;
+    if (int prc = prescan_preset_arg(argc, argv, 2, preset); prc < 0) {
+        return 1;
+    } else if (prc > 0 && preset) {
+        apply_preset_to_extract(*preset, strict, diagnostics, normalize_values, bipartite_slot_matching, diag_cfg);
+        apply_preset_css(*preset, css_opt);
+    }
 
     for (int i = 2; i < argc; ++i) {
         const std::string_view raw = argv[i];
@@ -121,7 +130,9 @@ inline int cmd_extract(int argc, char **argv) {
         }
         const ParsedFlag pf = split_flag_eq(raw);
         const std::string_view arg = pf.name;
-        if (arg == "--model" || arg == "-m") {
+        if (int prc = try_skip_preset_flag(i, argc, argv); prc != 0) {
+            if (prc < 0) return 1;
+        } else if (arg == "--model" || arg == "-m") {
             std::string_view val;
             if (!take_flag_value(i, argc, argv, pf, val)) return 1;
             model_path = std::string(val);
@@ -200,8 +211,11 @@ inline int cmd_run(int argc, char **argv) {
     std::vector<std::string> train_files;
     std::vector<std::string> target_files;
     std::string save_model_path;
+    std::string save_selectors_path;
     std::string out_path;
     OutputFormat fmt = OutputFormat::Json;
+    bool format_selectors = false;
+    bool include_xpath = false;
     JsonPrettyMode pretty_mode = JsonPrettyMode::Auto;
     bool normalize_values = false;
     bool bipartite_slot_matching = false;
@@ -210,10 +224,24 @@ inline int cmd_run(int argc, char **argv) {
     bool verbose = false;
     bool after_dd = false;
 
-    static constexpr std::array<std::string_view, 14> kRunFlags = {
-        "--on", "--save-model", "-o", "--output", "--format", "--pretty", "--compact",
-        "--normalize", "--base-url", "--seed", "--labeled-seed", "--mode", "-q", "-v"
+    static constexpr std::array<std::string_view, 17> kRunFlags = {
+        "--on", "--preset", "--save-model", "--save-selectors", "--xpath", "-o", "--output", "--format",
+        "--pretty", "--compact", "--normalize", "--base-url", "--seed", "--labeled-seed",
+        "--mode", "-q", "-v"
     };
+
+    const PresetSpec *preset = nullptr;
+    if (int prc = prescan_preset_arg(argc, argv, 2, preset); prc < 0) {
+        return 1;
+    } else if (prc > 0 && preset) {
+        bool dummy_strict = false;
+        bool dummy_diag = false;
+        eidos_diag_config_t dummy_diag_cfg = eidos_default_diag_config();
+        apply_preset_to_fit(*preset, st.cfg);
+        apply_preset_to_extract(*preset, dummy_strict, dummy_diag, normalize_values, bipartite_slot_matching, dummy_diag_cfg);
+        apply_preset_context(*preset, st.ctx_opt);
+        apply_preset_css(*preset, st.css_opt);
+    }
 
     for (int i = 2; i < argc; ++i) {
         const std::string_view raw = argv[i];
@@ -227,7 +255,9 @@ inline int cmd_run(int argc, char **argv) {
         }
         const ParsedFlag pf = split_flag_eq(raw);
         const std::string_view arg = pf.name;
-        if (arg == "--on") {
+        if (int prc = try_skip_preset_flag(i, argc, argv); prc != 0) {
+            if (prc < 0) return 1;
+        } else if (arg == "--on") {
             std::string_view val;
             if (!take_flag_value(i, argc, argv, pf, val)) return 1;
             target_files.emplace_back(val);
@@ -235,6 +265,12 @@ inline int cmd_run(int argc, char **argv) {
             std::string_view val;
             if (!take_flag_value(i, argc, argv, pf, val)) return 1;
             save_model_path = std::string(val);
+        } else if (arg == "--save-selectors") {
+            std::string_view val;
+            if (!take_flag_value(i, argc, argv, pf, val)) return 1;
+            save_selectors_path = std::string(val);
+        } else if (arg == "--xpath" && !pf.has_inline_val) {
+            include_xpath = true;
         } else if (arg == "-o" || arg == "--output") {
             std::string_view val;
             if (!take_flag_value(i, argc, argv, pf, val)) return 1;
@@ -242,10 +278,14 @@ inline int cmd_run(int argc, char **argv) {
         } else if (arg == "--format") {
             std::string_view val;
             if (!take_flag_value(i, argc, argv, pf, val)) return 1;
-            if (!parse_output_format(val, fmt)) {
+            if (val == "selectors") {
+                format_selectors = true;
+            } else if (!parse_output_format(val, fmt)) {
                 std::cerr << "Error: unknown format '" << val
-                          << "' (expected json, jsonl, csv, or table)\n";
+                          << "' (expected json, jsonl, csv, table, or selectors)\n";
                 return 1;
+            } else {
+                format_selectors = false;
             }
         } else if (arg == "--pretty" && !pf.has_inline_val) {
             pretty_mode = JsonPrettyMode::Pretty;
@@ -302,6 +342,29 @@ inline int cmd_run(int argc, char **argv) {
         if (!rules || !write_file_bytes(save_model_path, rules.get())) {
             std::cerr << "Error: failed to write saved model to '" << save_model_path << "'\n";
             return 1;
+        }
+    }
+
+    if (!save_selectors_path.empty() || format_selectors) {
+        eidos_selector_options_t sel_opts = eidos_default_selector_options();
+        sel_opts.format = EIDOS_SELECTOR_JSON;
+        sel_opts.include_xpath = include_xpath;
+        UniqueCString sel_json(eidos_export_selectors(model.get(), &sel_opts));
+        if (!sel_json) {
+            std::cerr << "Error: failed to export selectors\n";
+            return 1;
+        }
+        std::string payload(sel_json.get());
+        if (resolve_pretty(pretty_mode, format_selectors ? out_path : save_selectors_path)) {
+            payload = pretty_print_json(payload);
+        }
+        if (!payload.empty() && payload.back() != '\n') payload.push_back('\n');
+        if (!save_selectors_path.empty() && !write_file_bytes(save_selectors_path, payload)) {
+            std::cerr << "Error: failed to write saved selectors to '" << save_selectors_path << "'\n";
+            return 1;
+        }
+        if (format_selectors) {
+            return write_output_or_stdout(out_path, payload);
         }
     }
 

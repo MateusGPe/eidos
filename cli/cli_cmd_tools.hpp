@@ -3,6 +3,7 @@
 #include "cli_help.hpp"
 #include "cli_io.hpp"
 #include "cli_options.hpp"
+#include "cli_presets.hpp"
 #include "eidos.h"
 
 #include <array>
@@ -26,8 +27,10 @@ inline int cmd_help(int argc, char **argv) {
     if (topic == "template") { print_help_template(); return 0; }
     if (topic == "export-xsel2") { print_help_export_xsel2(); return 0; }
     if (topic == "export-schema") { print_help_export_schema(); return 0; }
+    if (topic == "export-selectors") { print_help_export_selectors(); return 0; }
     if (topic == "inspect") { print_help_inspect(); return 0; }
     if (topic == "context") { print_help_context(); return 0; }
+    if (topic == "presets") { print_help_presets(); return 0; }
     if (topic == "completions") { print_help_completions(); return 0; }
 #ifdef EIDOS_HAS_CSS_SIGNATURES
     if (topic == "css") { print_help_css(); return 0; }
@@ -37,9 +40,9 @@ inline int cmd_help(int argc, char **argv) {
         return 0;
     }
     std::cerr << "Error: unknown help topic '" << topic << "'\n";
-    static constexpr std::array<std::string_view, 13> kTopics = {
+    static constexpr std::array<std::string_view, 15> kTopics = {
         "run", "fit", "extract", "bind", "distill", "template",
-        "export-xsel2", "export-schema", "inspect", "context", "css", "completions", "help"
+        "export-xsel2", "export-schema", "export-selectors", "inspect", "context", "presets", "css", "completions", "help"
     };
     const std::string_view hint = suggest_closest(topic, kTopics, 3);
     if (!hint.empty()) {
@@ -117,10 +120,19 @@ inline int cmd_distill(int argc, char **argv) {
     CliCssOptions css_opt;
     bool after_dd = false;
 
-    static constexpr std::array<std::string_view, 8> kDistillFlags = {
-        "-o", "--output", "--format", "--top-k", "--max-instances",
+    static constexpr std::array<std::string_view, 9> kDistillFlags = {
+        "-o", "--output", "--preset", "--format", "--top-k", "--max-instances",
         "--max-text", "--max-bytes", "--keep-hashed-classes"
     };
+
+    const PresetSpec *preset = nullptr;
+    if (int prc = prescan_preset_arg(argc, argv, 2, preset); prc < 0) {
+        return 1;
+    } else if (prc > 0 && preset) {
+        apply_preset_to_distill(*preset, cfg);
+        apply_preset_context(*preset, ctx_opt);
+        apply_preset_css(*preset, css_opt);
+    }
 
     for (int i = 2; i < argc; ++i) {
         const std::string_view raw = argv[i];
@@ -131,7 +143,9 @@ inline int cmd_distill(int argc, char **argv) {
         }
         const ParsedFlag pf = split_flag_eq(raw);
         const std::string_view arg = pf.name;
-        if (arg == "-o" || arg == "--output") {
+        if (int prc = try_skip_preset_flag(i, argc, argv); prc != 0) {
+            if (prc < 0) return 1;
+        } else if (arg == "-o" || arg == "--output") {
             std::string_view val;
             if (!take_flag_value(i, argc, argv, pf, val)) return 1;
             out_path = std::string(val);
@@ -483,15 +497,126 @@ inline int cmd_export_schema(int argc, char **argv) {
     return write_output_or_stdout(out_path, schema.get());
 }
 
+inline int cmd_export_selectors(int argc, char **argv) {
+    FitParseState st;
+    std::string model_path;
+    std::vector<std::string> inputs;
+    std::string out_path;
+    eidos_selector_options_t sel_opts = eidos_default_selector_options();
+    JsonPrettyMode pretty_mode = JsonPrettyMode::Auto;
+    bool after_dd = false;
+    static constexpr std::array<std::string_view, 8> kSelFlags = {
+        "-m", "--model", "--format", "--xpath", "--pretty", "--compact", "-o", "--output"
+    };
+
+    for (int i = 2; i < argc; ++i) {
+        const std::string_view raw = argv[i];
+        if (!after_dd && raw == "--") { after_dd = true; continue; }
+        if (after_dd || !raw.starts_with("-") || raw == "-") {
+            inputs.emplace_back(raw);
+            continue;
+        }
+        const ParsedFlag pf = split_flag_eq(raw);
+        const std::string_view arg = pf.name;
+        if (arg == "--model" || arg == "-m") {
+            std::string_view val;
+            if (!take_flag_value(i, argc, argv, pf, val)) return 1;
+            model_path = std::string(val);
+        } else if (arg == "--format") {
+            std::string_view f;
+            if (!take_flag_value(i, argc, argv, pf, f)) return 1;
+            if (f == "json") sel_opts.format = EIDOS_SELECTOR_JSON;
+            else if (f == "text") sel_opts.format = EIDOS_SELECTOR_TEXT;
+            else {
+                std::cerr << "Error: unknown selector format '" << f
+                          << "' (expected json or text)\n";
+                return 1;
+            }
+        } else if (arg == "--xpath" && !pf.has_inline_val) {
+            sel_opts.include_xpath = true;
+        } else if (arg == "--pretty" && !pf.has_inline_val) {
+            pretty_mode = JsonPrettyMode::Pretty;
+        } else if (arg == "--compact" && !pf.has_inline_val) {
+            pretty_mode = JsonPrettyMode::Compact;
+        } else if (arg == "--output" || arg == "-o") {
+            std::string_view val;
+            if (!take_flag_value(i, argc, argv, pf, val)) return 1;
+            out_path = std::string(val);
+        } else if (arg == "-h" || arg == "--help") {
+            print_help_export_selectors();
+            return 0;
+        } else if (int frc = try_parse_fit_flag(i, argc, argv, st); frc != 0) {
+            if (frc < 0) return 1;
+        } else {
+            print_unknown_option_error(raw, kSelFlags, "export-selectors");
+            return 1;
+        }
+    }
+
+    // Convenience: treat a single positional *.json file as --model.
+    if (model_path.empty() && inputs.size() == 1 && inputs[0].ends_with(".json")) {
+        model_path = inputs[0];
+        inputs.clear();
+    }
+
+    UniqueModel model;
+    if (!model_path.empty()) {
+        if (!inputs.empty()) {
+            std::cerr << "Error: unexpected positional arguments with --model\n";
+            return 1;
+        }
+        model = load_model_from_file(model_path);
+        if (!model) return 1;
+    } else {
+        std::vector<std::string> html_contents;
+        if (!read_html_inputs_or_stdin(inputs, html_contents, "export-selectors")) return 1;
+        std::vector<const char *> ptrs;
+        std::vector<size_t> lens;
+        ptrs.reserve(html_contents.size());
+        lens.reserve(html_contents.size());
+        for (const auto &s : html_contents) {
+            ptrs.push_back(s.data());
+            lens.push_back(s.size());
+        }
+        if (!st.finalize_config()) return 1;
+        model.reset(eidos_fit_html(ptrs.data(), lens.data(), ptrs.size(), &st.cfg));
+        if (!model) {
+            std::cerr << "Error: failed to induce schema from provided HTML document(s)\n";
+            return 1;
+        }
+    }
+
+    UniqueCString exported(eidos_export_selectors(model.get(), &sel_opts));
+    if (!exported) {
+        std::cerr << "Error: selector export failed\n";
+        return 1;
+    }
+    std::string payload(exported.get());
+    if (sel_opts.format == EIDOS_SELECTOR_JSON && resolve_pretty(pretty_mode, out_path)) {
+        payload = pretty_print_json(payload);
+        if (!payload.empty() && payload.back() != '\n') payload.push_back('\n');
+    } else if (sel_opts.format == EIDOS_SELECTOR_JSON && !payload.empty() && payload.back() != '\n') {
+        payload.push_back('\n');
+    }
+    return write_output_or_stdout(out_path, payload);
+}
+
 inline int cmd_inspect(int argc, char **argv) {
     std::string model_path;
     std::string html_path;
     std::string out_path;
     CliCssOptions css_opt;
     bool after_dd = false;
-    static constexpr std::array<std::string_view, 4> kInspectFlags = {
-        "-m", "--model", "-o", "--output"
+    static constexpr std::array<std::string_view, 5> kInspectFlags = {
+        "-m", "--model", "-o", "--output", "--preset"
     };
+
+    const PresetSpec *preset = nullptr;
+    if (int prc = prescan_preset_arg(argc, argv, 2, preset); prc < 0) {
+        return 1;
+    } else if (prc > 0 && preset) {
+        apply_preset_css(*preset, css_opt);
+    }
 
     for (int i = 2; i < argc; ++i) {
         const std::string_view raw = argv[i];
@@ -506,7 +631,9 @@ inline int cmd_inspect(int argc, char **argv) {
         }
         const ParsedFlag pf = split_flag_eq(raw);
         const std::string_view arg = pf.name;
-        if (arg == "--model" || arg == "-m") {
+        if (int prc = try_skip_preset_flag(i, argc, argv); prc != 0) {
+            if (prc < 0) return 1;
+        } else if (arg == "--model" || arg == "-m") {
             std::string_view val;
             if (!take_flag_value(i, argc, argv, pf, val)) return 1;
             model_path = std::string(val);

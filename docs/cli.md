@@ -28,7 +28,7 @@ Display general help or detailed help for a specific subcommand.
 
 ```bash
 eidos help
-eidos help <run|fit|extract|bind|distill|template|export-xsel2|export-schema|inspect|context|css|completions>
+eidos help <run|fit|extract|bind|distill|template|export-xsel2|export-schema|export-selectors|inspect|context|presets|css|completions>
 ```
 
 ---
@@ -48,13 +48,16 @@ eidos run <train1.html> [train2.html ...] [options]
 | `<train1.html> [...]` | *(stdin if piped)* | Training HTML file(s), or `-` for stdin (auto-reads piped stdin when omitted). |
 | `--on <target.html>` | *(train inputs)* | Target HTML file to extract from (repeatable). |
 | `--save-model <rules.json>` | *(none)* | Optionally save the induced model JSON to disk. |
+| `--save-selectors <file>` | *(none)* | Export stable CSS/XPath selector report JSON to `<file>` while still running extraction. |
+| `--xpath` | `false` | Include XPath selectors on all targets when exporting selectors (default: auto-emit for landmarks). |
 | `-o`, `--output <file>` | `stdout` | Write extracted output to `<file>` instead of `stdout`. |
-| `--format <fmt>` | `json` | Output format: `json`, `jsonl`, `csv`, or `table`. |
+| `--format <fmt>` | `json` | Output format: `json`, `jsonl`, `csv`, `table`, or `selectors`. |
 | `--pretty` / `--compact` | *(auto on TTY)* | Pretty-print or compact JSON output. |
 | `--normalize` | `false` | Normalize extracted values into typed JSON. |
 | `--base-url <url>` | *(none)* | Base URL for resolving relative links when `--normalize` is enabled. |
 | `--seed <str>` | *(none)* | Wanted seed string (repeatable). |
 | `--labeled-seed <k=v>` | *(none)* | Labeled seed (`slot_name=example_value`, repeatable). |
+| `--preset <name>` | *(none)* | Apply a built-in option preset as base (explicit flags always override regardless of order). |
 | `--mode <mode>` | `auto` | Induction mode: `auto`, `list`, `page`, or `hybrid`. |
 | `-q`, `--quiet` | `false` | Suppress stderr summary messages. |
 | `-v`, `--verbose` | `false` | Print summary stats to stderr. |
@@ -95,6 +98,7 @@ eidos fit <html1> [html2 ...] [options]
 | `-v`, `--verbose` | `false` | Print induction summary stats to stderr. |
 | `--seed <str>` | *(none)* | AutoScraper-style wanted seed string to guide container/slot discovery. May be passed multiple times. |
 | `--labeled-seed <k=v>` | *(none)* | Labeled seed (`slot_name=example_value`) to guide discovery and bind semantic slot names. May be passed multiple times. |
+| `--preset <name>` | *(none)* | Apply a built-in option preset as base (explicit flags always override regardless of order). |
 | `--similarity <float>` | `0.65` | Minimum structural similarity threshold in `[0.0, 1.0]` for clustering. |
 | `--simhash-hamming <n>` | `12` | Maximum SimHash Hamming distance (in bits) for fuzzy structural matching. |
 | `--min-entropy <float>` | `0.05` | Minimum normalized Shannon entropy in `[0.0, 1.0]` required to retain a dynamic slot; drops static boilerplate. |
@@ -114,6 +118,7 @@ eidos fit <html1> [html2 ...] [options]
 | `--no-context-propagation` | `false` | Disable sibling semantic context boost. |
 | `--no-dedup-mirror-attrs` | `false` | Keep attributes that are 100% identical to node text. |
 | `--apted` | `false` | Enable bounded AP-TED cross-depth alignment (`apted_max_nodes=512`). |
+| `--apted-max-nodes <n>` | `512` | Maximum subtree node budget for bounded AP-TED cross-depth alignment. |
 | `--disjunctive` | `false` | Enable FiVaTech-style disjunctive (`OR` / variant) schema induction. |
 | `--unordered-siblings` | `false` | Enable Hungarian unordered sibling alignment during STM. |
 | `--robust-locators` | `false` | Synthesize Robula+ / Montoto robust container locators for drift resilience. |
@@ -171,6 +176,7 @@ eidos extract [options] [--model] <rules.json> [html_file ...|-]
 | `<rules.json>` / `-m`, `--model <rules.json>` | *(required)* | Path to the induced rules JSON file (first positional arg or `--model`). |
 | `[html_file ...\|-]` | *(stdin if piped)* | One or more HTML files, or `-` for `stdin` (auto-reads piped stdin when omitted). |
 | `-o`, `--output <file>` | `stdout` | Write output to `<file>` instead of `stdout`. |
+| `--preset <name>` | *(none)* | Apply a built-in option preset as base (explicit flags always override regardless of order). |
 | `--format <fmt>` | `json` | Output format: `json`, `jsonl`, `csv`, or `table`. |
 | `--pretty` / `--compact` | *(auto on TTY)* | Pretty-print or compact JSON output. |
 | `-q`, `--quiet` | `false` | Suppress stderr summary messages. |
@@ -299,6 +305,7 @@ eidos distill [html_file|-] [options]
 | --- | --- | --- |
 | `[html_file\|-]` | *(stdin if piped)* | Input HTML file path, or `-` for `stdin` (auto-reads piped stdin when omitted). |
 | `-o`, `--output <file>` | `stdout` | Write output to `<file>` instead of `stdout`. |
+| `--preset <name>` | *(none)* | Apply a built-in option preset as base (explicit flags always override regardless of order). |
 | `--format <html\|json\|overlay-html>` | `html` | Output format (`html`, `json`, or `overlay-html`). |
 | `--top-k <n>` | `3` | Maximum candidate containers to keep. |
 | `--max-instances <n>` | `2` | Sample instances per repeating container. |
@@ -408,6 +415,38 @@ eidos export-schema --model rules.json --format typescript > types.ts
 
 ---
 
+### `export-selectors`
+
+Export stable CSS classes, canonical CSS group IDs (`eidos-css:*`), and recommended CSS/XPath selectors for the container, record, and every slot across all model regions. Accepts either a saved `rules.json` model (via `-m`/`--model` or a single positional `.json` file) or HTML inputs to fit directly.
+
+```text
+eidos export-selectors [--model] <rules.json> [options]
+eidos export-selectors <html1> [html2 ...] [options]
+```
+
+#### Options
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `-m`, `--model <rules.json>` | *(none)* | Path to an induced rules JSON file (a single positional `*.json` file is also treated as `--model`). |
+| `--format <fmt>` | `json` | Output format: `json` or `text`. |
+| `--xpath` | `false` | Include XPath selectors on all targets (default: auto-emit XPath only when pure CSS cannot express the target). |
+| `--pretty` / `--compact` | *(auto on TTY)* | Pretty-print or compact JSON output. |
+| `-o`, `--output <file>` | `stdout` | Write selector output to `<file>` instead of `stdout`. |
+| `-h`, `--help` | — | Show `export-selectors`-specific help and exit with `0`. |
+
+When fitting directly from HTML, all tuning, `--context*`, and `--css*` flags from `eidos fit` apply.
+
+#### Examples
+
+```bash
+eidos export-selectors --model rules.json --pretty
+eidos export-selectors rules.json --format text
+eidos export-selectors listing.html --xpath -o selectors.json
+```
+
+---
+
 ### `inspect`
 
 Render a visual HTML debug overlay highlighting the located container, record boundaries, SimHash outliers, and extracted slots for an HTML document.
@@ -423,6 +462,7 @@ eidos inspect [--model] <rules.json> [html_file|-] [options]
 | `<rules.json>` / `-m`, `--model <rules.json>` | *(required)* | Path to the induced rules JSON file (positional or `--model`). |
 | `[html_file\|-]` | *(stdin if piped)* | Input HTML file path, or `-` for `stdin` (auto-reads piped stdin when omitted). |
 | `-o`, `--output <file>` | `stdout` | Write overlay HTML to `<file>` instead of `stdout`. |
+| `--preset <name>` | *(none)* | Apply a built-in option preset as base (explicit flags always override regardless of order). |
 | `--css-canonicalize` | `false` | Enable CSS property-signature canonicalization (Lexbor builds only). |
 | `--css <file>` | *(none)* | External `.css` file for canonicalization (repeatable; implies `--css-canonicalize`). |
 | `--css-store <file>` | *(none)* | Reference CSS signatures JSON store (implies `--css-canonicalize`). |
@@ -475,6 +515,38 @@ eidos context merge \
   --context-add currency_prefixes=CHF \
   --context-set type_inference_min_ratio=0.80 \
   -o context.merged.json
+```
+
+---
+
+### `presets`
+
+List built-in option presets and inspect their exact expanded CLI flags or JSON specification. Presets can be passed via `--preset <name>` to `fit`, `run`, `extract`, `distill`, and `inspect`. A preset is always applied as the base; any explicit CLI flag overrides it regardless of argument order.
+
+```text
+eidos presets [list]
+eidos presets show <name> [--format text|json]
+```
+
+| Preset | Description |
+| --- | --- |
+| `default` | Built-in balanced defaults across induction, extraction, and distillation. |
+| `catalog` | Repeating listing/product cards with multi-region support and normalization. |
+| `article` | Detail/article pages with EXALG/Trinity chrome pruning and CETD boilerplate removal. |
+| `full-page` | Iterative full-page refinement preserving `<head>`/`<meta>` and repeating regions. |
+| `resilient` | Drift-hardened matching with robust locators, bipartite slot matching, and CSS canonicalization (when Lexbor is enabled). |
+| `strict` | High-precision CI/Exam Gate enforcement with tight fill-rate and drift thresholds. |
+| `minimal` | Fast, lightweight baseline with minimal optional passes and compact distill budgets. |
+| `research` | Experimental/advanced algorithm suite (SA-IS, HDBSCAN, AP-TED, disjunctive, EXALG, CETD). |
+
+#### Examples
+
+```bash
+eidos presets
+eidos presets show resilient
+eidos presets show strict --format json
+eidos run --preset catalog listing.html --format table
+eidos extract --preset strict --min-records 5 rules.json page.html
 ```
 
 ---

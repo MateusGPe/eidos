@@ -820,4 +820,214 @@ if(rc EQUAL 0)
   message(FATAL_ERROR "Expected non-zero exit for unknown flag in eidos inspect")
 endif()
 
-file(REMOVE "${RULES_FILE}" "${LABELED_RULES}" "${BOUND_RULES}" "${MAP_FILE}" "${DRIFT_HTML}" "${CTX_OVERLAY1}" "${CTX_OVERLAY2}" "${CTX_MERGED}" "${OUT_EXTRACT}" "${RUN_MODEL}")
+# Presets command and --preset integration across pipeline commands
+execute_process(
+  COMMAND "${EIDOS_BIN}" presets
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "eidos presets failed (${rc}): ${err}")
+endif()
+foreach(pname default catalog article full-page resilient strict minimal research)
+  if(NOT out MATCHES "${pname}")
+    message(FATAL_ERROR "eidos presets output missing '${pname}': ${out}")
+  endif()
+endforeach()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" presets show catalog
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "catalog" OR NOT out MATCHES "--mode list")
+  message(FATAL_ERROR "eidos presets show catalog failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" presets show resilient --format json
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"name\"[ ]*:[ ]*\"resilient\"" OR NOT out MATCHES "\"robust_locators\"[ ]*:[ ]*true")
+  message(FATAL_ERROR "eidos presets show resilient --format json failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" presets show --format=json strict
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"name\"[ ]*:[ ]*\"strict\"" OR NOT out MATCHES "\"strict\"[ ]*:[ ]*true")
+  message(FATAL_ERROR "eidos presets show --format=json strict failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(COMMAND "${EIDOS_BIN}" presets show bogus RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for unknown preset name in presets show")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" presets show RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for bare 'eidos presets show'")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" presets bogus RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for unknown 'eidos presets' action")
+endif()
+execute_process(COMMAND "${EIDOS_BIN}" help presets RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "presets")
+  message(FATAL_ERROR "eidos help presets failed (${rc}): ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" completions bash
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "presets")
+  message(FATAL_ERROR "eidos completions bash missing presets")
+endif()
+execute_process(
+  COMMAND "${EIDOS_BIN}" completions zsh
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "presets")
+  message(FATAL_ERROR "eidos completions zsh missing presets")
+endif()
+execute_process(
+  COMMAND "${EIDOS_BIN}" completions fish
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "presets")
+  message(FATAL_ERROR "eidos completions fish missing presets")
+endif()
+
+# --preset on fit, run, extract, distill, inspect + override precedence
+set(PRESET_RULES "${WORK_DIR}/preset_rules.json")
+execute_process(
+  COMMAND "${EIDOS_BIN}" fit --preset catalog "${FIXTURES_DIR}/01_ecommerce_cards_train.html" -o "${PRESET_RULES}"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "eidos fit --preset catalog failed (${rc}): ${err}")
+endif()
+
+# Unknown preset fails cleanly on pipeline commands
+foreach(cmd fit run distill)
+  execute_process(
+    COMMAND "${EIDOS_BIN}" "${cmd}" --preset bogus "${FIXTURES_DIR}/01_ecommerce_cards_train.html"
+    RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET
+  )
+  if(rc EQUAL 0)
+    message(FATAL_ERROR "Expected non-zero exit for ${cmd} --preset bogus")
+  endif()
+endforeach()
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract --preset bogus "${RULES_FILE}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET
+)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for extract --preset bogus")
+endif()
+execute_process(
+  COMMAND "${EIDOS_BIN}" inspect --preset bogus "${RULES_FILE}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET
+)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "Expected non-zero exit for inspect --preset bogus")
+endif()
+
+# Explicit CLI flags override preset regardless of argument order (pre-preset and post-preset)
+execute_process(
+  COMMAND "${EIDOS_BIN}" run --mode list --preset article "${FIXTURES_DIR}/01_ecommerce_cards_train.html" --on "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out_pre
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out_pre MATCHES "Desktop DAC")
+  message(FATAL_ERROR "eidos run --mode list --preset article failed (${rc}): ${out_pre} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" run --preset article --mode list "${FIXTURES_DIR}/01_ecommerce_cards_train.html" --on "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out_post
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out_post STREQUAL "${out_pre}")
+  message(FATAL_ERROR "eidos run preset override order mismatch: pre='${out_pre}' post='${out_post}'")
+endif()
+
+# extract, distill, inspect with presets (including resilient which enables CSS canonicalization when available)
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract --preset strict "${PRESET_RULES}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 2 OR NOT out MATCHES "Desktop DAC")
+  message(FATAL_ERROR "Expected eidos extract --preset strict to flag cardinality drop (rc=2), got rc=${rc}: ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract --preset strict --max-cardinality-drop 0.5 "${PRESET_RULES}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Desktop DAC")
+  message(FATAL_ERROR "eidos extract --preset strict --max-cardinality-drop 0.5 failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract --preset strict "${PRESET_RULES}" "${FIXTURES_DIR}/01_ecommerce_cards_train.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "eidos extract --preset strict on train fixture failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" extract --preset resilient "${PRESET_RULES}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Desktop DAC")
+  message(FATAL_ERROR "eidos extract --preset resilient failed (${rc}): ${out} ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" distill --preset minimal "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR out STREQUAL "")
+  message(FATAL_ERROR "eidos distill --preset minimal failed (${rc}): ${err}")
+endif()
+
+execute_process(
+  COMMAND "${EIDOS_BIN}" inspect --preset resilient "${PRESET_RULES}" "${FIXTURES_DIR}/01_ecommerce_cards_test.html"
+  RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR out STREQUAL "")
+  message(FATAL_ERROR "eidos inspect --preset resilient failed (${rc}): ${err}")
+endif()
+
+file(REMOVE "${RULES_FILE}" "${PRESET_RULES}" "${LABELED_RULES}" "${BOUND_RULES}" "${MAP_FILE}" "${DRIFT_HTML}" "${CTX_OVERLAY1}" "${CTX_OVERLAY2}" "${CTX_MERGED}" "${OUT_EXTRACT}" "${RUN_MODEL}")

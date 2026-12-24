@@ -76,6 +76,7 @@ set(EIDOS_CORE_SOURCES
   src/distiller.cpp
   src/rules/rule_json.cpp
   src/rules/schema_exporter.cpp
+  src/rules/selector_exporter.cpp
   src/rules/slot_binder.cpp
   src/rules/template_emitter.cpp
   src/rules/xsel2_exporter.cpp

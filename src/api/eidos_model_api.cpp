@@ -10,6 +10,7 @@
 #include "rule_compiler.hpp"
 #include "eval/inspector.hpp"
 #include "rules/schema_exporter.hpp"
+#include "rules/selector_exporter.hpp"
 #include "template_emitter.hpp"
 
 #include <cstring>
@@ -496,6 +497,37 @@ char *eidos_export_schema(const eidos_model_t *model, eidos_schema_format_t form
         return nullptr;
     }
 #endif
+}
+
+eidos_selector_options_t eidos_default_selector_options(void) {
+    eidos_selector_options_t opts{};
+    opts.format = EIDOS_SELECTOR_JSON;
+    opts.include_xpath = false;
+    return opts;
+}
+
+char *eidos_export_selectors(
+    const eidos_model_t *model,
+    const eidos_selector_options_t *opts) {
+    if (model == nullptr || model->compiled == nullptr) {
+        return nullptr;
+    }
+    const eidos_selector_options_t eff =
+        (opts != nullptr) ? *opts : eidos_default_selector_options();
+    static_assert(sizeof(eidos_selector_format_t) == sizeof(int),
+                  "eidos_selector_format_t must match int width for C ABI");
+    int raw_format = 0;
+    std::memcpy(&raw_format, &eff.format, sizeof(raw_format));
+    try {
+        eidos::rules::SelectorExportOptions cpp_opts;
+        cpp_opts.format = (raw_format == static_cast<int>(EIDOS_SELECTOR_TEXT))
+            ? eidos::rules::SelectorExportFormat::TEXT
+            : eidos::rules::SelectorExportFormat::JSON;
+        cpp_opts.include_xpath = eff.include_xpath;
+        return dup_cstr(eidos::rules::export_model_selectors(*model->compiled, cpp_opts));
+    } catch (...) {
+        return nullptr;
+    }
 }
 
 namespace {

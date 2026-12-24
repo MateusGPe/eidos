@@ -34,10 +34,12 @@ inline void print_usage() {
         << "  " << s.cyan("bind") << "          Rename slots and set required/optional flags on an existing model\n"
         << "  " << s.cyan("distill") << "       Emit a token-minimized structural HTML or JSON digest of a page\n"
         << "  " << s.cyan("template") << "      Emit a reduced Jinja2 or Mustache HTML template from a model\n"
-        << "  " << s.cyan("export-xsel2") << "  Export a runnable xsel2 DSL pipeline from a model\n"
-        << "  " << s.cyan("export-schema") << " Compile an induced model into JSON Schema, Pydantic v2, or TypeScript\n"
+        << "  " << s.cyan("export-xsel2") << "     Export a runnable xsel2 DSL pipeline from a model\n"
+        << "  " << s.cyan("export-schema") << "    Compile an induced model into JSON Schema, Pydantic v2, or TypeScript\n"
+        << "  " << s.cyan("export-selectors") << " Export stable CSS classes and recommended selectors from a model or HTML\n"
         << "  " << s.cyan("inspect") << "       Render a visual HTML debug overlay for a model and HTML document\n"
         << "  " << s.cyan("context") << "       Inspect defaults or merge RuntimeContext JSON overlays and overrides\n"
+        << "  " << s.cyan("presets") << "       List built-in option presets and inspect their expanded flags\n"
 #ifdef EIDOS_HAS_CSS_SIGNATURES
         << "  " << s.cyan("css") << "           Analyze CSS property signatures, detect minified classes, and group by HTML use\n"
 #endif
@@ -70,6 +72,7 @@ inline void print_help_fit(bool show_all = false) {
         << "  <html1> [html2 ...]        Input HTML file(s) or '-' for stdin (auto-reads piped stdin)\n\n"
         << s.bold("Core Options:\n")
         << "  -o, --output <rules.json>  Write induced model JSON to file (default: stdout)\n"
+        << "  --preset <name>            Apply a built-in preset (explicit flags always override)\n"
         << "  --seed <str>               Wanted seed string to guide discovery (repeatable)\n"
         << "  --labeled-seed <k=v>       Labeled seed (slot_name=example_value) to guide & name slots\n"
         << "  --mode <mode>              Induction mode: auto|list|page|hybrid (default: auto)\n"
@@ -191,8 +194,10 @@ inline void print_help_run(bool show_all = false) {
         << s.bold("Core Options:\n")
         << "  --on <target.html>         Target HTML file to extract from (repeatable; default: train inputs)\n"
         << "  --save-model <rules.json>  Optionally save the induced model JSON to disk\n"
+        << "  --save-selectors <file>    Optionally save recommended selectors JSON to disk\n"
+        << "  --xpath                    Include XPath selectors for all targets (with --save-selectors or --format selectors)\n"
         << "  -o, --output <file>        Write extracted output to file (default: stdout)\n"
-        << "  --format <fmt>             Output format: json|jsonl|csv|table (default: json)\n"
+        << "  --format <fmt>             Output format: json|jsonl|csv|table|selectors (default: json)\n"
         << "  --pretty / --compact       Pretty-print or compact JSON output (default: auto on TTY)\n"
         << "  --normalize                Normalize extracted values into typed JSON\n"
         << "  --base-url <url>           Base URL for resolving relative links with --normalize\n"
@@ -329,6 +334,25 @@ inline void print_help_export_schema() {
         << "  -h, --help                 Show this help message and exit\n";
 }
 
+inline void print_help_export_selectors() {
+    const TermStyle s = help_style();
+    std::cout
+        << s.bold("Usage:\n")
+        << "  eidos export-selectors [--model] <rules.json> [--format json|text] [--xpath] [-o <file>]\n"
+        << "  eidos export-selectors <html1> [html2 ...] [--format json|text] [--xpath] [-o <file>]\n\n"
+        << s.bold("Description:\n")
+        << "  Exports stable CSS classes, canonical CSS group IDs, and recommended CSS/XPath\n"
+        << "  selectors for the container, record, and every slot across all model regions.\n\n"
+        << s.bold("Options:\n")
+        << "  -m, --model <rules.json>   Path to an induced rules JSON file\n"
+        << "  --format <fmt>             Output format: json | text (default: json)\n"
+        << "  --xpath                    Include XPath selectors on all targets (default: auto for landmarks)\n"
+        << "  --pretty / --compact       Pretty-print or compact JSON output (default: auto on TTY)\n"
+        << "  -o, --output <file>        Write selector output to file (default: stdout)\n"
+        << "  -h, --help                 Show this help message and exit\n\n"
+        << "  When fitting directly from HTML, all tuning, --context*, and --css* flags from 'eidos fit' apply.\n";
+}
+
 inline void print_help_inspect() {
     const TermStyle s = help_style();
     std::cout
@@ -388,6 +412,21 @@ inline void print_help_completions() {
         << "  eval \"$(eidos completions bash)\"\n"
         << "  eval \"$(eidos completions zsh)\"\n"
         << "  eidos completions fish | source\n";
+}
+
+inline void print_help_presets() {
+    const TermStyle s = help_style();
+    std::cout
+        << s.bold("Usage:\n")
+        << "  eidos presets [list]\n"
+        << "  eidos presets show <name> [--format text|json]\n\n"
+        << s.bold("Description:\n")
+        << "  Lists built-in option presets and shows their equivalent CLI flags across\n"
+        << "  fit, run, extract, distill, and inspect. Presets are always applied as the\n"
+        << "  base; explicit CLI flags override preset values regardless of argument order.\n\n"
+        << s.bold("Options:\n")
+        << "  --format <text|json>       Output format for 'show' (default: text)\n"
+        << "  -h, --help                 Show this help message and exit\n";
 }
 
 #ifdef EIDOS_HAS_CSS_SIGNATURES

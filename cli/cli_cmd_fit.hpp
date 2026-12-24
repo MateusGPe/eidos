@@ -3,6 +3,7 @@
 #include "cli_help.hpp"
 #include "cli_io.hpp"
 #include "cli_options.hpp"
+#include "cli_presets.hpp"
 #include "eidos.h"
 
 #include <array>
@@ -204,11 +205,20 @@ inline int cmd_fit(int argc, char **argv) {
     bool after_dd = false;
     std::vector<std::string> html_files;
 
-    static constexpr std::array<std::string_view, 18> kFitFlags = {
-        "-o", "--output", "--seed", "--labeled-seed", "--similarity", "--simhash-hamming",
+    static constexpr std::array<std::string_view, 19> kFitFlags = {
+        "-o", "--output", "--preset", "--seed", "--labeled-seed", "--similarity", "--simhash-hamming",
         "--min-entropy", "--keep-hashed-classes", "--mode", "--top-k", "--all-regions",
         "--iterative-full-page", "--keep-all-attrs", "--pretty", "--compact", "-q", "--quiet", "-v"
     };
+
+    const PresetSpec *preset = nullptr;
+    if (int prc = prescan_preset_arg(argc, argv, 2, preset); prc < 0) {
+        return 1;
+    } else if (prc > 0 && preset) {
+        apply_preset_to_fit(*preset, st.cfg);
+        apply_preset_context(*preset, st.ctx_opt);
+        apply_preset_css(*preset, st.css_opt);
+    }
 
     for (int i = 2; i < argc; ++i) {
         const std::string_view raw = argv[i];
@@ -222,7 +232,9 @@ inline int cmd_fit(int argc, char **argv) {
         }
         const ParsedFlag pf = split_flag_eq(raw);
         const std::string_view arg = pf.name;
-        if (arg == "-o" || arg == "--output") {
+        if (int prc = try_skip_preset_flag(i, argc, argv); prc != 0) {
+            if (prc < 0) return 1;
+        } else if (arg == "-o" || arg == "--output") {
             std::string_view val;
             if (!take_flag_value(i, argc, argv, pf, val)) return 1;
             out_path = std::string(val);

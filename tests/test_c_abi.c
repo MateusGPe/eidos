@@ -223,6 +223,12 @@ int main(void) {
 
         eidos_distill_config_t def_dist = eidos_default_distill_config();
         EIDOS_CHECK(def_dist.enable_cetd_boilerplate_removal == false);
+
+        eidos_selector_options_t sel_opts = eidos_default_selector_options();
+        EIDOS_CHECK(sel_opts.format == EIDOS_SELECTOR_JSON);
+        EIDOS_CHECK(sel_opts.include_xpath == false);
+        EIDOS_CHECK(eidos_export_selectors(NULL, NULL) == NULL);
+        EIDOS_CHECK(eidos_export_selectors(NULL, &sel_opts) == NULL);
     }
 
     return 0;
